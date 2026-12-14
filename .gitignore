@@ -1,0 +1,12 @@
+﻿node_modules/
+dist/
+.env
+.env.*
+
+backups/
+data/
+
+backups/
+data/
+*.db
+*.sqlite

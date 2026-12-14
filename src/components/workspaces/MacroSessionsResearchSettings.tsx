@@ -1,0 +1,675 @@
+import React, { useState } from 'react';
+import { Clock, Compass, Database, FileSearch, Settings } from 'lucide-react';
+import type {
+  MacroAssessment,
+  MarketSessionsState,
+  ResearchItem,
+  UserPreferences,
+} from '../../../shared/types';
+import { api } from '../../services/api';
+import { useTranslation } from '../../i18n/LanguageContext';
+
+// ==================== MACRO RADAR ====================
+export const MacroRadarWorkspace: React.FC<{ macro: MacroAssessment }> = ({ macro }) => {
+  const { dict } = useTranslation();
+  return (
+  <div className="space-y-4">
+    <div className="zodice-card p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <Compass className="h-5 w-5 text-gold" />
+        <div>
+          <h2 className="text-sm font-bold text-white">{dict.nav['macro-radar']} — {dict.v3.goldIntelTitle}</h2>
+          <p className="text-xs text-slate-400">{macro.summary}</p>
+        </div>
+      </div>
+      <span className="rounded-lg border border-gold/40 bg-gold/15 px-3 py-1 text-xs font-bold text-gold-bright">
+        {macro.classification}
+      </span>
+    </div>
+
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+      {macro.factors.map((f) => (
+        <div key={f.id} className="zodice-card-interactive p-4 text-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-white">{f.title}</span>
+            <span
+              className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                f.bias === 'BULLISH GOLD'
+                  ? 'bg-bull/20 text-bull-bright'
+                  : f.bias === 'BEARISH GOLD'
+                    ? 'bg-bear/20 text-bear-bright'
+                    : 'bg-slate-800 text-slate-300'
+              }`}
+            >
+              {f.bias}
+            </span>
+          </div>
+          <div className="font-mono text-gold">{f.value}</div>
+          <div className="text-slate-300">{f.evidence}</div>
+          <div className="text-slate-400">{f.xauusdImplication}</div>
+          <div className="pt-1 border-t border-borderSubtle/60 flex justify-between text-[10px] text-slate-500">
+            <span>Source: {f.source}</span>
+            <span>{f.isConnectedSource ? 'Connected' : 'Unconnected'}</span>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+  );
+};
+
+// ==================== MARKET SESSIONS ====================
+export const MarketSessionsWorkspace: React.FC<{ sessions: MarketSessionsState }> = ({
+  sessions,
+}) => {
+  const { dict } = useTranslation();
+  return (
+  <div className="space-y-4">
+    <div className="rounded-xl border border-borderSubtle bg-panel p-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2">
+        <Clock className="h-5 w-5 text-gold" />
+        <div>
+          <h2 className="text-sm font-bold text-white">{dict.nav['market-sessions']} — UTC &amp; GMT+7</h2>
+          <p className="text-xs font-mono text-slate-400">
+            {sessions.currentTimeUtc} | {sessions.currentTimeGmt7} | DST:{' '}
+            {sessions.isDstActive ? 'ACTIVE' : 'STANDARD'}
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+      {sessions.sessions.map((s) => (
+        <div key={s.name} className="zodice-card-interactive p-4 text-xs space-y-2">
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold text-white">{s.name} SESSION</span>
+            <span
+              className={`rounded px-2 py-0.5 text-[10px] font-bold ${
+                s.isOpen ? 'bg-bull/20 text-bull-bright' : 'bg-slate-800 text-slate-400'
+              }`}
+            >
+              {s.isOpen ? 'OPEN' : 'CLOSED'}
+            </span>
+          </div>
+          <div className="font-mono text-gold">{s.countdownLabel}</div>
+          <div className="text-slate-400">
+            UTC: {s.openTimeUtc} – {s.closeTimeUtc}
+          </div>
+          <div className="text-slate-400">
+            GMT+7: {s.openTimeGmt7} – {s.closeTimeGmt7}
+          </div>
+          <div className="grid grid-cols-2 gap-2 pt-2 border-t border-borderSubtle/60 font-mono">
+            <div>
+              <div className="text-slate-500">High</div>
+              <div className="text-bull-bright font-bold">{s.high?.toFixed(2) ?? '--'}</div>
+            </div>
+            <div>
+              <div className="text-slate-500">Low</div>
+              <div className="text-bear-bright font-bold">{s.low?.toFixed(2) ?? '--'}</div>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5 text-xs font-mono">
+      {[
+        ['Prev Day High (PDH)', sessions.previousDayHigh],
+        ['Prev Day Low (PDL)', sessions.previousDayLow],
+        ['Daily Open', sessions.dailyOpen],
+        ['Weekly High', sessions.weeklyHigh],
+        ['Weekly Low', sessions.weeklyLow],
+      ].map(([label, val]) => (
+        <div key={String(label)} className="rounded-xl border border-borderSubtle bg-panel p-3">
+          <div className="text-slate-500 font-sans">{label}</div>
+          <div className="mt-1 text-sm font-bold text-white">
+            {typeof val === 'number' ? val.toFixed(2) : '--'}
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+  );
+};
+export const ResearchCenterWorkspace: React.FC<{
+  items: ResearchItem[];
+  onReload: () => void;
+}> = ({ items, onReload }) => {
+  const { dict } = useTranslation();
+  const [form, setForm] = useState({
+    category: 'GOLD_MARKET' as ResearchItem['category'],
+    title: '',
+    verifiedFact: '',
+    analyticalInterpretation: '',
+    source: '',
+  });
+
+  const handleAdd = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await api.addResearch(form);
+    setForm({
+      category: 'GOLD_MARKET',
+      title: '',
+      verifiedFact: '',
+      analyticalInterpretation: '',
+      source: '',
+    });
+    onReload();
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="rounded-xl border border-borderSubtle bg-panel p-4 flex items-center gap-2">
+        <FileSearch className="h-5 w-5 text-gold" />
+        <div>
+          <h2 className="text-sm font-bold text-white">{dict.nav['research-center']}</h2>
+          <p className="text-xs text-slate-400">
+            Verified facts strictly separated from analytical interpretation, with source & timestamp
+          </p>
+        </div>
+      </div>
+
+      <form
+        onSubmit={handleAdd}
+        className="grid grid-cols-1 gap-2 rounded-xl border border-borderSubtle bg-panel p-4 sm:grid-cols-2 text-xs"
+      >
+        <select
+          value={form.category}
+          onChange={(e) => setForm({ ...form, category: e.target.value as ResearchItem['category'] })}
+          className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white"
+        >
+          <option value="ECONOMIC_NEWS">Economic News Research</option>
+          <option value="GOLD_MARKET">Gold Market Research</option>
+          <option value="USD_RESEARCH">USD Research</option>
+          <option value="MACRO_REPORT">Macro Report</option>
+          <option value="SETUP_RESEARCH">Trading Setup Research</option>
+        </select>
+        <input
+          value={form.title}
+          onChange={(e) => setForm({ ...form, title: e.target.value })}
+          placeholder="Title"
+          className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white"
+          required
+        />
+        <input
+          value={form.verifiedFact}
+          onChange={(e) => setForm({ ...form, verifiedFact: e.target.value })}
+          placeholder="Verified Fact (Data/Quote)"
+          className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white"
+          required
+        />
+        <input
+          value={form.analyticalInterpretation}
+          onChange={(e) => setForm({ ...form, analyticalInterpretation: e.target.value })}
+          placeholder="Analytical Interpretation"
+          className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white"
+          required
+        />
+        <input
+          value={form.source}
+          onChange={(e) => setForm({ ...form, source: e.target.value })}
+          placeholder="Source (e.g., Forex Factory, Federal Reserve)"
+          className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white"
+          required
+        />
+        <button
+          type="submit"
+          className="rounded bg-gold px-3 py-1.5 font-bold text-obsidian hover:bg-gold-bright"
+        >
+          Save Research Note
+        </button>
+      </form>
+
+      <div className="space-y-2">
+        {items.map((item) => (
+          <div key={item.id} className="rounded-xl border border-borderSubtle bg-panel p-4 text-xs space-y-1.5">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-white">{item.title}</span>
+              <span className="rounded bg-terminal px-2 py-0.5 font-mono text-[10px] text-gold">
+                {item.category}
+              </span>
+            </div>
+            <div className="text-slate-200">
+              <strong className="text-bull-bright">Verified Fact:</strong> {item.verifiedFact}
+            </div>
+            <div className="text-slate-300">
+              <strong className="text-yellow-300">Interpretation:</strong>{' '}
+              {item.analyticalInterpretation}
+            </div>
+            <div className="text-[11px] text-slate-500 font-mono">
+              Source: {item.source} | Retrieved: {new Date(item.retrievedAt).toLocaleString()}
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+};
+
+// ==================== SETTINGS ====================
+export const SettingsWorkspace: React.FC<{
+  preferences: UserPreferences;
+  onSaved: (p: UserPreferences) => void;
+}> = ({ preferences, onSaved }) => {
+  const { language, setLanguage, dict } = useTranslation();
+  const [form, setForm] = useState<UserPreferences>(preferences);
+  const [backupMsg, setBackupMsg] = useState<string | null>(null);
+  const [savedMsg, setSavedMsg] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setSavedMsg(null);
+    try {
+      const res = await api.saveSettings({ ...form, language });
+      onSaved(res.preferences);
+      setSavedMsg(dict.settings.savedNotice);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAcknowledgeLock = async () => {
+    const res = await api.acknowledgeRiskReview('Confirmed via Settings Risk Controls');
+    onSaved(res.preferences);
+    setSavedMsg(dict.risk.reviewAcknowledged);
+  };
+
+  const handleBackup = async () => {
+    const res = await api.createBackup();
+    setBackupMsg(`Backup created: ${res.filePath}`);
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="zodice-card p-4 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Settings className="h-5 w-5 text-cyan-300" />
+          <div>
+            <h2 className="text-sm font-bold text-white">{dict.settings.title}</h2>
+            <p className="text-xs text-slate-400">
+              {dict.settings.languageHelp}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          <div className="flex items-center rounded-lg border border-indigo-400/25 bg-[#040714] p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => {
+                setLanguage('en');
+                setForm({ ...form, language: 'en' });
+              }}
+              className={`rounded px-2.5 py-1 font-bold ${language === 'en' ? 'bg-violet-500 text-white' : 'text-slate-400'}`}
+            >
+              {dict.common.english}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setLanguage('km');
+                setForm({ ...form, language: 'km' });
+              }}
+              className={`rounded px-2.5 py-1 font-bold ${language === 'km' ? 'bg-violet-500 text-white' : 'text-slate-400'}`}
+            >
+              {dict.common.khmer}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={handleBackup}
+            className="zodice-btn-ghost px-3 py-1.5 text-xs"
+          >
+            <Database className="h-3.5 w-3.5 text-cyan-300" /> {dict.settings.backupNow}
+          </button>
+        </div>
+      </div>
+
+      {savedMsg && (
+        <div className="rounded-lg border border-bull/40 bg-bull/15 p-3 text-xs font-mono text-bull-bright">
+          {savedMsg}
+        </div>
+      )}
+
+      {backupMsg && (
+        <div className="rounded-lg border border-bull/40 bg-bull/15 p-3 text-xs font-mono text-bull-bright">
+          {backupMsg}
+        </div>
+      )}
+
+      <form
+        onSubmit={handleSave}
+        className="space-y-4 text-xs"
+      >
+        <div className="zodice-card grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
+          <div className="sm:col-span-2 text-xs font-black tracking-wider text-cyan-300 uppercase">
+            Galaxy Appearance &amp; Motion Controls
+          </div>
+          <div className="flex flex-wrap gap-3 sm:col-span-2">
+            {(
+              [
+                ['galaxyEnabled', 'Galaxy Background'],
+                ['starAnimation', 'Star Twinkle & Drift'],
+                ['particleAnimation', 'Cosmic Particles'],
+                ['nebulaAnimation', 'Nebula Cloud Drift'],
+                ['reducedMotion', 'Reduced Motion'],
+              ] as const
+            ).map(([key, label]) => {
+              const g = form.galaxy ?? {
+                galaxyEnabled: true,
+                starAnimation: true,
+                particleAnimation: true,
+                nebulaAnimation: true,
+                animationIntensity: 'MEDIUM',
+                brightness: 1.0,
+                glowIntensity: 1.0,
+                reducedMotion: false,
+                layoutDensity: 'COMFORTABLE',
+              };
+              const active = Boolean(g[key]);
+              return (
+                <button
+                  type="button"
+                  key={key}
+                  onClick={() => setForm({ ...form, galaxy: { ...g, [key]: !active } })}
+                  className={`rounded-xl border px-3 py-1.5 font-semibold transition ${
+                    active
+                      ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                      : 'border-indigo-400/20 bg-terminal text-slate-400'
+                  }`}
+                >
+                  {label}: {active ? 'ON' : 'OFF'}
+                </button>
+              );
+            })}
+          </div>
+          <div>
+            <label className="block text-slate-400 mb-1">Animation Intensity</label>
+            <select
+              value={form.galaxy?.animationIntensity ?? 'MEDIUM'}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  galaxy: {
+                    ...(form.galaxy ?? {
+                      galaxyEnabled: true,
+                      starAnimation: true,
+                      particleAnimation: true,
+                      nebulaAnimation: true,
+                      animationIntensity: 'MEDIUM',
+                      brightness: 1.0,
+                      glowIntensity: 1.0,
+                      reducedMotion: false,
+                      layoutDensity: 'COMFORTABLE',
+                    }),
+                    animationIntensity: e.target.value as 'LOW' | 'MEDIUM' | 'HIGH',
+                  },
+                })
+              }
+              className="zodice-input w-full"
+            >
+              <option value="LOW">LOW (Power Saver)</option>
+              <option value="MEDIUM">MEDIUM (Balanced 60fps)</option>
+              <option value="HIGH">HIGH (Rich Starfield)</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-slate-400 mb-1">Layout Density</label>
+            <select
+              value={form.galaxy?.layoutDensity ?? 'COMFORTABLE'}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  galaxy: {
+                    ...(form.galaxy ?? {
+                      galaxyEnabled: true,
+                      starAnimation: true,
+                      particleAnimation: true,
+                      nebulaAnimation: true,
+                      animationIntensity: 'MEDIUM',
+                      brightness: 1.0,
+                      glowIntensity: 1.0,
+                      reducedMotion: false,
+                      layoutDensity: 'COMFORTABLE',
+                    }),
+                    layoutDensity: e.target.value as 'COMFORTABLE' | 'COMPACT',
+                  },
+                })
+              }
+              className="zodice-input w-full"
+            >
+              <option value="COMFORTABLE">Comfortable Command Center</option>
+              <option value="COMPACT">Compact Terminal</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-slate-400 mb-1">
+              Background Brightness ({Math.round((form.galaxy?.brightness ?? 1) * 100)}%)
+            </label>
+            <input
+              type="range"
+              min="0.4"
+              max="1.4"
+              step="0.1"
+              value={form.galaxy?.brightness ?? 1.0}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  galaxy: {
+                    ...(form.galaxy ?? {
+                      galaxyEnabled: true,
+                      starAnimation: true,
+                      particleAnimation: true,
+                      nebulaAnimation: true,
+                      animationIntensity: 'MEDIUM',
+                      brightness: 1.0,
+                      glowIntensity: 1.0,
+                      reducedMotion: false,
+                      layoutDensity: 'COMFORTABLE',
+                    }),
+                    brightness: Number(e.target.value),
+                  },
+                })
+              }
+              className="w-full accent-cyan-400"
+            />
+          </div>
+          <div>
+            <label className="block text-slate-400 mb-1">
+              UI Glow Intensity ({Math.round((form.galaxy?.glowIntensity ?? 1) * 100)}%)
+            </label>
+            <input
+              type="range"
+              min="0"
+              max="1.5"
+              step="0.1"
+              value={form.galaxy?.glowIntensity ?? 1.0}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  galaxy: {
+                    ...(form.galaxy ?? {
+                      galaxyEnabled: true,
+                      starAnimation: true,
+                      particleAnimation: true,
+                      nebulaAnimation: true,
+                      animationIntensity: 'MEDIUM',
+                      brightness: 1.0,
+                      glowIntensity: 1.0,
+                      reducedMotion: false,
+                      layoutDensity: 'COMFORTABLE',
+                    }),
+                    glowIntensity: Number(e.target.value),
+                  },
+                })
+              }
+              className="w-full accent-violet-400"
+            />
+          </div>
+        </div>
+
+        <div className="zodice-card grid grid-cols-1 gap-4 p-4 sm:grid-cols-2">
+          <div className="sm:col-span-2 text-xs font-black tracking-wider text-gold uppercase">
+            TradingView Symbols, Risk &amp; Local LLM
+          </div>
+        <div>
+          <label className="block text-slate-400 mb-1">TradingView XAUUSD Symbol</label>
+          <input
+            value={form.tradingViewXauSymbol || 'OANDA:XAUUSD'}
+            onChange={(e) => setForm({ ...form, tradingViewXauSymbol: e.target.value })}
+            placeholder="OANDA:XAUUSD"
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">TradingView BTCUSDT Symbol</label>
+          <input
+            value={form.tradingViewBtcSymbol || 'BINANCE:BTCUSDT'}
+            onChange={(e) => setForm({ ...form, tradingViewBtcSymbol: e.target.value })}
+            placeholder="BINANCE:BTCUSDT"
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">Display Timezone</label>
+          <select
+            value={form.timezone}
+            onChange={(e) => setForm({ ...form, timezone: e.target.value as 'UTC' | 'GMT+7' })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white"
+          >
+            <option value="GMT+7">GMT+7 (Bangkok / Jakarta / Vietnam)</option>
+            <option value="UTC">UTC</option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">Max Allowed Spread (Points)</label>
+          <input
+            type="number"
+            value={form.maxSpreadPoints}
+            onChange={(e) => setForm({ ...form, maxSpreadPoints: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.minRiskReward}</label>
+          <input
+            type="number"
+            step="0.1"
+            value={form.minRiskReward}
+            onChange={(e) => setForm({ ...form, minRiskReward: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.accountBalance}</label>
+          <input
+            type="number"
+            step="100"
+            value={form.accountEquityUsd ?? 10000}
+            onChange={(e) => setForm({ ...form, accountEquityUsd: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.riskPerTrade}</label>
+          <input
+            type="number"
+            step="0.05"
+            min="0.25"
+            max="1"
+            value={form.defaultRiskPercent ?? 0.5}
+            onChange={(e) => setForm({ ...form, defaultRiskPercent: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.maxDailyLoss}</label>
+          <input
+            type="number"
+            step="0.1"
+            value={form.maxDailyLossPct ?? 1.5}
+            onChange={(e) => setForm({ ...form, maxDailyLossPct: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.maxWeeklyLoss}</label>
+          <input
+            type="number"
+            step="0.1"
+            value={form.maxWeeklyLossPct ?? 3.0}
+            onChange={(e) => setForm({ ...form, maxWeeklyLossPct: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.maxConsecutiveLosses}</label>
+          <input
+            type="number"
+            min="1"
+            max="5"
+            value={form.maxConsecutiveLosses ?? 2}
+            onChange={(e) => setForm({ ...form, maxConsecutiveLosses: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.commissionPerLot}</label>
+          <input
+            type="number"
+            step="0.5"
+            value={form.commissionPerLot ?? 7}
+            onChange={(e) => setForm({ ...form, commissionPerLot: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">{dict.risk.expectedSlippage}</label>
+          <input
+            type="number"
+            step="0.05"
+            value={form.expectedSlippage ?? 0.25}
+            onChange={(e) => setForm({ ...form, expectedSlippage: Number(e.target.value) })}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">Optional Local LLM URL (e.g. Ollama)</label>
+          <input
+            value={form.localLlmUrl}
+            onChange={(e) => setForm({ ...form, localLlmUrl: e.target.value })}
+            placeholder="http://127.0.0.1:11434"
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div>
+          <label className="block text-slate-400 mb-1">Optional Local LLM Model</label>
+          <input
+            value={form.localLlmModel}
+            onChange={(e) => setForm({ ...form, localLlmModel: e.target.value })}
+            placeholder="llama3.1"
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
+          />
+        </div>
+        <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={handleAcknowledgeLock}
+            className="zodice-btn-ghost px-4 py-2 text-xs text-cyan-200"
+          >
+            {dict.risk.acknowledgeReview}
+          </button>
+          <button
+            type="submit"
+            disabled={saving}
+            className="zodice-btn-cosmic px-5 py-2 text-xs"
+          >
+            {saving ? dict.common.saving : dict.settings.saveSettings}
+          </button>
+        </div>
+        </div>
+      </form>
+    </div>
+  );
+};

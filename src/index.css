@@ -1,0 +1,245 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --zodice-glow: 1;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: #03040b;
+    font-family: 'Inter', 'Noto Sans Khmer', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  }
+
+  html[lang='km'] {
+    font-family: 'Noto Sans Khmer', 'Inter', ui-sans-serif, system-ui, sans-serif;
+    line-height: 1.65;
+  }
+
+  html[lang='km'] p,
+  html[lang='km'] span,
+  html[lang='km'] button,
+  html[lang='km'] td,
+  html[lang='km'] th,
+  html[lang='km'] label {
+    word-break: break-word;
+    overflow-wrap: anywhere;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #060916;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #273259;
+    border-radius: 9999px;
+    transition: background-color 150ms ease-out;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #8b5cf6;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 60 FPS GPU-ACCELERATED GALAXY & UI MOTION ==================== */
+@keyframes zodicePageIn {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zodiceModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zodiceSlideIn {
+  from {
+    opacity: 0;
+    transform: translate3d(-12px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes zodicePulseRing {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.88);
+  }
+}
+
+@keyframes zodiceNebulaDrift {
+  0% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(18px, -12px, 0) scale(1.04);
+  }
+  100% {
+    transform: translate3d(0px, 0px, 0) scale(1);
+  }
+}
+
+@keyframes zodiceOrbitSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.zodice-page-enter {
+  animation: zodicePageIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.zodice-modal-enter {
+  animation: zodiceModalIn 180ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.zodice-drawer-enter {
+  animation: zodiceSlideIn 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform, opacity;
+}
+
+.zodice-live-dot {
+  animation: zodicePulseRing 1.9s ease-in-out infinite;
+}
+
+.zodice-nebula-drift {
+  animation: zodiceNebulaDrift 28s ease-in-out infinite;
+  will-change: transform;
+}
+
+.zodice-orbit-spin {
+  animation: zodiceOrbitSpin 7s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .zodice-page-enter,
+  .zodice-modal-enter,
+  .zodice-drawer-enter,
+  .zodice-live-dot,
+  .zodice-nebula-drift,
+  .zodice-orbit-spin {
+    animation: none !important;
+  }
+}
+
+.zodice-reduced-motion * {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
+/* ==================== GALAXY GLASSMORPHISM SURFACES ==================== */
+@layer components {
+  .zodice-card {
+    background: linear-gradient(165deg, rgba(16, 22, 46, 0.78) 0%, rgba(7, 10, 23, 0.88) 100%);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    box-shadow:
+      0 10px 34px rgba(2, 4, 14, 0.55),
+      inset 0 1px 0 rgba(148, 163, 184, 0.08);
+    @apply rounded-2xl border border-indigo-400/20 transition-[border-color,transform,box-shadow,background-color] duration-200 ease-out;
+  }
+
+  .zodice-card-interactive {
+    @apply zodice-card hover:border-violet-400/40 hover:-translate-y-0.5;
+    &:hover {
+      box-shadow:
+        0 14px 36px rgba(2, 4, 14, 0.65),
+        0 0 calc(22px * var(--zodice-glow, 1)) rgba(139, 92, 246, 0.14);
+    }
+  }
+
+  .zodice-card-gold {
+    @apply zodice-card border-gold/30 hover:border-gold/55;
+    box-shadow:
+      0 10px 32px rgba(2, 4, 14, 0.6),
+      0 0 calc(20px * var(--zodice-glow, 1)) rgba(234, 179, 8, 0.08);
+  }
+
+  .zodice-card-btc {
+    @apply zodice-card border-sky-400/30 hover:border-cyan-400/55;
+    box-shadow:
+      0 10px 32px rgba(2, 4, 14, 0.6),
+      0 0 calc(20px * var(--zodice-glow, 1)) rgba(34, 211, 238, 0.08);
+  }
+
+  .zodice-signal-buy {
+    @apply zodice-card border-bull/45;
+    box-shadow:
+      0 12px 34px rgba(2, 4, 14, 0.62),
+      0 0 calc(24px * var(--zodice-glow, 1)) rgba(16, 185, 129, 0.14);
+  }
+
+  .zodice-signal-sell {
+    @apply zodice-card border-bear/45;
+    box-shadow:
+      0 12px 34px rgba(2, 4, 14, 0.62),
+      0 0 calc(24px * var(--zodice-glow, 1)) rgba(239, 68, 68, 0.14);
+  }
+
+  .zodice-btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold transition-[transform,background-color,border-color,color,box-shadow,opacity] duration-150 ease-out active:scale-[0.97] disabled:opacity-50 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-violet-400/60;
+  }
+
+  .zodice-btn-gold {
+    @apply zodice-btn bg-gradient-to-r from-amber-500 via-gold to-gold-bright text-obsidian font-bold hover:brightness-105;
+    box-shadow: 0 4px 18px rgba(234, 179, 8, calc(0.26 * var(--zodice-glow, 1)));
+  }
+
+  .zodice-btn-cosmic {
+    @apply zodice-btn bg-gradient-to-r from-violet-600 via-indigo-500 to-cyan-500 text-white font-bold hover:brightness-110;
+    box-shadow: 0 4px 18px rgba(99, 102, 241, calc(0.28 * var(--zodice-glow, 1)));
+  }
+
+  .zodice-btn-ghost {
+    @apply zodice-btn border border-indigo-400/25 bg-[#0a0f22]/85 text-slate-200 hover:border-cyan-400/45 hover:bg-panelHover hover:text-white;
+  }
+
+  .zodice-input {
+    @apply rounded-xl border border-indigo-400/25 bg-[#070b1a]/90 px-3 py-2 text-xs text-slate-100 placeholder:text-slate-500 transition-[border-color,box-shadow,background-color] duration-150 ease-out focus:border-cyan-400/60 focus:bg-[#090e22] focus:outline-none focus:ring-2 focus:ring-cyan-400/20;
+  }
+
+  .zodice-ambient-bg {
+    background:
+      radial-gradient(ellipse 80% 55% at 15% 0%, rgba(139, 92, 246, 0.11), transparent 65%),
+      radial-gradient(ellipse 70% 45% at 85% 15%, rgba(59, 130, 246, 0.09), transparent 65%),
+      radial-gradient(ellipse 65% 45% at 50% 100%, rgba(34, 211, 238, 0.06), transparent 65%),
+      #03040b;
+  }
+}
+
+[data-density="compact"] .zodice-card {
+  border-radius: 0.875rem;
+}

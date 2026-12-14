@@ -1,0 +1,508 @@
+import React, { useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  ArrowDownRight,
+  ArrowUpRight,
+  Clock,
+  Globe,
+  Layers,
+  Newspaper,
+  Radio,
+  ShieldCheck,
+  Zap,
+} from 'lucide-react';
+import type { BtcOverviewPayload, SignalRecord, SystemOverviewPayload, Timeframe, WorkspaceId } from '../../../shared/types';
+import { InstitutionalIntelligencePanel } from '../InstitutionalIntelligencePanel';
+import { ZodiceSignalCard } from '../ZodiceSignalCard';
+import { useTranslation } from '../../i18n/LanguageContext';
+
+interface Props {
+  overview: SystemOverviewPayload;
+  btcOverview?: BtcOverviewPayload | null;
+  signals?: SignalRecord[];
+  onNavigate: (tab: WorkspaceId) => void;
+  onAnalyzeNow: () => void;
+  analyzing: boolean;
+}
+
+export const OverviewWorkspace: React.FC<Props> = ({
+  overview,
+  btcOverview,
+  signals = [],
+  onNavigate,
+  onAnalyzeNow,
+  analyzing,
+}) => {
+  const { language, dict } = useTranslation();
+  const { tick, tvStatus, analysis, latestSignal, upcomingEvents, macro, sessions, newsRisk } =
+    overview;
+  const [selectedTf, setSelectedTf] = useState<Timeframe>('M15');
+  const nextEvent = upcomingEvents[0] || null;
+  const activeSession = sessions.sessions.find((s) => s.isOpen);
+
+  const badgeColor = (bias?: string) => {
+    if (bias === 'BUY' || bias === 'BULLISH' || bias === 'BULLISH GOLD')
+      return 'bg-bull/15 text-bull-bright border-bull/30';
+    if (bias === 'SELL' || bias === 'BEARISH' || bias === 'BEARISH GOLD')
+      return 'bg-bear/15 text-bear-bright border-bear/30';
+    return 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30';
+  };
+
+  // Show strictly BUY, SELL, or WAIT
+  const tfLabel = (a: (typeof overview.analysis)[keyof typeof overview.analysis]) => {
+    if (!a) return 'WAIT';
+    return a.bias;
+  };
+
+  // Badge color driven by actionable stance (BUY = green, SELL = red, WAIT = amber)
+  const tfBadgeColor = (a: (typeof overview.analysis)[keyof typeof overview.analysis]) => {
+    if (!a) return 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30';
+    if (a.bias === 'BUY') return 'bg-bull/15 text-bull-bright border-bull/30';
+    if (a.bias === 'SELL') return 'bg-bear/15 text-bear-bright border-bear/30';
+    return 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30';
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Main Galaxy Command Center Header */}
+      <div className="zodice-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+        <div>
+          <div className="text-xs font-black tracking-widest text-transparent bg-clip-text bg-gradient-to-r from-violet-300 via-cyan-200 to-gold-bright uppercase">
+            {dict.appTitle} — {dict.appSubtitle}
+          </div>
+          <div className="text-[11px] text-slate-400">
+            1H {dict.timeframes.H1.role} → 15M {dict.timeframes.M15.role} → 5M {dict.timeframes.M5.role} → 1M {dict.timeframes.M1.role}
+          </div>
+        </div>
+        <div className="flex items-center gap-2 text-xs font-mono">
+          {tvStatus.feedStatus === 'DISCONNECTED' || tvStatus.feedStatus === 'STALE' || !tick ? (
+            <span className="rounded-full border border-bear/50 bg-bear/15 px-3 py-1 font-bold text-bear-bright">
+              {dict.errors.staleFeed}
+            </span>
+          ) : (
+            <span className="rounded-full border border-bull/40 bg-bull/15 px-3 py-1 font-bold text-bull-bright">
+              {dict.common.sourceTradingViewOnly} · {dict.common.live}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Dual Market Cosmic Strip: XAUUSD (Gold) + BTCUSDT (Electric Blue) + Today/7-Day Performance */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        <div className="zodice-card-gold p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="rounded-md bg-gold/20 border border-gold/40 px-2 py-0.5 font-black text-gold-bright">
+              {dict.common.goldMarket}
+            </span>
+            <span className="font-mono text-[11px] text-slate-400">
+              {tvStatus.feedStatus} · {overview.zodiceSummary?.marketRegimeClass ?? 'SCANNING'}
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between">
+            <div className="text-2xl font-black font-mono text-white tabular-nums">
+              {tick ? `$${tick.bid.toFixed(2)}` : '--.--'}
+            </div>
+            <span className={`rounded border px-2 py-0.5 text-xs font-bold ${badgeColor(latestSignal?.decision)}`}>
+              {latestSignal?.tradeDecision ?? latestSignal?.decision ?? 'WAIT'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
+            <span>Spread {tick ? `${tick.spreadPoints} pts` : 'N/A'}</span>
+            {overview.goldIntelligence && (
+              <span className="text-slate-300">
+                {overview.goldIntelligence.bias} ({overview.goldIntelligence.score}/100)
+              </span>
+            )}
+            <button onClick={() => onNavigate('xauusd-intelligence')} className="text-gold-bright hover:underline">
+              {dict.nav['xauusd-intelligence']} →
+            </button>
+          </div>
+          {overview.goldIntelligence && (
+            <div className="rounded-lg bg-terminal/75 px-2.5 py-1.5 text-[10px] text-slate-300 border border-gold/20">
+              {language === 'km' ? overview.goldIntelligence.reasoningKm : overview.goldIntelligence.reasoningEn}
+            </div>
+          )}
+        </div>
+
+        <div className="zodice-card-btc p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="rounded-md bg-sky-500/20 border border-sky-400/40 px-2 py-0.5 font-black text-cyan-300">
+              {dict.common.btcMarket}
+            </span>
+            <span className="font-mono text-[11px] text-slate-400">
+              {btcOverview?.feedStatus.feedStatus ?? 'CONNECTING'} · 24/7 CRYPTO
+            </span>
+          </div>
+          <div className="flex items-baseline justify-between">
+            <div className="text-2xl font-black font-mono text-white tabular-nums">
+              {btcOverview?.tick
+                ? `$${btcOverview.tick.last.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : '--.--'}
+            </div>
+            <span className={`rounded border px-2 py-0.5 text-xs font-bold ${badgeColor(btcOverview?.latestSignal?.decision)}`}>
+              {btcOverview?.latestSignal?.tradeDecision ?? btcOverview?.latestSignal?.decision ?? 'WAIT'}
+            </span>
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
+            <span>
+              24h {btcOverview?.tick?.dailyChangePercent !== undefined
+                ? `${btcOverview.tick.dailyChangePercent >= 0 ? '+' : ''}${btcOverview.tick.dailyChangePercent.toFixed(2)}%`
+                : '--'}
+            </span>
+            <button onClick={() => onNavigate('btc-intelligence')} className="text-cyan-300 hover:underline">
+              Open BTC AI →
+            </button>
+          </div>
+        </div>
+
+        <div className="zodice-card p-4 flex flex-col justify-between gap-2">
+          <div className="flex items-center justify-between text-xs">
+            <span className="font-black tracking-wider text-violet-200 uppercase">{dict.reports.historyTitle}</span>
+            <button onClick={() => onNavigate('weekly-report')} className="text-[11px] text-cyan-300 hover:underline">
+              {dict.nav['weekly-report']} →
+            </button>
+          </div>
+          <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+            <div className="rounded-lg bg-terminal/70 p-2 border border-indigo-400/15">
+              <div className="text-[10px] text-slate-500">{dict.reports.dailyTitle}</div>
+              <div className="font-bold text-white">
+                {overview.signalPerformance.dailyPerformance[0]
+                  ? `${overview.signalPerformance.dailyPerformance[0].winRate}%`
+                  : '0%'}
+              </div>
+            </div>
+            <div className="rounded-lg bg-terminal/70 p-2 border border-indigo-400/15">
+              <div className="text-[10px] text-slate-500">{dict.reports.winRate} (7D)</div>
+              <div className="font-bold text-bull-bright">
+                {overview.signalPerformance.last7dWinRate}% ({overview.signalPerformance.last7dCount})
+              </div>
+            </div>
+            <div className="rounded-lg bg-terminal/70 p-2 border border-indigo-400/15">
+              <div className="text-[10px] text-slate-500">{dict.reports.profitFactor}</div>
+              <div className="font-bold text-gold-bright">
+                {overview.signalPerformance.profitFactor}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
+            <span>Recent signals tracked: {signals.length}</span>
+            <button onClick={() => onNavigate('performance-tracker')} className="text-violet-300 hover:underline">
+              Timeframe Stats →
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Top Hero Price Strip */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-4">
+        <div className="zodice-card-interactive p-5 lg:col-span-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded bg-gold/15 px-2 py-0.5 text-xs font-bold text-gold-bright">
+                XAUUSD
+              </span>
+              <span className="text-xs text-slate-400">Spot Gold / US Dollar</span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${sessions.marketOpen
+                  ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                  : 'border-bear/40 bg-bear/15 text-bear-bright'
+                  }`}
+                title={`${sessions.marketReason} · ${sessions.marketCountdownLabel}`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${sessions.marketOpen ? 'bg-bull-bright zodice-live-dot' : 'bg-bear-bright'
+                    }`}
+                />
+                MARKET {sessions.marketStatusLabel}
+              </span>
+              <span className="text-[11px] font-mono text-slate-400">
+                {sessions.marketReason} · {sessions.marketCountdownLabel}
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${tvStatus.state === 'CONNECTED'
+                ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                : tvStatus.state === 'STALE DATA' || tvStatus.state === 'RECONNECTING'
+                  ? 'border-yellow-500/40 bg-yellow-500/15 text-yellow-300'
+                  : 'border-bear/40 bg-bear/15 text-bear-bright'
+                }`}
+            >
+              <Radio className="h-3 w-3" />
+              {tvStatus.feedStatus} ({tvStatus.state})
+            </span>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-baseline gap-4">
+            <div className="text-3xl font-bold tracking-tight text-white font-mono tabular-nums">
+              {tick ? tick.bid.toFixed(2) : '--.--'}
+            </div>
+            {tick && tick.dailyChange !== undefined && (
+              <div
+                className={`flex items-center text-sm font-mono font-semibold ${tick.dailyChange >= 0 ? 'text-bull-bright' : 'text-bear-bright'
+                  }`}
+              >
+                {tick.dailyChange >= 0 ? (
+                  <ArrowUpRight className="h-4 w-4" />
+                ) : (
+                  <ArrowDownRight className="h-4 w-4" />
+                )}
+                {tick.dailyChange >= 0 ? '+' : ''}
+                {tick.dailyChange.toFixed(2)} ({tick.dailyChangePercent?.toFixed(2)}%)
+              </div>
+            )}
+          </div>
+
+          <div className="mt-3 grid grid-cols-3 gap-2 border-t border-borderSubtle pt-3 text-xs">
+            <div>
+              <div className="text-slate-500">BID</div>
+              <div className="font-mono font-semibold text-slate-200 tabular-nums">
+                {tick ? tick.bid.toFixed(2) : 'N/A'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">ASK</div>
+              <div className="font-mono font-semibold text-slate-200 tabular-nums">
+                {tick ? tick.ask.toFixed(2) : 'N/A'}
+              </div>
+            </div>
+            <div>
+              <div className="text-slate-500">SPREAD</div>
+              <div className="font-mono font-semibold text-gold-bright tabular-nums">
+                {tick ? `${tick.spread.toFixed(2)} (${tick.spreadPoints} pts)` : 'N/A'}
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* 4-Timeframe ZODICE Intelligence Matrix (1H / 15M / 5M / 1M) */}
+        <div className="zodice-card-interactive p-5">
+          <div className="flex items-center justify-between text-xs text-slate-400">
+            <span className="flex items-center gap-1.5 font-semibold text-slate-200">
+              <Layers className="h-3.5 w-3.5 text-gold" /> 4-TF Intelligence (1H–1M)
+            </span>
+            <span>{overview.symbolSpec.marketStatus}</span>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
+            {(
+              [
+                ['H1', '1H Direction'],
+                ['M15', '15M Setup'],
+                ['M5', '5M Confirm'],
+                ['M1', '1M Precision'],
+              ] as const
+            ).map(([tf, role]) => {
+              const a = analysis[tf];
+              const pdZone = a?.premiumDiscount?.currentZone;
+              return (
+                <div
+                  key={tf}
+                  className="flex items-center justify-between gap-1 rounded-lg bg-terminal px-2 py-1.5 border border-borderSubtle/70"
+                >
+                  <span className="font-mono font-semibold text-slate-300">
+                    {role}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    {pdZone && (
+                      <span className="text-[9px] font-mono text-slate-400">
+                        {pdZone === 'DISCOUNT' ? 'DISC' : pdZone === 'PREMIUM' ? 'PREM' : 'EQ'}
+                      </span>
+                    )}
+                    <span className={`rounded border px-1.5 py-0.5 font-semibold ${tfBadgeColor(a)}`}>
+                      {tfLabel(a)}
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Active Signal & Action */}
+        <div className="zodice-card-interactive p-5 flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between text-xs">
+              <span className="flex items-center gap-1.5 font-semibold text-slate-200">
+                <Zap className="h-3.5 w-3.5 text-gold" /> Latest Signal
+              </span>
+              <span className="text-slate-400 font-mono">
+                {latestSignal?.status || 'IDLE'}
+              </span>
+            </div>
+            <div className="mt-2 flex items-center gap-2">
+              <span
+                className={`rounded-lg border px-3 py-1 text-base font-bold ${badgeColor(
+                  latestSignal?.decision
+                )}`}
+              >
+                {latestSignal?.decision || 'WAIT'}
+              </span>
+              {latestSignal && latestSignal.evidenceScore > 0 && (
+                <span className="text-xs text-slate-400">
+                  Evidence: <strong className="text-gold">{latestSignal.evidenceScore}/100</strong>
+                </span>
+              )}
+            </div>
+            <p className="mt-2 line-clamp-2 text-xs text-slate-400">
+              {latestSignal?.explanation || 'Run analysis when TradingView feed is connected.'}
+            </p>
+          </div>
+          <div className="mt-3 flex gap-2">
+            <button
+              onClick={onAnalyzeNow}
+              disabled={analyzing}
+              className="flex-1 zodice-btn-gold px-3 py-2 text-xs"
+            >
+              {analyzing ? 'Analyzing...' : 'Run MTF Analysis'}
+            </button>
+            <button
+              onClick={() => onNavigate('live-signals')}
+              className="zodice-btn-ghost px-3 py-2 text-xs"
+            >
+              Details
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Clickable 1H / 15M / 5M / 1M ZODICE Signal Card */}
+      <ZodiceSignalCard
+        overview={overview}
+        selectedTf={selectedTf}
+        onSelectTf={setSelectedTf}
+        onAnalyzeNow={onAnalyzeNow}
+        analyzing={analyzing}
+      />
+
+      {/* Institutional 4-TF Cards, Main Intelligence, Execution Panel & AI Reasoning */}
+      <InstitutionalIntelligencePanel overview={overview} />
+
+      {/* Second Row: Trade Plan, News & Macro, Session & Status */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        <div className="zodice-card-interactive p-5">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+              <ShieldCheck className="h-4 w-4 text-gold" /> Active Trade Plan
+            </span>
+            <button
+              onClick={() => onNavigate('chart-analyzer')}
+              className="text-[11px] text-gold hover:underline"
+            >
+              Open Chart
+            </button>
+          </div>
+          {latestSignal && (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL') ? (
+            <div className="mt-3 grid grid-cols-2 gap-2 text-xs font-mono">
+              <div className="rounded bg-terminal p-2 border border-borderSubtle/60">
+                <div className="text-slate-500">ENTRY ({latestSignal.entryType})</div>
+                <div className="text-gold-bright font-bold">{latestSignal.entryPrice.toFixed(2)}</div>
+              </div>
+              <div className="rounded bg-terminal p-2 border border-borderSubtle/60">
+                <div className="text-slate-500">STOP LOSS</div>
+                <div className="text-bear-bright font-bold">{latestSignal.stopLoss.toFixed(2)}</div>
+              </div>
+              <div className="rounded bg-terminal p-2 border border-borderSubtle/60">
+                <div className="text-slate-500">TP1 ({latestSignal.rr1}R)</div>
+                <div className="text-bull-bright font-bold">{latestSignal.tp1.toFixed(2)}</div>
+              </div>
+              <div className="rounded bg-terminal p-2 border border-borderSubtle/60">
+                <div className="text-slate-500">TP2 / TP3</div>
+                <div className="text-bull-bright font-bold">
+                  {latestSignal.tp2.toFixed(2)} / {latestSignal.tp3.toFixed(2)}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div className="mt-3 rounded-lg border border-borderSubtle/70 bg-terminal p-3 text-xs text-slate-400">
+              No active BUY/SELL trade plan. Current state:{' '}
+              <span className="text-yellow-300 font-semibold">
+                {latestSignal?.decision || 'WAIT'}
+              </span>
+              .
+            </div>
+          )}
+        </div>
+
+        {/* Forex Factory & Macro */}
+        <div className="zodice-card-interactive p-5">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+              <Newspaper className="h-4 w-4 text-gold" /> Forex Factory & Macro
+            </span>
+            <span
+              className={`rounded px-2 py-0.5 text-[10px] font-bold ${newsRisk === 'EXTREME' || newsRisk === 'HIGH'
+                ? 'bg-bear/20 text-bear-bright'
+                : 'bg-bull/15 text-bull-bright'
+                }`}
+            >
+              NEWS RISK: {newsRisk}
+            </span>
+          </div>
+          <div className="mt-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between rounded bg-terminal px-2.5 py-2 border border-borderSubtle/60">
+              <span className="text-slate-400">Macro Sentiment</span>
+              <span className={`rounded border px-2 py-0.5 font-semibold ${badgeColor(macro.classification)}`}>
+                {macro.classification}
+              </span>
+            </div>
+            <div className="rounded bg-terminal p-2.5 border border-borderSubtle/60">
+              <div className="text-[11px] text-slate-500">Next USD Event</div>
+              {nextEvent ? (
+                <div className="mt-0.5 flex items-center justify-between">
+                  <span className="font-semibold text-slate-200 truncate pr-2">
+                    {nextEvent.title}
+                  </span>
+                  <span className="font-mono text-gold shrink-0">
+                    {nextEvent.timeUtc} UTC
+                  </span>
+                </div>
+              ) : (
+                <div className="mt-0.5 text-slate-400">
+                  No upcoming USD event cached. Check News Signals.
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Market Session & Diagnostics */}
+        <div className="zodice-card-interactive p-5">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+              <Globe className="h-4 w-4 text-gold" /> Session & System Health
+            </span>
+            <span className="text-[11px] font-mono text-slate-400">
+              {activeSession ? `${activeSession.name} OPEN` : 'TRANSITION'}
+            </span>
+          </div>
+          <div className="mt-3 space-y-2 text-xs">
+            <div className="flex items-center justify-between rounded bg-terminal px-2.5 py-1.5 border border-borderSubtle/60">
+              <span className="text-slate-400 flex items-center gap-1">
+                <Clock className="h-3.5 w-3.5" /> Last Analysis
+              </span>
+              <span className="font-mono text-slate-200">
+                {overview.lastSuccessfulAnalysisAt
+                  ? new Date(overview.lastSuccessfulAnalysisAt).toLocaleTimeString()
+                  : 'Pending'}
+              </span>
+            </div>
+            <div className="flex items-center justify-between rounded bg-terminal px-2.5 py-1.5 border border-borderSubtle/60">
+              <span className="text-slate-400 flex items-center gap-1">
+                <Activity className="h-3.5 w-3.5" /> Local AI Engine
+              </span>
+              <span className="text-bull-bright font-semibold">ACTIVE (0 API Keys)</span>
+            </div>
+            {tvStatus.state !== 'CONNECTED' && (
+              <div className="flex items-start gap-2 rounded border border-yellow-500/30 bg-yellow-500/10 p-2 text-[11px] text-yellow-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 text-yellow-400" />
+                <span>
+                  TradingView feed is {tvStatus.state}. Live signals are safely paused until fresh ticks arrive.
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

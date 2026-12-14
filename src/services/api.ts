@@ -1,0 +1,276 @@
+import type {
+  AlertRecord,
+  BacktestReport,
+  BtcNewsItem,
+  BtcNewsStatus,
+  BtcOverviewPayload,
+  Candle,
+  DailyReportPayload,
+  EconomicEvent,
+  IndicatorSnapshot,
+  MacroAssessment,
+  MarketScannerPayload,
+  MarketSessionsState,
+  MarketSymbol,
+  ResearchItem,
+  ScreenshotAnalysisResult,
+  SignalPerformanceStats,
+  SignalRecord,
+  StrategyPerformanceItem,
+  StrategyRouterReport,
+  SystemOverviewPayload,
+  Timeframe,
+  TimeframeAnalysis,
+  TimeframePerformanceReport,
+  TradeRecord,
+  TradeReviewReport,
+  TradeSource,
+  TradeStats,
+  UserPreferences,
+  V3IntelligenceBundle,
+  ApiProviderStatus,
+  MarketDataValidationResult,
+  WeeklyReportPayload,
+  ZodiceDecisionSummary,
+} from '../../shared/types';
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, {
+    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
+    ...init,
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `HTTP ${res.status}`);
+  }
+  return res.json() as Promise<T>;
+}
+
+export const api = {
+  getOverview: () => request<SystemOverviewPayload>('/api/overview'),
+  getCandles: (tf: Timeframe) =>
+    request<{
+      timeframe: Timeframe;
+      candles: Candle[];
+      indicators: IndicatorSnapshot | null;
+      analysis: TimeframeAnalysis | null;
+    }>(`/api/tv/candles?tf=${tf}`),
+  getSignals: (symbol?: MarketSymbol) =>
+    request<{
+      signals: SignalRecord[];
+      zodiceSummary: ZodiceDecisionSummary | null;
+      signalPerformance: SignalPerformanceStats;
+    }>(`/api/signals${symbol ? `?symbol=${symbol}` : ''}`),
+  analyzeNow: (
+    symbol: MarketSymbol = 'XAUUSD',
+    accountBalanceUsd?: number | null,
+    signal?: AbortSignal
+  ) =>
+    request<{
+      symbol?: MarketSymbol;
+      analyzedAt?: number;
+      analysisDurationMs?: number;
+      signal: SignalRecord;
+      zodiceSummary: ZodiceDecisionSummary | null;
+      signalPerformance: SignalPerformanceStats;
+      overview?: SystemOverviewPayload;
+      btcOverview?: BtcOverviewPayload;
+    }>(`/api/signals/analyze?symbol=${symbol}`, {
+      method: 'POST',
+      body: JSON.stringify({ symbol, accountBalanceUsd }),
+      signal,
+    }),
+  getBtcOverview: () => request<BtcOverviewPayload>('/api/btc/overview'),
+  getBtcCandles: (tf: Timeframe) =>
+    request<{
+      timeframe: Timeframe;
+      candles: Candle[];
+      indicators: IndicatorSnapshot | null;
+      analysis: TimeframeAnalysis | null;
+    }>(`/api/btc/candles?tf=${tf}`),
+  getBtcNews: () => request<{ items: BtcNewsItem[]; status: BtcNewsStatus }>('/api/btc/news'),
+  refreshBtcNews: () =>
+    request<{ items: BtcNewsItem[]; status: BtcNewsStatus }>('/api/btc/news/refresh', {
+      method: 'POST',
+    }),
+  getMarketScanner: () => request<MarketScannerPayload>('/api/scanner'),
+  getDailyReport: (params?: { date?: string; tz?: 'UTC' | 'GMT+7'; symbol?: 'ALL' | MarketSymbol; direction?: 'ALL' | 'BUY' | 'SELL' }) => {
+    const q = new URLSearchParams();
+    if (params?.date) q.set('date', params.date);
+    if (params?.tz) q.set('tz', params.tz);
+    if (params?.symbol) q.set('symbol', params.symbol);
+    if (params?.direction) q.set('direction', params.direction);
+    return request<DailyReportPayload>(`/api/reports/daily?${q.toString()}`);
+  },
+  getWeeklyReport: (params?: { tz?: 'UTC' | 'GMT+7'; symbol?: 'ALL' | MarketSymbol; direction?: 'ALL' | 'BUY' | 'SELL'; outcome?: 'ALL' | 'WIN' | 'LOSS' | 'BREAKEVEN' }) => {
+    const q = new URLSearchParams();
+    if (params?.tz) q.set('tz', params.tz);
+    if (params?.symbol) q.set('symbol', params.symbol);
+    if (params?.direction) q.set('direction', params.direction);
+    if (params?.outcome) q.set('outcome', params.outcome);
+    return request<WeeklyReportPayload>(`/api/reports/weekly?${q.toString()}`);
+  },
+  getTradeReview: (symbol: 'ALL' | MarketSymbol = 'ALL') =>
+    request<TradeReviewReport>(`/api/review?symbol=${symbol}`),
+  getTimeframePerformance: (symbol: 'ALL' | MarketSymbol = 'ALL') =>
+    request<TimeframePerformanceReport>(`/api/performance/timeframes?symbol=${symbol}`),
+  getTvIntervals: () =>
+    request<Record<string, unknown>>('/api/tv/intervals'),
+  getStrategies: (symbol: MarketSymbol = 'XAUUSD') =>
+    request<{
+      market: MarketSymbol;
+      router: StrategyRouterReport;
+      strategyPerformance: StrategyPerformanceItem[];
+    }>(`/api/strategies?symbol=${symbol}`),
+  loadHistoricalReplay: () =>
+    request<{ ok: boolean; mode: string; overview: SystemOverviewPayload }>('/api/tv/replay', {
+      method: 'POST',
+    }),
+  runBacktest: (body?: {
+    symbol?: MarketSymbol;
+    candles?: Candle[];
+    spreadPrice?: number;
+    commissionPerLot?: number;
+    slippagePrice?: number;
+  }) =>
+    request<BacktestReport>('/api/backtest', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
+  getLearningStats: () =>
+    request<{
+      totalRecorded: number;
+      rightCount: number;
+      wrongCount: number;
+      winRate: number;
+      buyRight: number;
+      buyWrong: number;
+      buyWinRate: number;
+      sellRight: number;
+      sellWrong: number;
+      sellWinRate: number;
+      adaptiveMinConfidence: number;
+      activeLesson: string;
+    }>('/api/learning'),
+  recordSignalOutcome: (
+    signalId: string,
+    body: {
+      outcome: 'WIN' | 'LOSS';
+      direction: 'BUY' | 'SELL';
+      confidenceScore?: number;
+      rrRealized?: number;
+      notes?: string;
+    }
+  ) =>
+    request<{ ok: boolean }>(`/api/signals/${signalId}/outcome`, {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  getNews: () =>
+    request<{
+      status: { available: boolean; lastFetchAt: number | null; sourceUsed: string; errorMessage: string | null; isStale: boolean };
+      newsRisk: SystemOverviewPayload['newsRisk'];
+      events: EconomicEvent[];
+    }>('/api/news'),
+  refreshNews: () =>
+    request<{ status: unknown; events: EconomicEvent[] }>('/api/news/refresh', {
+      method: 'POST',
+    }),
+  addManualEvent: (body: {
+    title: string;
+    date: string;
+    timeUtc: string;
+    impact: string;
+    previous?: string;
+    forecast?: string;
+    actual?: string;
+  }) => request<{ ok: boolean; event: EconomicEvent }>('/api/news/manual', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  getMacro: () => request<MacroAssessment>('/api/macro'),
+  getSessions: () => request<MarketSessionsState>('/api/sessions'),
+  getTrades: (source?: TradeSource, symbol?: MarketSymbol) => {
+    const params = new URLSearchParams();
+    if (source) params.set('source', source);
+    if (symbol) params.set('symbol', symbol);
+    const qs = params.toString();
+    return request<{
+      trades: TradeRecord[];
+      stats: {
+        actual: TradeStats;
+        manual: TradeStats;
+        simulated: TradeStats;
+        combinedReal: TradeStats;
+      };
+    }>(`/api/trades${qs ? `?${qs}` : ''}`);
+  },
+  createTrade: (body: {
+    source: TradeSource;
+    symbol?: MarketSymbol;
+    direction: 'BUY' | 'SELL';
+    entryPrice: number;
+    stopLoss: number;
+    takeProfit: number;
+    lotSize: number;
+    timeframe: Timeframe;
+    notes?: string;
+  }) => request<{ ok: boolean; trade: TradeRecord }>('/api/trades', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  closeTrade: (id: string, exitPrice: number) =>
+    request<{ ok: boolean; trade: TradeRecord }>(`/api/trades/${id}/close`, {
+      method: 'POST',
+      body: JSON.stringify({ exitPrice }),
+    }),
+  getAlerts: () => request<{ alerts: AlertRecord[] }>('/api/alerts'),
+  markAlertsRead: () => request<{ ok: boolean }>('/api/alerts/read-all', { method: 'POST' }),
+  chat: (question: string) =>
+    request<{ answer: string; engine: string }>('/api/ai/chat', {
+      method: 'POST',
+      body: JSON.stringify({ question }),
+    }),
+  analyzeScreenshot: (imageBase64: string, fileName?: string) =>
+    request<ScreenshotAnalysisResult>('/api/ai/screenshot', {
+      method: 'POST',
+      body: JSON.stringify({ imageBase64, fileName }),
+    }),
+  getResearch: () => request<{ items: ResearchItem[] }>('/api/research'),
+  addResearch: (body: {
+    category: ResearchItem['category'];
+    title: string;
+    verifiedFact: string;
+    analyticalInterpretation: string;
+    source: string;
+    sourceUrl?: string;
+  }) => request<{ ok: boolean; item: ResearchItem }>('/api/research', {
+    method: 'POST',
+    body: JSON.stringify(body),
+  }),
+  getSettings: () =>
+    request<{
+      preferences: UserPreferences;
+      logs: { id: number; level: string; service: string; message: string; timestamp: number }[];
+    }>('/api/settings'),
+  saveSettings: (prefs: Partial<UserPreferences>) =>
+    request<{ ok: boolean; preferences: UserPreferences }>('/api/settings', {
+      method: 'PUT',
+      body: JSON.stringify(prefs),
+    }),
+  acknowledgeRiskReview: (note?: string) =>
+    request<{ ok: boolean; riskReviewAcknowledgedAt: number; preferences: UserPreferences }>('/api/risk/acknowledge', {
+      method: 'POST',
+      body: JSON.stringify({ note }),
+    }),
+  getApiProviders: () =>
+    request<{
+      providers: ApiProviderStatus[];
+      xauValidation: MarketDataValidationResult | null;
+      btcValidation: MarketDataValidationResult | null;
+    }>('/api/providers'),
+  refreshProviders: () =>
+    request<V3IntelligenceBundle>('/api/providers/refresh', { method: 'POST' }),
+  getV3Intelligence: () => request<V3IntelligenceBundle>('/api/v3/intelligence'),
+  createBackup: () => request<{ ok: boolean; filePath: string }>('/api/backup', { method: 'POST' }),
+};

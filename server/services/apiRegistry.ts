@@ -1,0 +1,284 @@
+import type {
+  ApiConnectionStatus,
+  ApiFreshnessStatus,
+  ApiProviderCategory,
+  ApiProviderStatus,
+} from '../../shared/types.js';
+
+interface ProviderSpec {
+  id: string;
+  name: string;
+  category: ApiProviderCategory;
+  requiresKey: boolean;
+  keyEnvVar: string | null;
+  cacheTtlMs: number;
+  rateLimitNote: string;
+  docsUrl: string;
+}
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+  fetchedAt: number;
+}
+
+const PROVIDER_SPECS: ProviderSpec[] = [
+  {
+    id: 'tv_market',
+    name: 'TradingView Primary Feed & Scanner',
+    category: 'MARKET_DATA',
+    requiresKey: false,
+    keyEnvVar: null,
+    cacheTtlMs: 15000,
+    rateLimitNote: 'Public WS & Scanner; throttled polling',
+    docsUrl: 'https://www.tradingview.com/',
+  },
+  {
+    id: 'binance_spot',
+    name: 'Binance Spot Public API (BookTicker)',
+    category: 'MARKET_DATA',
+    requiresKey: false,
+    keyEnvVar: null,
+    cacheTtlMs: 15000,
+    rateLimitNote: '1200 weight/min IP limit; cached 15s',
+    docsUrl: 'https://binance-docs.github.io/apidocs/spot/en/',
+  },
+  {
+    id: 'binance_futures',
+    name: 'Binance Futures Public API (Funding/OI/Depth)',
+    category: 'CRYPTO_INTEL',
+    requiresKey: false,
+    keyEnvVar: null,
+    cacheTtlMs: 30000,
+    rateLimitNote: 'Public Futures REST; cached 30s',
+    docsUrl: 'https://binance-docs.github.io/apidocs/futures/en/',
+  },
+  {
+    id: 'forexfactory_calendar',
+    name: 'ForexFactory Economic Calendar',
+    category: 'ECONOMIC_CALENDAR',
+    requiresKey: false,
+    keyEnvVar: null,
+    cacheTtlMs: 600000,
+    rateLimitNote: 'Public calendar feed; cached 10m',
+    docsUrl: 'https://www.forexfactory.com/calendar',
+  },
+  {
+    id: 'tv_macro_scanner',
+    name: 'TradingView Macro (DXY · US10Y · XAG · SPX)',
+    category: 'MACRO_DATA',
+    requiresKey: false,
+    keyEnvVar: null,
+    cacheTtlMs: 120000,
+    rateLimitNote: 'Cached 120s per macro cycle',
+    docsUrl: 'https://www.tradingview.com/',
+  },
+  {
+    id: 'crypto_rss_multi',
+    name: 'Multi-Source Crypto & Macro RSS (CoinDesk / Cointelegraph)',
+    category: 'FINANCIAL_NEWS',
+    requiresKey: false,
+    keyEnvVar: null,
+    cacheTtlMs: 300000,
+    rateLimitNote: 'Public syndicated RSS; cached 5m',
+    docsUrl: 'https://www.coindesk.com/',
+  },
+  {
+    id: 'gold_api',
+    name: 'GoldAPI Spot Reference (XAU/USD)',
+    category: 'MARKET_DATA',
+    requiresKey: true,
+    keyEnvVar: 'GOLD_API_KEY',
+    cacheTtlMs: 60000,
+    rateLimitNote: 'Free tier limited/month; cached 60s when configured',
+    docsUrl: 'https://www.goldapi.io/',
+  },
+  {
+    id: 'finnhub_news',
+    name: 'Finnhub Market News API',
+    category: 'FINANCIAL_NEWS',
+    requiresKey: true,
+    keyEnvVar: 'FINNHUB_API_KEY',
+    cacheTtlMs: 300000,
+    rateLimitNote: '60 req/min free tier; cached 5m when configured',
+    docsUrl: 'https://finnhub.io/docs/api',
+  },
+  {
+    id: 'fred_macro',
+    name: 'Federal Reserve Economic Data (FRED)',
+    category: 'MACRO_DATA',
+    requiresKey: true,
+    keyEnvVar: 'FRED_API_KEY',
+    cacheTtlMs: 3600000,
+    rateLimitNote: '120 req/min; cached 1h when configured',
+    docsUrl: 'https://fred.stlouisfed.org/docs/api/fred/',
+  },
+];
+
+/**
+ * Central API Provider Registry (Sections 1 & 19).
+ * Manages caching, inflight deduplication, timeouts, retries, rate-limit tracking,
+ * and backend-only secret key checks (never leaks credentials to frontend).
+ */
+export class ApiProviderRegistry {
+  private readonly cache = new Map<string, CacheEntry<unknown>>();
+  private readonly inflight = new Map<string, Promise<unknown>>();
+  private readonly states = new Map<string, ApiProviderStatus>();
+
+  constructor() {
+    for (const spec of PROVIDER_SPECS) {
+      const configured = !spec.requiresKey || Boolean(spec.keyEnvVar && process.env[spec.keyEnvVar]);
+      this.states.set(spec.id, {
+        id: spec.id,
+        name: spec.name,
+        category: spec.category,
+        requiresKey: spec.requiresKey,
+        keyEnvVar: spec.keyEnvVar,
+        configured,
+        enabled: true,
+        status: configured ? 'DISCONNECTED' : 'UNCONFIGURED',
+        freshness: 'UNAVAILABLE',
+        lastSuccessAt: null,
+        lastError: configured ? null : `Missing env var ${spec.keyEnvVar}`,
+        latencyMs: null,
+        requestCount: 0,
+        cacheHits: 0,
+        cacheTtlMs: spec.cacheTtlMs,
+        rateLimitNote: spec.rateLimitNote,
+        docsUrl: spec.docsUrl,
+      });
+    }
+  }
+
+  public getApiKey(envVar: string): string | null {
+    const val = process.env[envVar];
+    return val && val.trim().length > 0 ? val.trim() : null;
+  }
+
+  public markSuccess(providerId: string, latencyMs: number | null = null, freshness: ApiFreshnessStatus = 'REALTIME'): void {
+    const cur = this.states.get(providerId);
+    if (!cur) return;
+    this.states.set(providerId, {
+      ...cur,
+      configured: true,
+      status: 'CONNECTED',
+      freshness,
+      lastSuccessAt: Date.now(),
+      lastError: null,
+      latencyMs: latencyMs ?? cur.latencyMs,
+    });
+  }
+
+  public markFailure(providerId: string, errorMessage: string, status: ApiConnectionStatus = 'DEGRADED'): void {
+    const cur = this.states.get(providerId);
+    if (!cur) return;
+    this.states.set(providerId, {
+      ...cur,
+      status: cur.configured ? status : 'UNCONFIGURED',
+      freshness: 'UNAVAILABLE',
+      lastError: errorMessage,
+    });
+  }
+
+  public getAllStatuses(): ApiProviderStatus[] {
+    // Re-evaluate env var presence dynamically (without ever exposing values)
+    for (const spec of PROVIDER_SPECS) {
+      const cur = this.states.get(spec.id);
+      if (!cur || !spec.requiresKey || !spec.keyEnvVar) continue;
+      const configured = Boolean(this.getApiKey(spec.keyEnvVar));
+      if (configured !== cur.configured) {
+        this.states.set(spec.id, {
+          ...cur,
+          configured,
+          status: configured ? 'DISCONNECTED' : 'UNCONFIGURED',
+          lastError: configured ? null : `Missing env var ${spec.keyEnvVar}`,
+        });
+      }
+    }
+    return Array.from(this.states.values());
+  }
+
+  public async fetchWithCache<T>(
+    providerId: string,
+    cacheKey: string,
+    fetcher: () => Promise<T>,
+    ttlOverrideMs?: number
+  ): Promise<{ ok: true; data: T; cached: boolean } | { ok: false; error: string }> {
+    const state = this.states.get(providerId);
+    const now = Date.now();
+    const ttl = ttlOverrideMs ?? state?.cacheTtlMs ?? 30000;
+
+    if (state?.requiresKey && !this.getApiKey(state.keyEnvVar || '')) {
+      this.markFailure(providerId, `Missing env var ${state.keyEnvVar}`, 'UNCONFIGURED');
+      return { ok: false, error: `Missing API key (${state.keyEnvVar})` };
+    }
+
+    const hit = this.cache.get(cacheKey);
+    if (hit && hit.expiresAt > now) {
+      if (state) state.cacheHits += 1;
+      return { ok: true, data: hit.value as T, cached: true };
+    }
+
+    const existingFlight = this.inflight.get(cacheKey);
+    if (existingFlight) {
+      try {
+        const data = (await existingFlight) as T;
+        return { ok: true, data, cached: true };
+      } catch (err) {
+        return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+      }
+    }
+
+    const run = async (): Promise<T> => {
+      if (state) state.requestCount += 1;
+      const start = Date.now();
+      let lastErr: unknown;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const data = await fetcher();
+          this.cache.set(cacheKey, { value: data, fetchedAt: Date.now(), expiresAt: Date.now() + ttl });
+          this.markSuccess(providerId, Date.now() - start, 'REALTIME');
+          return data;
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 200));
+          }
+        }
+      }
+      const msg = lastErr instanceof Error ? lastErr.message : 'Request failed';
+      const status: ApiConnectionStatus = msg.includes('429')
+        ? 'RATE_LIMITED'
+        : msg.includes('401') || msg.includes('403')
+          ? 'DISCONNECTED'
+          : 'DEGRADED';
+      this.markFailure(providerId, msg, status);
+      throw lastErr;
+    };
+
+    const promise = run();
+    this.inflight.set(cacheKey, promise);
+    try {
+      const data = await promise;
+      return { ok: true, data, cached: false };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
+    } finally {
+      this.inflight.delete(cacheKey);
+    }
+  }
+
+  public async fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 6000): Promise<T> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...init, signal: controller.signal });
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      }
+      return (await res.json()) as T;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}

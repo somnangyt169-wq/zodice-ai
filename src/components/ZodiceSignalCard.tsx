@@ -1,0 +1,589 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { CheckCircle2, Clock, Radio, Zap } from 'lucide-react';
+import type { SystemOverviewPayload, Timeframe } from '../../shared/types';
+import { useTranslation } from '../i18n/LanguageContext';
+import { api } from '../services/api';
+
+interface Props {
+  overview: SystemOverviewPayload;
+  selectedTf: Timeframe;
+  onSelectTf: (tf: Timeframe) => void;
+  onAnalyzeNow?: () => void;
+  analyzing?: boolean;
+}
+
+const AUTO_ANALYZE_INTERVAL_SEC = 30;
+
+const TF_LABELS: Record<Timeframe, string> = {
+  H4: '4H',
+  H1: '1H',
+  M30: '30M',
+  M15: '15M',
+  M5: '5M',
+  M1: '1M',
+};
+
+const TF_ROLES: Record<Timeframe, string> = {
+  H4: 'MACRO TREND · HTF 4H',
+  H1: 'MAIN DIRECTION · 1H',
+  M30: 'STRUCTURE CONFIRM · 30M',
+  M15: 'SETUP TRIGGER · 15M',
+  M5: 'ENTRY CONFIRMATION · 5M',
+  M1: 'PRECISION ENTRY · LTF 1M',
+};
+
+export const ZodiceSignalCard: React.FC<Props> = ({
+  overview,
+  selectedTf,
+  onSelectTf,
+  onAnalyzeNow,
+  analyzing = false,
+}) => {
+  const { language, dict } = useTranslation();
+  const [autoAnalyze, setAutoAnalyze] = useState(true);
+  const [unlockingRisk, setUnlockingRisk] = useState(false);
+  const [autoCountdown, setAutoCountdown] = useState(AUTO_ANALYZE_INTERVAL_SEC);
+  const [nowMs, setNowMs] = useState(Date.now());
+  const onAnalyzeNowRef = useRef(onAnalyzeNow);
+  onAnalyzeNowRef.current = onAnalyzeNow;
+
+  const { tick, tvStatus, latestSignal, analysis, indicators, zodiceSummary, signalPerformance, lastSuccessfulAnalysisAt } = overview;
+  const activeAna = analysis[selectedTf];
+  const activeInd = indicators[selectedTf];
+
+  // 1s live clock + Auto-Analyze 30s countdown (uses ref so live ticks never reset/delay the timer)
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setNowMs(Date.now());
+      if (autoAnalyze && onAnalyzeNowRef.current) {
+        setAutoCountdown((prev) => {
+          if (prev <= 1) {
+            onAnalyzeNowRef.current?.();
+            return AUTO_ANALYZE_INTERVAL_SEC;
+          }
+          return prev - 1;
+        });
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [autoAnalyze]);
+
+  const handleManualAnalyze = () => {
+    setAutoCountdown(AUTO_ANALYZE_INTERVAL_SEC);
+    onAnalyzeNow?.();
+  };
+
+  const formatAgo = (diffMs: number) => {
+    const s = Math.max(0, Math.floor(diffMs / 1000));
+    if (s < 60) return `${s}s ago`;
+    const m = Math.floor(s / 60);
+    if (m < 60) return `${m}m ${s % 60}s ago`;
+    const h = Math.floor(m / 60);
+    return `${h}h ${m % 60}m ago`;
+  };
+
+  const decision = latestSignal?.decision ?? 'WAIT';
+  const decisionStyle =
+    decision === 'BUY'
+      ? 'bg-bull/20 text-bull-bright border-bull/50'
+      : decision === 'SELL'
+        ? 'bg-bear/20 text-bear-bright border-bear/50'
+        : 'bg-yellow-500/15 text-yellow-300 border-yellow-500/40';
+
+  const signalRefTime =
+    latestSignal && (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL')
+      ? latestSignal.createdAt
+      : lastSuccessfulAnalysisAt ?? tick?.time ?? nowMs;
+  const signalAgoLabel = formatAgo(nowMs - signalRefTime);
+
+  const buildNarrative = () => {
+    if (!activeAna) {
+      return `No completed ${TF_LABELS[selectedTf]} candles available yet.`;
+    }
+    const emaText =
+      activeInd?.emaAlignment === 'BULLISH'
+        ? 'bullish stacked EMAs'
+        : activeInd?.emaAlignment === 'BEARISH'
+          ? 'bearish stacked EMAs'
+          : 'mixed EMA alignment';
+    const macdText =
+      activeInd?.macd && activeInd.macd.histogram > 0
+        ? 'rising MACD momentum'
+        : activeInd?.macd && activeInd.macd.histogram < 0
+          ? 'falling MACD momentum'
+          : 'neutral MACD';
+    const rsiText =
+      activeInd?.rsi14 !== null && activeInd?.rsi14 !== undefined
+        ? `RSI at ${Math.round(activeInd.rsi14)}`
+        : 'RSI pending';
+    const adxText =
+      activeInd?.adx !== null && activeInd?.adx !== undefined
+        ? `ADX at ${Math.round(activeInd.adx.adx)}`
+        : '';
+    const latestBreak = activeAna.structureBreaks[activeAna.structureBreaks.length - 1];
+    const structText = latestBreak
+      ? `${latestBreak.type} (${latestBreak.direction.toLowerCase()}) at ${latestBreak.price.toFixed(2)}`
+      : 'consolidating structure';
+
+    const lead =
+      activeAna.trend === 'BULLISH'
+        ? 'Bullish'
+        : activeAna.trend === 'BEARISH'
+          ? 'Bearish'
+          : 'Ranging';
+
+    return `${lead} — The ${TF_LABELS[selectedTf]} tape shows ${activeAna.trend.toLowerCase()} price action with ${emaText}, ${macdText}, ${rsiText}${adxText ? `, and ${adxText}` : ''}, confirming ${structText}.`;
+  };
+
+  const hasPlan =
+    latestSignal && (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL');
+
+  const formatExpiry = (ms: number) => {
+    const gmt7 = new Date(ms + 7 * 3600 * 1000).toISOString().slice(11, 16);
+    const utc = new Date(ms).toISOString().slice(11, 16);
+    return `${gmt7} GMT+7 (${utc} UTC)`;
+  };
+
+  const formatDateTimeFull = (ms: number) => {
+    const d = new Date(ms);
+    return (
+      d.toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: false,
+      })
+    );
+  };
+
+  const livePnlUnits =
+    hasPlan && latestSignal && tick
+      ? latestSignal.decision === 'BUY'
+        ? tick.bid - latestSignal.entryPrice
+        : latestSignal.entryPrice - tick.ask
+      : 0;
+  const liveR =
+    hasPlan && latestSignal && latestSignal.riskUnits > 0
+      ? livePnlUnits / latestSignal.riskUnits
+      : 0;
+
+  const atr = activeInd?.atr ?? 3.5;
+  const entryDist =
+    hasPlan && latestSignal && tick
+      ? Math.abs(latestSignal.entryPrice - tick.bid)
+      : 0;
+  const atrMult = atr > 0 ? (entryDist / atr).toFixed(2) : '0.00';
+
+  const localizedDecision =
+    decision === 'BUY' ? dict.common.buy : decision === 'SELL' ? dict.common.sell : dict.common.wait;
+  const activeExplanation =
+    language === 'km' && latestSignal?.explanationKm
+      ? latestSignal.explanationKm
+      : latestSignal?.whyThisTrade || latestSignal?.explanation || '';
+
+  return (
+    <div className="space-y-3">
+      {/* Full-width Gold Auto-Analyze Bar */}
+      {onAnalyzeNow && (
+        <div className="space-y-2">
+          <button
+            onClick={handleManualAnalyze}
+            disabled={analyzing}
+            className="w-full zodice-btn-gold py-3 px-4 text-xs uppercase tracking-wider"
+          >
+            <Zap className={`h-4 w-4 ${analyzing ? 'animate-pulse' : ''}`} />
+            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1H · 15M · 5M · 1M)
+          </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/20 bg-terminal/85 px-3.5 py-2 text-[11px]">
+            <span className="text-slate-400">
+              <strong className="text-cyan-300">ZODICE SMC + ICT ENGINE</strong> · Scans 1H / 15M / 5M / 1M TradingView feeds &amp; enforces Discount BUY / Premium SELL.
+            </span>
+            <button
+              onClick={() => setAutoAnalyze((v) => !v)}
+              className={`zodice-btn rounded-full px-3 py-1 text-[11px] border ${
+                autoAnalyze
+                  ? 'border-bull/50 bg-bull/15 text-bull-bright'
+                  : 'border-borderSubtle bg-panel text-slate-400 hover:text-white'
+              }`}
+            >
+              Auto Analyze: {autoAnalyze ? `ON (${autoCountdown}s)` : 'OFF'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Signal Card with Semantic Galaxy Glow (BUY emerald / SELL red / WAIT amber) */}
+      <div
+        className={`p-5 space-y-4 ${
+          decision === 'BUY'
+            ? 'zodice-signal-buy'
+            : decision === 'SELL'
+              ? 'zodice-signal-sell'
+              : 'zodice-card'
+        }`}
+      >
+        {/* Top Row: Decision + Symbol + Clickable 1H/30M/15M/5M + Live Price */}
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <span className={`rounded-lg border px-3 py-1 text-sm font-black tracking-wide ${decisionStyle}`}>
+              {localizedDecision}
+            </span>
+            <span className="text-base font-extrabold text-white tracking-wide">XAUUSD</span>
+            <div className="flex items-center gap-1 rounded-lg bg-terminal p-1 border border-borderSubtle">
+              {(['H1', 'M15', 'M5', 'M1'] as Timeframe[]).map((tf) => {
+                const active = selectedTf === tf;
+                return (
+                  <button
+                    key={tf}
+                    onClick={() => onSelectTf(tf)}
+                    className={`rounded-md px-2.5 py-0.5 text-xs font-bold transition ${
+                      active
+                        ? 'bg-gold text-obsidian shadow-sm'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {TF_LABELS[tf]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {hasPlan && latestSignal && tick && (
+              <span
+                className={`rounded-lg border px-2.5 py-1 text-xs font-mono font-bold ${
+                  livePnlUnits >= 0
+                    ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                    : 'border-bear/40 bg-bear/15 text-bear-bright'
+                }`}
+              >
+                {latestSignal.status} · {livePnlUnits >= 0 ? '+' : ''}
+                {livePnlUnits.toFixed(2)} ({liveR >= 0 ? '+' : ''}
+                {liveR.toFixed(2)}R)
+              </span>
+            )}
+            <span className="text-xl font-black font-mono text-white tabular-nums">
+              {tick ? `$${tick.bid.toFixed(2)}` : '--.--'}
+            </span>
+          </div>
+        </div>
+
+        {/* Status Pills */}
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 font-semibold ${
+                tvStatus.feedStatus === 'LIVE'
+                  ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                  : 'border-yellow-500/40 bg-yellow-500/15 text-yellow-300'
+              }`}
+            >
+              <Radio className="h-3 w-3" />
+              {tvStatus.feedStatus === 'LIVE'
+                ? `Live · ${signalAgoLabel} · ${
+                    latestSignal && (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL')
+                      ? `${latestSignal.decision} Dropped `
+                      : 'Analyzed '
+                  }${new Date(signalRefTime).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit',
+                  })}`
+                : `${tvStatus.feedStatus}`}
+            </span>
+            <span className="inline-flex items-center gap-1 text-slate-400">
+              <CheckCircle2 className="h-3.5 w-3.5 text-bull-bright" />
+              {tvStatus.sourceName || 'TradingView OANDA:XAUUSD'} ·{' '}
+              {TF_LABELS[selectedTf]}
+            </span>
+          </div>
+
+          {(() => {
+            const isActiveDuplicateLock =
+              hasPlan &&
+              latestSignal &&
+              (latestSignal.status === 'LIVE' || latestSignal.status === 'CONFIRMED') &&
+              zodiceSummary?.rejectionReasons?.some((r) => r.includes('already open'));
+            const isReviewLock = Boolean(zodiceSummary?.riskManagement?.reviewLockRequired);
+            const displayRegime = isActiveDuplicateLock
+              ? `ACTIVE ${latestSignal.decision} · ${latestSignal.status}`
+              : isReviewLock
+                ? dict.risk.reviewLockActive
+                : zodiceSummary?.marketRegime === 'WEAK_OR_UNSAFE'
+                  ? zodiceSummary.alignmentStatus || 'CAPITAL PROTECTION WAIT'
+                  : zodiceSummary?.alignmentStatus || zodiceSummary?.marketRegime?.replace(/_/g, ' ') || 'SYNCED';
+            const regimeBadgeClass = isActiveDuplicateLock
+              ? 'border-bull/40 bg-bull/10 text-bull-bright'
+              : isReviewLock
+                ? 'border-bear/40 bg-bear/10 text-bear-bright'
+                : zodiceSummary?.marketRegime === 'WEAK_OR_UNSAFE'
+                  ? 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300'
+                  : zodiceSummary?.marketRegime === 'CONFLICTING' ||
+                      zodiceSummary?.marketRegime === 'REVERSAL_DEVELOPING'
+                    ? 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300'
+                    : zodiceSummary?.marketRegime === 'PARTIAL_ALIGNMENT'
+                      ? 'border-gold/40 bg-gold/10 text-gold-bright'
+                      : 'border-bull/40 bg-bull/10 text-bull-bright';
+            return (
+              <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${regimeBadgeClass}`}>
+                ZODICE SMC/ICT 1H·15M·5M·1M · {displayRegime}
+              </span>
+            );
+          })()}
+        </div>
+
+        {/* SMC + ICT Mandatory Checklist (OB + CHoCH + FVG) */}
+        {(() => {
+          const smc = zodiceSummary?.smcIctReport ?? latestSignal?.smcIctReport;
+          if (!smc) return null;
+          const pill = (label: string, ok: boolean) => (
+            <span
+              className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold ${
+                ok
+                  ? 'border-bull/45 bg-bull/15 text-bull-bright'
+                  : 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300'
+              }`}
+            >
+              {label} {ok ? '✓' : '✗'}
+            </span>
+          );
+          return (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/25 bg-terminal/75 px-3 py-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="font-bold text-cyan-300 mr-1">SMC + ICT:</span>
+                {pill('OB', smc.hasOrderBlock)}
+                {pill('CHoCH', smc.hasChoch)}
+                {pill('FVG', smc.hasFvg)}
+                {pill('SWEEP', smc.hasLiquiditySweep)}
+                {smc.hasOteZone && pill('OTE', true)}
+                {smc.ictModule?.killZone && (
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-mono font-bold ${
+                      smc.ictModule.killZone.isActive
+                        ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
+                        : 'border-borderSubtle bg-panel text-slate-400'
+                    }`}
+                  >
+                    {smc.ictModule.killZone.activeKillZone.replace('_', ' ')}
+                  </span>
+                )}
+              </div>
+              <span className="text-[11px] text-slate-300">
+                {language === 'km' ? smc.summaryKm : smc.summaryEn}
+              </span>
+            </div>
+          );
+        })()}
+
+        {/* Selected Timeframe Narrative */}
+        <div className="space-y-1.5 border-t border-borderSubtle pt-3">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
+            — {TF_LABELS[selectedTf]} ({dict.timeframes[selectedTf].role}) · {tvStatus.feedStatus}
+          </div>
+          <p className="text-sm text-slate-200 leading-relaxed">{buildNarrative()}</p>
+        </div>
+
+        {/* Entry Trigger & Targets */}
+        <div className="space-y-2.5 border-t border-borderSubtle pt-3">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-gold">
+            — {dict.signals.entryPrice} · {TF_LABELS[selectedTf]}
+          </div>
+
+          {hasPlan && latestSignal ? (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
+                  <div className="text-[11px] font-semibold text-slate-400">{dict.signals.entryZone}</div>
+                  <div
+                    className={`mt-0.5 text-lg font-black font-mono tabular-nums ${
+                      latestSignal.decision === 'BUY' ? 'text-bull-bright' : 'text-bear-bright'
+                    }`}
+                  >
+                    ${latestSignal.entryZoneLow.toFixed(2)} – ${latestSignal.entryZoneHigh.toFixed(2)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono text-slate-400">
+                    {latestSignal.entryType} · {latestSignal.decision} · {dict.signals.evidenceScore} {latestSignal.confidenceScore}/100
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
+                  <div className="text-[11px] font-semibold text-slate-400">{dict.signals.stopLoss}</div>
+                  <div className="mt-0.5 text-lg font-black font-mono text-bear-bright tabular-nums">
+                    ${latestSignal.stopLoss.toFixed(2)}
+                  </div>
+                  <div className="mt-0.5 text-[11px] font-mono text-slate-400">
+                    {latestSignal.netRr1 !== undefined
+                      ? `${dict.signals.netRr} 1:${latestSignal.netRr1} (${dict.signals.grossRr} 1:${latestSignal.rr1})`
+                      : latestSignal.smartExitReport
+                        ? `R:R 1:${latestSignal.smartExitReport.rrRangeMin}–1:${latestSignal.smartExitReport.rrRangeMax} (est. 1:${latestSignal.rr1})`
+                        : `R:R 1:${latestSignal.rr1}`}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
+                  <div className="text-[11px] font-semibold text-slate-400">{dict.signals.takeProfit1}</div>
+                  <div className="mt-0.5 text-lg font-black font-mono text-bull-bright tabular-nums">
+                    ${latestSignal.tp1.toFixed(2)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
+                  <div className="text-[11px] font-semibold text-slate-400">{dict.signals.takeProfit2}</div>
+                  <div className="mt-0.5 text-lg font-black font-mono text-bull-bright tabular-nums">
+                    ${latestSignal.tp2.toFixed(2)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
+                  <div className="text-[11px] font-semibold text-slate-400">{dict.signals.takeProfit3}</div>
+                  <div className="mt-0.5 text-lg font-black font-mono text-bull-bright tabular-nums">
+                    {latestSignal.tp3 > 0 ? `$${latestSignal.tp3.toFixed(2)}` : dict.common.noData}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-1 pt-1 text-xs text-slate-400 font-mono">
+                <div className="flex items-start gap-1.5">
+                  <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-500" />
+                  <span>
+                    Opened: {formatDateTimeFull(latestSignal.createdAt)} · Result/Updated:{' '}
+                    {formatDateTimeFull(latestSignal.updatedAt)} · Valid until {formatExpiry(latestSignal.expiresAt)}
+                  </span>
+                </div>
+                <div>
+                  Entry distance: ${entryDist.toFixed(2)} ({atrMult} ATR) · Invalidation: ${latestSignal.invalidationLevel.toFixed(2)}
+                </div>
+              </div>
+
+              {/* Live Latest Closed Results & Daily Win Rate Strip */}
+              <div className="border-t border-borderSubtle pt-3 space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-gold">
+                    — LIVE TRACK RECORD &amp; RESULT TIMES
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-300">
+                    Closed: <strong>{signalPerformance.resolvedSignals}</strong> · Win Rate:{' '}
+                    <strong className="text-bull-bright">{signalPerformance.winRate}%</strong> · Total R:{' '}
+                    <strong className="text-gold">
+                      {signalPerformance.totalRAtTp1 >= 0 ? '+' : ''}
+                      {signalPerformance.totalRAtTp1}R
+                    </strong>
+                  </span>
+                </div>
+                {signalPerformance.latestClosed.length > 0 ? (
+                  <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-5 font-mono text-[11px]">
+                    {signalPerformance.latestClosed.map((c) => {
+                      const isLoss = c.status === 'STOP LOSS HIT';
+                      return (
+                        <div
+                          key={c.id}
+                          className={`flex items-center justify-between rounded-lg border px-2.5 py-1.5 ${
+                            isLoss
+                              ? 'border-bear/40 bg-bear/10'
+                              : 'border-bull/40 bg-bull/10'
+                          }`}
+                        >
+                          <span className={isLoss ? 'text-bear-bright font-bold' : 'text-bull-bright font-bold'}>
+                            {c.direction} · {c.status}
+                          </span>
+                          <span className="text-slate-400 text-[10px]">
+                            {new Date(c.closedAt).toLocaleString('en-US', {
+                              month: 'short',
+                              day: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="text-[11px] text-slate-500">
+                    Monitoring live ticks for TP1 / TP2 / TP3 or SL result. Closed results and exact result times appear here automatically.
+                  </div>
+                )}
+              </div>
+
+              {/* WHY THIS PLAN (V2 Signal Brief) */}
+              <div className="space-y-1.5 border-t border-borderSubtle pt-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-gold">
+                    — {dict.signals.whyThisTrade} · {latestSignal.finalDecision ?? 'TRADE'}
+                  </span>
+                  {latestSignal.v2EvidenceBreakdown && (
+                    <span className="font-mono text-[10px] text-slate-400">
+                      {dict.signals.evidenceScore} {latestSignal.v2EvidenceBreakdown.total}/100 (Trend {latestSignal.v2EvidenceBreakdown.trendAlignment}/20 · Struct {latestSignal.v2EvidenceBreakdown.marketStructure}/20 · Liq {latestSignal.v2EvidenceBreakdown.liquidityConfirmation}/15 · Entry {latestSignal.v2EvidenceBreakdown.entryConfirmation}/15)
+                    </span>
+                  )}
+                </div>
+                <p className="text-slate-300 leading-relaxed">
+                  {activeExplanation}
+                </p>
+                {latestSignal.whyThisEntry && (
+                  <p className="text-slate-400">
+                    <strong className="text-slate-200">{dict.signals.entryPrice}:</strong> {latestSignal.whyThisEntry}
+                  </p>
+                )}
+                {latestSignal.slJustification && (
+                  <p className="text-slate-400">
+                    <strong className="text-slate-200">{dict.signals.stopLoss}:</strong> {latestSignal.slJustification}
+                  </p>
+                )}
+                {activeAna?.liquidityLevels[0] && (
+                  <p className="text-slate-400">
+                    Key {TF_LABELS[selectedTf]} liquidity: {activeAna.liquidityLevels[activeAna.liquidityLevels.length - 1].label}
+                    {activeAna.orderBlocks.length > 0
+                      ? ` · Active ${activeAna.orderBlocks[activeAna.orderBlocks.length - 1].direction} OB (${activeAna.orderBlocks[activeAna.orderBlocks.length - 1].bottom}–${activeAna.orderBlocks[activeAna.orderBlocks.length - 1].top})`
+                      : ''}
+                  </p>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5 text-xs text-slate-300 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="font-bold text-yellow-300">
+                  {dict.common.wait} · {zodiceSummary?.alignmentStatus ?? '4-TF SMC+ICT SYNC'}
+                </div>
+                {zodiceSummary?.riskManagement?.reviewLockRequired && (
+                  <button
+                    type="button"
+                    disabled={unlockingRisk}
+                    onClick={async () => {
+                      setUnlockingRisk(true);
+                      try {
+                        await api.acknowledgeRiskReview('Confirmed risk review from ZODICE Signal Card');
+                        onAnalyzeNow?.();
+                      } finally {
+                        setUnlockingRisk(false);
+                      }
+                    }}
+                    className="rounded-lg border border-cyan-400/40 bg-cyan-500/15 px-2.5 py-1 text-[11px] font-bold text-cyan-200 hover:bg-cyan-500/25 disabled:opacity-50"
+                  >
+                    {unlockingRisk ? dict.common.saving : dict.risk.acknowledgeReview}
+                  </button>
+                )}
+              </div>
+              <p className="text-slate-400">
+                {(language === 'km' && latestSignal?.explanationKm
+                  ? latestSignal.explanationKm
+                  : zodiceSummary?.explanation || latestSignal?.explanation) ||
+                  'ZODICE is waiting for synchronized 1H → 15M → 5M → 1M alignment and SMC+ICT OB + BOS/CHoCH + FVG/iFVG confluence.'}
+              </p>
+              {zodiceSummary?.rejectionReasons && zodiceSummary.rejectionReasons.length > 0 && (
+                <div className="text-[11px] font-mono text-slate-400">
+                  <strong className="text-slate-200">{dict.signals.rejectionReasons}:</strong>{' '}
+                  {zodiceSummary.rejectionReasons.slice(0, 2).join(' · ')}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
