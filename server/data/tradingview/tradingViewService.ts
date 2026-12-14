@@ -1,0 +1,783 @@
+import { EventEmitter } from 'node:events';
+import WebSocket from 'ws';
+import type {
+  Candle,
+  CandleFreshnessState,
+  MarketSymbol,
+  SymbolSpec,
+  TickData,
+  Timeframe,
+  TradingViewConnectionState,
+  TradingViewStatus,
+} from '../../../shared/types.js';
+import { ALL_TIMEFRAMES, TV_RESOLUTION_BY_TF } from '../../../shared/types.js';
+import type { AppDatabase } from '../../db/database.js';
+import { getXauusdMarketState } from '../../services/sessionService.js';
+
+export const DEFAULT_XAUUSD_SPEC: SymbolSpec = {
+  symbol: 'XAUUSD',
+  tickSize: 0.01,
+  tickValue: 1.0,
+  minLot: 0.01,
+  maxLot: 100.0,
+  lotStep: 0.01,
+  contractSize: 100,
+  digits: 2,
+  marketStatus: 'UNKNOWN',
+  tradingSessions: ['ASIAN', 'LONDON', 'NEW YORK'],
+};
+
+export const DEFAULT_BTCUSDT_SPEC: SymbolSpec = {
+  symbol: 'BTCUSDT',
+  tickSize: 0.01,
+  tickValue: 1.0,
+  minLot: 0.001,
+  maxLot: 100.0,
+  lotStep: 0.001,
+  contractSize: 1,
+  digits: 2,
+  marketStatus: 'OPEN',
+  tradingSessions: ['24/7 CRYPTO', 'ASIA', 'LONDON', 'NEW YORK'],
+};
+
+export interface TradingViewIngestPayload {
+  tick?: TickData;
+  symbolSpec?: Partial<SymbolSpec>;
+  candles?: Partial<Record<Timeframe, Candle[]>>;
+}
+
+export interface TradingViewWebhookPayload {
+  symbol?: string;
+  tvSymbol?: string;
+  timeframe?: string;
+  bid?: number;
+  ask?: number;
+  price?: number;
+  close?: number;
+  open?: number;
+  high?: number;
+  low?: number;
+  volume?: number;
+  time?: number;
+  secret?: string;
+}
+
+export interface TradingViewServiceOptions {
+  symbol: MarketSymbol;
+  tvSymbol: string;
+  staleThresholdMs?: number;
+  defaultSpread?: number;
+}
+
+/**
+ * Unified TradingView-Only Market Data Engine.
+ * Supports completely independent instances for XAUUSD and BTCUSDT.
+ * Zero MT5 dependencies, zero silent fallbacks to non-TradingView brokers.
+ */
+export class TradingViewMarketService extends EventEmitter {
+  public readonly symbol: MarketSymbol;
+  private tvSymbol: string;
+  private state: TradingViewConnectionState = 'DISCONNECTED';
+  private sourceName: string;
+  private lastTick: TickData | null = null;
+  private symbolSpec: SymbolSpec;
+  private candles: Record<Timeframe, Candle[]> = {
+    H4: [],
+    H1: [],
+    M30: [],
+    M15: [],
+    M5: [],
+    M1: [],
+  };
+  private lastTickTime: number | null = null;
+  private lastCandleTime: Record<Timeframe, number | null> = {
+    H4: null,
+    H1: null,
+    M30: null,
+    M15: null,
+    M5: null,
+    M1: null,
+  };
+  private missingCandles: Record<Timeframe, number> = {
+    H4: 0,
+    H1: 0,
+    M30: 0,
+    M15: 0,
+    M5: 0,
+    M1: 0,
+  };
+  private reconnectAttempts = 0;
+  private errorMessage: string | null = 'Connecting to TradingView live stream...';
+  private tvWs: WebSocket | null = null;
+  private tvReconnectTimer: NodeJS.Timeout | null = null;
+  private scannerFallbackTimer: NodeJS.Timeout | null = null;
+  private watchdogTimer: NodeJS.Timeout | null = null;
+  private staleThresholdMs: number;
+  private defaultSpread: number;
+  private volume24h: number | null = null;
+  private lastWebhookDedupKey = '';
+  private tvQuoteState: {
+    bid: number;
+    ask: number;
+    lp: number;
+    open: number;
+    ch: number;
+    chp: number;
+    vol: number;
+    chReceived: boolean;
+    chpReceived: boolean;
+  } = { bid: 0, ask: 0, lp: 0, open: 0, ch: 0, chp: 0, vol: 0, chReceived: false, chpReceived: false };
+
+  constructor(
+    private readonly db: AppDatabase,
+    options: TradingViewServiceOptions
+  ) {
+    super();
+    this.symbol = options.symbol;
+    this.tvSymbol = options.tvSymbol;
+    this.sourceName = `TradingView (${this.tvSymbol})`;
+    this.staleThresholdMs =
+      options.staleThresholdMs ||
+      Number(
+        options.symbol === 'BTCUSDT'
+          ? process.env.BTC_STALE_THRESHOLD_MS || 12000
+          : process.env.TV_STALE_THRESHOLD_MS || 15000
+      );
+    this.defaultSpread = options.defaultSpread ?? (this.symbol === 'BTCUSDT' ? 0.5 : 0.35);
+    this.symbolSpec =
+      this.symbol === 'BTCUSDT' ? { ...DEFAULT_BTCUSDT_SPEC } : { ...DEFAULT_XAUUSD_SPEC };
+
+    // Recover cached historical candles from persistent DB across all 6 timeframes (not marked live until real TV tick arrives)
+    for (const tf of ALL_TIMEFRAMES) {
+      const cached = this.db.getCachedCandles(tf, 300, this.symbol);
+      if (cached.length > 0) {
+        this.candles[tf] = cached;
+        this.lastCandleTime[tf] = cached[cached.length - 1].time * 1000;
+      }
+    }
+  }
+
+  public start(): void {
+    if (this.watchdogTimer) return;
+    this.setState('CONNECTING', null);
+    this.startTradingViewWs();
+    void this.pollTradingViewScanner();
+
+    this.scannerFallbackTimer = setInterval(() => {
+      const wsAlive =
+        this.tvWs?.readyState === WebSocket.OPEN &&
+        this.lastTickTime !== null &&
+        Date.now() - this.lastTickTime < this.staleThresholdMs;
+      if (!wsAlive) {
+        void this.pollTradingViewScanner();
+      }
+    }, 10000);
+
+    this.watchdogTimer = setInterval(() => {
+      this.checkStaleness();
+    }, 2000);
+  }
+
+  public stop(): void {
+    if (this.scannerFallbackTimer) {
+      clearInterval(this.scannerFallbackTimer);
+      this.scannerFallbackTimer = null;
+    }
+    if (this.watchdogTimer) {
+      clearInterval(this.watchdogTimer);
+      this.watchdogTimer = null;
+    }
+    this.stopTradingViewWs();
+  }
+
+  public setTvSymbol(tvSymbol: string): void {
+    const clean = tvSymbol.trim().toUpperCase();
+    if (!clean || clean === this.tvSymbol) return;
+    this.tvSymbol = clean;
+    this.sourceName = `TradingView (${this.tvSymbol})`;
+    this.reconnectAttempts = 0;
+    this.tvQuoteState = {
+      bid: 0,
+      ask: 0,
+      lp: 0,
+      open: 0,
+      ch: 0,
+      chp: 0,
+      vol: 0,
+      chReceived: false,
+      chpReceived: false,
+    };
+    if (this.watchdogTimer) {
+      this.startTradingViewWs();
+    }
+  }
+
+  public getTvSymbol(): string {
+    return this.tvSymbol;
+  }
+
+  public getStatus(now = Date.now()): TradingViewStatus {
+    const dataAgeMs = this.lastTickTime !== null ? Math.max(0, now - this.lastTickTime) : null;
+    const isStale =
+      this.state === 'STALE DATA' ||
+      (this.lastTickTime !== null && dataAgeMs !== null && dataAgeMs > this.staleThresholdMs);
+
+    const feedStatus: TradingViewStatus['feedStatus'] =
+      this.state === 'DISCONNECTED' || this.state === 'RECONNECTING' || this.state === 'CONNECTING'
+        ? 'DISCONNECTED'
+        : isStale
+          ? 'STALE'
+          : dataAgeMs !== null && dataAgeMs > 15000
+            ? 'DELAYED'
+            : 'LIVE';
+
+    return {
+      symbol: this.symbol,
+      tvSymbol: this.tvSymbol,
+      sourceName: this.sourceName,
+      state: this.state,
+      feedStatus,
+      lastTickTime: this.lastTickTime,
+      lastCandleTime: { ...this.lastCandleTime },
+      missingCandles: { ...this.missingCandles },
+      reconnectAttempts: this.reconnectAttempts,
+      errorMessage: this.errorMessage,
+      isStale,
+      dataAgeMs,
+      volume24h: this.volume24h,
+    };
+  }
+
+  public getTick(): TickData | null {
+    return this.lastTick ? { ...this.lastTick } : null;
+  }
+
+  public getSymbolSpec(): SymbolSpec {
+    return { ...this.symbolSpec };
+  }
+
+  public getCandles(tf: Timeframe): Candle[] {
+    return this.candles[tf].slice();
+  }
+
+  public getConfirmedCandles(tf: Timeframe): Candle[] {
+    const raw = this.candles[tf];
+    const completed = raw.filter((c) => c.isComplete !== false);
+    return completed.length > 0 ? completed : raw;
+  }
+
+  public getIntervalMapping(): Record<Timeframe, { tvResolution: string; seconds: number; description: string }> {
+    return {
+      H4: { tvResolution: TV_RESOLUTION_BY_TF.H4, seconds: 14400, description: '4 Hours' },
+      H1: { tvResolution: TV_RESOLUTION_BY_TF.H1, seconds: 3600, description: '1 Hour' },
+      M30: { tvResolution: TV_RESOLUTION_BY_TF.M30, seconds: 1800, description: '30 Minutes' },
+      M15: { tvResolution: TV_RESOLUTION_BY_TF.M15, seconds: 900, description: '15 Minutes' },
+      M5: { tvResolution: TV_RESOLUTION_BY_TF.M5, seconds: 300, description: '5 Minutes' },
+      M1: { tvResolution: TV_RESOLUTION_BY_TF.M1, seconds: 60, description: '1 Minute (NOT 1 Month)' },
+    };
+  }
+
+  public getTimeframeFreshness(tf: Timeframe, now = Date.now()): CandleFreshnessState {
+    const list = this.candles[tf];
+    if (list.length === 0) return 'UNAVAILABLE';
+    const status = this.getStatus(now);
+    if (status.state === 'DISCONNECTED' || status.state === 'RECONNECTING') return 'DELAYED';
+    if (status.isStale) return 'DELAYED';
+    const lastBar = list[list.length - 1];
+    if (lastBar.isComplete === false) return 'FORMING';
+    return status.feedStatus === 'LIVE' ? 'CONFIRMED' : 'DELAYED';
+  }
+
+  public isLiveAndFresh(now = Date.now()): boolean {
+    if (this.state !== 'CONNECTED' || !this.lastTick || this.lastTickTime === null) {
+      return false;
+    }
+    return now - this.lastTickTime <= this.staleThresholdMs;
+  }
+
+  public checkStaleness(now = Date.now()): void {
+    const effectiveThreshold =
+      this.tvWs?.readyState === WebSocket.OPEN
+        ? Math.max(this.staleThresholdMs, 35000)
+        : this.staleThresholdMs;
+
+    if (
+      this.state === 'CONNECTED' &&
+      this.lastTickTime !== null &&
+      now - this.lastTickTime > effectiveThreshold
+    ) {
+      this.setState(
+        'STALE DATA',
+        `No fresh TradingView tick (${this.tvSymbol}) for ${Math.round((now - this.lastTickTime) / 1000)}s`
+      );
+      this.emit('stale', this.getStatus(now));
+    }
+  }
+
+  public disconnect(reason = 'TradingView feed disconnected'): void {
+    this.setState('DISCONNECTED', reason);
+    this.emit('disconnected', this.getStatus());
+  }
+
+  public ingest(payload: TradingViewIngestPayload, now = Date.now()): void {
+    if (payload.symbolSpec) {
+      this.symbolSpec = { ...this.symbolSpec, ...payload.symbolSpec, symbol: this.symbol };
+    }
+
+    if (payload.tick) {
+      const t = payload.tick;
+      const tickTime = t.time || now;
+      if (t.bid <= 0 || t.ask <= 0 || t.ask < t.bid) {
+        return;
+      }
+      if (this.lastTick) {
+        if (tickTime < this.lastTick.time) return;
+        if (
+          tickTime === this.lastTick.time &&
+          t.bid === this.lastTick.bid &&
+          t.ask === this.lastTick.ask
+        ) {
+          this.lastTickTime = Math.max(this.lastTickTime ?? 0, now);
+          return;
+        }
+      }
+      const dailyOpen =
+        t.dailyOpen ?? this.findDailyOpen(this.candles.H1) ?? t.bid;
+      const dailyChange =
+        t.dailyChange !== undefined
+          ? t.dailyChange
+          : Number((t.bid - dailyOpen).toFixed(2));
+      const dailyChangePercent =
+        t.dailyChangePercent !== undefined
+          ? t.dailyChangePercent
+          : dailyOpen > 0
+            ? Number(((dailyChange / dailyOpen) * 100).toFixed(2))
+            : 0;
+
+      if (t.volume24h !== undefined) {
+        this.volume24h = t.volume24h;
+      }
+
+      this.lastTick = {
+        ...t,
+        symbol: this.symbol,
+        spread: Number((t.ask - t.bid).toFixed(this.symbolSpec.digits)),
+        spreadPoints: Math.round((t.ask - t.bid) * 100),
+        time: tickTime,
+        dailyOpen,
+        dailyChange,
+        dailyChangePercent,
+        volume24h: t.volume24h ?? this.volume24h ?? undefined,
+      };
+      this.lastTickTime = now;
+      this.reconnectAttempts = 0;
+
+      if (this.state !== 'CONNECTED') {
+        this.setState('CONNECTED', null);
+        this.emit('reconnected', this.getStatus(now));
+      }
+      this.emit('tick', this.lastTick);
+    }
+
+    if (payload.candles) {
+      const tfSec: Record<Timeframe, number> = {
+        H4: 14400,
+        H1: 3600,
+        M30: 1800,
+        M15: 900,
+        M5: 300,
+        M1: 60,
+      };
+      for (const tf of ALL_TIMEFRAMES) {
+        const list = payload.candles[tf];
+        if (list && list.length > 0) {
+          this.candles[tf] = list.slice(-500);
+          this.lastCandleTime[tf] = list[list.length - 1].time * 1000;
+          let gaps = 0;
+          for (let i = 1; i < this.candles[tf].length; i++) {
+            const diff = this.candles[tf][i].time - this.candles[tf][i - 1].time;
+            if (diff > tfSec[tf] * 1.5 && diff < tfSec[tf] * 4) gaps += 1;
+          }
+          this.missingCandles[tf] = gaps;
+          this.db.saveCandles(tf, this.candles[tf], this.symbol);
+          this.emit('candles', { symbol: this.symbol, timeframe: tf, candles: this.candles[tf] });
+        }
+      }
+    }
+  }
+
+  /**
+   * Authorized TradingView Alert Webhook ingestion with duplicate & price validation.
+   */
+  public ingestWebhook(body: TradingViewWebhookPayload, now = Date.now()): { ok: boolean; reason?: string } {
+    const expectedSecret = process.env.TV_WEBHOOK_SECRET;
+    if (expectedSecret && body.secret !== expectedSecret) {
+      return { ok: false, reason: 'Invalid TradingView webhook secret' };
+    }
+    const price = Number(body.close ?? body.price ?? body.bid ?? 0);
+    if (!Number.isFinite(price) || price <= 0) {
+      return { ok: false, reason: 'Invalid price in TradingView webhook payload' };
+    }
+    const tsMs = body.time ? (body.time > 1e12 ? body.time : body.time * 1000) : now;
+    const dedupKey = `${body.timeframe || 'TICK'}_${price}_${tsMs}`;
+    if (dedupKey === this.lastWebhookDedupKey) {
+      return { ok: false, reason: 'Duplicate TradingView webhook alert ignored' };
+    }
+    this.lastWebhookDedupKey = dedupKey;
+
+    const bid = Number((body.bid ?? price).toFixed(2));
+    const ask = Number((body.ask ?? bid + this.defaultSpread).toFixed(2));
+    const spread = Number(Math.max(0.01, ask - bid).toFixed(2));
+    const tfRaw = String(body.timeframe || '').trim();
+    const tfUp = tfRaw.toUpperCase();
+    const tf: Timeframe | null =
+      tfUp === '240' || tfUp === '4H' || tfUp === 'H4'
+        ? 'H4'
+        : tfUp === '60' || tfUp === '1H' || tfUp === 'H1'
+          ? 'H1'
+          : tfUp === '30' || tfUp === '30M' || tfUp === 'M30'
+            ? 'M30'
+            : tfUp === '15' || tfUp === '15M' || tfUp === 'M15'
+              ? 'M15'
+              : tfUp === '5' || tfUp === '5M' || tfUp === 'M5'
+                ? 'M5'
+                : tfRaw === '1' || tfUp === '1MIN' || tfUp === 'M1' || tfUp === '1M'
+                  ? 'M1'
+                  : null;
+
+    let candles: Partial<Record<Timeframe, Candle[]>> | undefined;
+    if (tf && body.open && body.high && body.low && body.close) {
+      const barTime = Math.floor(tsMs / 1000);
+      const bar: Candle = {
+        time: barTime,
+        open: Number(body.open),
+        high: Number(body.high),
+        low: Number(body.low),
+        close: Number(body.close),
+        volume: Number(body.volume ?? 0),
+        isComplete: true,
+      };
+      const existing = [...this.candles[tf]];
+      const idx = existing.findIndex((c) => c.time === bar.time);
+      if (idx >= 0) existing[idx] = bar;
+      else existing.push(bar);
+      candles = { [tf]: existing };
+    }
+
+    this.sourceName = `TradingView Webhook (${body.tvSymbol || this.tvSymbol})`;
+    this.ingest(
+      {
+        tick: {
+          symbol: this.symbol,
+          bid,
+          ask,
+          spread,
+          spreadPoints: Math.round(spread * 100),
+          last: Number(price.toFixed(2)),
+          time: tsMs,
+          source: 'TRADINGVIEW_WEBHOOK',
+        },
+        candles,
+      },
+      now
+    );
+    return { ok: true };
+  }
+
+  private findDailyOpen(h1Candles: Candle[]): number | null {
+    if (h1Candles.length === 0) return null;
+    const todayUtc = new Date().toISOString().slice(0, 10);
+    const firstToday = h1Candles.find(
+      (c) => new Date(c.time * 1000).toISOString().slice(0, 10) === todayUtc
+    );
+    return firstToday ? firstToday.open : h1Candles[0].open;
+  }
+
+  private setState(state: TradingViewConnectionState, errorMessage: string | null): void {
+    const changed = this.state !== state || this.errorMessage !== errorMessage;
+    this.state = state;
+    this.errorMessage = errorMessage;
+    if (changed) {
+      this.emit('status', this.getStatus());
+    }
+  }
+
+  private stopTradingViewWs(): void {
+    if (this.tvReconnectTimer) {
+      clearTimeout(this.tvReconnectTimer);
+      this.tvReconnectTimer = null;
+    }
+    if (this.tvWs) {
+      try {
+        this.tvWs.removeAllListeners();
+        this.tvWs.terminate();
+      } catch {
+        // ignore close errors
+      }
+      this.tvWs = null;
+    }
+  }
+
+  private startTradingViewWs(): void {
+    this.stopTradingViewWs();
+    const pack = (msg: string) => `~m~${msg.length}~m~${msg}`;
+    const prefix = this.symbol === 'BTCUSDT' ? 'btc' : 'xau';
+
+    try {
+      const ws = new WebSocket('wss://data.tradingview.com/socket.io/websocket', {
+        origin: 'https://www.tradingview.com',
+      });
+      this.tvWs = ws;
+
+      ws.on('open', () => {
+        this.reconnectAttempts = 0;
+        this.sourceName = `TradingView Live (${this.tvSymbol})`;
+        ws.send(pack(JSON.stringify({ m: 'set_auth_token', p: ['unauthorized_user_token'] })));
+        ws.send(pack(JSON.stringify({ m: 'quote_create_session', p: [`qs_zod_${prefix}`] })));
+        ws.send(pack(JSON.stringify({ m: 'quote_add_symbols', p: [`qs_zod_${prefix}`, this.tvSymbol] })));
+
+        const tvTfs: Array<[Timeframe, string, string]> = [
+          ['H4', `cs_${prefix}_h4`, TV_RESOLUTION_BY_TF.H4],
+          ['H1', `cs_${prefix}_h1`, TV_RESOLUTION_BY_TF.H1],
+          ['M30', `cs_${prefix}_m30`, TV_RESOLUTION_BY_TF.M30],
+          ['M15', `cs_${prefix}_m15`, TV_RESOLUTION_BY_TF.M15],
+          ['M5', `cs_${prefix}_m5`, TV_RESOLUTION_BY_TF.M5],
+          ['M1', `cs_${prefix}_m1`, TV_RESOLUTION_BY_TF.M1],
+        ];
+        for (const [, sessionId, interval] of tvTfs) {
+          ws.send(pack(JSON.stringify({ m: 'chart_create_session', p: [sessionId, ''] })));
+          ws.send(
+            pack(
+              JSON.stringify({
+                m: 'resolve_symbol',
+                p: [
+                  sessionId,
+                  'sds_sym_1',
+                  '=' + JSON.stringify({ symbol: this.tvSymbol, adjustment: 'splits' }),
+                ],
+              })
+            )
+          );
+          ws.send(
+            pack(
+              JSON.stringify({
+                m: 'create_series',
+                p: [sessionId, 'sds_1', 's1', 'sds_sym_1', interval, 250, ''],
+              })
+            )
+          );
+        }
+      });
+
+      const sessionToTf: Record<string, Timeframe> = {
+        [`cs_${prefix}_h4`]: 'H4',
+        [`cs_${prefix}_h1`]: 'H1',
+        [`cs_${prefix}_m30`]: 'M30',
+        [`cs_${prefix}_m15`]: 'M15',
+        [`cs_${prefix}_m5`]: 'M5',
+        [`cs_${prefix}_m1`]: 'M1',
+      };
+
+      ws.on('message', (raw) => {
+        const text = raw.toString();
+        const frames = text.split(/~m~\d+~m~/).filter(Boolean);
+        for (const frame of frames) {
+          if (frame.startsWith('~h~')) {
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(pack(frame));
+              if (this.lastTick) {
+                this.lastTickTime = Date.now();
+                if (this.state === 'STALE DATA') {
+                  this.setState('CONNECTED', null);
+                }
+              }
+            }
+            continue;
+          }
+          try {
+            const parsed = JSON.parse(frame) as { m?: string; p?: unknown[] };
+            if ((parsed.m === 'timescale_update' || parsed.m === 'du') && Array.isArray(parsed.p)) {
+              const sessionId = String(parsed.p[0] || '');
+              const tf = sessionToTf[sessionId];
+              const seriesObj = parsed.p[1] as { sds_1?: { s?: Array<{ v?: number[] }> } } | undefined;
+              const bars = seriesObj?.sds_1?.s;
+              if (tf && Array.isArray(bars) && bars.length > 0) {
+                const incoming: Candle[] = [];
+                for (const b of bars) {
+                  const v = b.v;
+                  if (!v || v.length < 5) continue;
+                  incoming.push({
+                    time: Math.floor(v[0]),
+                    open: Number(v[1].toFixed(2)),
+                    high: Number(v[2].toFixed(2)),
+                    low: Number(v[3].toFixed(2)),
+                    close: Number(v[4].toFixed(2)),
+                    volume: Number(v[5] ?? 0),
+                    isComplete: true,
+                  });
+                }
+                if (incoming.length > 0) {
+                  if (parsed.m === 'timescale_update' && incoming.length > 10) {
+                    incoming[incoming.length - 1].isComplete = false;
+                    this.ingest({ candles: { [tf]: incoming } }, Date.now());
+                  } else {
+                    const existing = [...this.candles[tf]];
+                    for (const bar of incoming) {
+                      const idx = existing.findIndex((c) => c.time === bar.time);
+                      if (idx >= 0) existing[idx] = { ...bar, isComplete: false };
+                      else existing.push({ ...bar, isComplete: false });
+                    }
+                    if (existing.length >= 2) {
+                      existing[existing.length - 2].isComplete = true;
+                    }
+                    this.ingest({ candles: { [tf]: existing } }, Date.now());
+                  }
+                }
+              }
+              continue;
+            }
+
+            if (parsed.m === 'qsd' && Array.isArray(parsed.p)) {
+              const quotePayload = parsed.p[1] as { v?: Record<string, number> } | undefined;
+              if (quotePayload?.v) {
+                const v = quotePayload.v;
+                if (typeof v.bid === 'number') this.tvQuoteState.bid = v.bid;
+                if (typeof v.ask === 'number') this.tvQuoteState.ask = v.ask;
+                if (typeof v.lp === 'number') this.tvQuoteState.lp = v.lp;
+                if (typeof v.open_price === 'number') this.tvQuoteState.open = v.open_price;
+                if (typeof v.volume === 'number') this.tvQuoteState.vol = v.volume;
+                if (typeof v.ch === 'number') { this.tvQuoteState.ch = v.ch; this.tvQuoteState.chReceived = true; }
+                if (typeof v.chp === 'number') { this.tvQuoteState.chp = v.chp; this.tvQuoteState.chpReceived = true; }
+
+                const price = this.tvQuoteState.lp || this.tvQuoteState.bid;
+                if (price > 0) {
+                  const bid = Number((this.tvQuoteState.bid || price).toFixed(2));
+                  const ask = Number((this.tvQuoteState.ask || bid + this.defaultSpread).toFixed(2));
+                  const spread = Number(Math.max(0.01, ask - bid).toFixed(2));
+                  const dailyOpen =
+                    this.tvQuoteState.open ||
+                    (this.tvQuoteState.chReceived ? Number((price - this.tvQuoteState.ch).toFixed(2)) : price);
+                  const dailyChange = this.tvQuoteState.chReceived
+                    ? Number(this.tvQuoteState.ch.toFixed(2))
+                    : Number((bid - dailyOpen).toFixed(2));
+                  const dailyChangePercent = this.tvQuoteState.chpReceived
+                    ? Number(this.tvQuoteState.chp.toFixed(2))
+                    : dailyOpen > 0
+                      ? Number(((dailyChange / dailyOpen) * 100).toFixed(2))
+                      : 0;
+
+                  this.sourceName = `TradingView Live (${this.tvSymbol})`;
+                  this.ingest(
+                    {
+                      tick: {
+                        symbol: this.symbol,
+                        bid,
+                        ask,
+                        spread,
+                        spreadPoints: Math.round(spread * 100),
+                        last: Number(price.toFixed(2)),
+                        dailyOpen,
+                        dailyChange,
+                        dailyChangePercent,
+                        volume24h: this.tvQuoteState.vol > 0 ? this.tvQuoteState.vol : undefined,
+                        time: Date.now(),
+                        source: 'TRADINGVIEW',
+                      },
+                      symbolSpec:
+                        this.symbol === 'XAUUSD'
+                          ? { ...DEFAULT_XAUUSD_SPEC, marketStatus: getXauusdMarketState().status }
+                          : DEFAULT_BTCUSDT_SPEC,
+                    },
+                    Date.now()
+                  );
+                }
+              }
+            }
+          } catch {
+            // ignore non-JSON frame
+          }
+        }
+      });
+
+      ws.on('error', (err) => {
+        this.reconnectAttempts += 1;
+        this.setState('RECONNECTING', `TradingView stream error: ${err.message}`);
+      });
+
+      ws.on('close', () => {
+        if (!this.watchdogTimer) return;
+        this.reconnectAttempts += 1;
+        this.setState('RECONNECTING', `Reconnecting to TradingView (${this.tvSymbol})...`);
+        this.tvReconnectTimer = setTimeout(() => {
+          this.tvReconnectTimer = null;
+          this.startTradingViewWs();
+        }, 2000);
+      });
+    } catch (err) {
+      this.setState(
+        'DISCONNECTED',
+        err instanceof Error ? err.message : 'TradingView WS failed to initialize'
+      );
+    }
+  }
+
+  public async pollTradingViewScanner(): Promise<boolean> {
+    const url =
+      this.symbol === 'BTCUSDT'
+        ? 'https://scanner.tradingview.com/crypto/scan'
+        : 'https://scanner.tradingview.com/cfd/scan';
+    try {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbols: { tickers: [this.tvSymbol] },
+          columns:
+            this.symbol === 'BTCUSDT'
+              ? ['close', 'open', 'change', 'volume']
+              : ['close', 'open', 'change', 'bid', 'ask'],
+        }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (!res.ok) return false;
+      const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
+      const row = json.data?.[0]?.d;
+      if (!row || !row[0]) return false;
+
+      const close = row[0];
+      const open = row[1] || close;
+      const changePct = row[2] ?? (open > 0 ? ((close - open) / open) * 100 : 0);
+      const bid =
+        this.symbol === 'XAUUSD' && row[3] ? Number(row[3].toFixed(2)) : Number(close.toFixed(2));
+      const ask =
+        this.symbol === 'XAUUSD' && row[4]
+          ? Number(row[4].toFixed(2))
+          : Number((bid + this.defaultSpread).toFixed(2));
+      const vol = this.symbol === 'BTCUSDT' && row[3] ? row[3] : undefined;
+
+      this.sourceName = `TradingView Scanner (${this.tvSymbol})`;
+      this.ingest({
+        tick: {
+          symbol: this.symbol,
+          bid,
+          ask: ask >= bid ? ask : bid + this.defaultSpread,
+          spread: Number(Math.max(0.01, ask - bid).toFixed(2)),
+          spreadPoints: Math.round(Math.max(0.01, ask - bid) * 100),
+          last: Number(close.toFixed(2)),
+          dailyOpen: Number(open.toFixed(2)),
+          dailyChange: Number((close - open).toFixed(2)),
+          dailyChangePercent: Number(changePct.toFixed(2)),
+          volume24h: vol,
+          time: Date.now(),
+          source: 'TRADINGVIEW_SCANNER',
+        },
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+}

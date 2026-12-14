@@ -4,9 +4,9 @@ dist/
 .env.*
 
 backups/
-data/
+/data/
 
 backups/
-data/
+/data/
 *.db
 *.sqlite
