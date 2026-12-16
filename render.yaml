@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: zodice-trading-intelligent
+    runtime: node
+    plan: free
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22.11.0"
+      - key: NODE_ENV
+        value: production
+      - key: DB_PATH
+        value: ./data/ai_smart_xauusd.db

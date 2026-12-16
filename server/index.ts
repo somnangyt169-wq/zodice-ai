@@ -32,8 +32,8 @@ wss.on('connection', (ws) => {
       ts: Date.now(),
     })
   );
-  // Also push current candles so the SMC chart doesn't wait for the next candle update (3-TF: 1H, 15M, 5M)
-  for (const tf of ['H1', 'M15', 'M5'] as const) {
+  // Also push current candles so the SMC chart doesn't wait for the next candle update (4-TF: 1H, 30M, 15M, 5M)
+  for (const tf of ['H1', 'M30', 'M15', 'M5'] as const) {
     const candles = orchestrator.xauFeed.getCandles(tf);
     if (candles.length > 0) {
       ws.send(JSON.stringify({ type: 'candles', payload: { timeframe: tf, candles }, ts: Date.now() }));

@@ -3,6 +3,9 @@
   "version": "2.0.0",
   "description": "AI_SMART_XAUUSD — Professional XAUUSD Live Trading Intelligence Workspace",
   "type": "module",
+  "engines": {
+    "node": ">=22.11.0"
+  },
   "scripts": {
     "dev": "concurrently -n API,UI -c yellow,cyan \"tsx watch server/index.ts\" \"vite\"",
     "dev:server": "tsx watch server/index.ts",
