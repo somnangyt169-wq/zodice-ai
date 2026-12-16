@@ -525,7 +525,7 @@ export const SettingsWorkspace: React.FC<{
         <div>
           <label className="block text-slate-400 mb-1">Signal Frequency Mode (Daily Target)</label>
           <select
-            value={form.signalFrequencyMode || 'BALANCED'}
+            value={form.signalFrequencyMode || 'ACTIVE_SCANNING'}
             onChange={(e) =>
               setForm({
                 ...form,
@@ -534,8 +534,8 @@ export const SettingsWorkspace: React.FC<{
             }
             className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white"
           >
-            <option value="BALANCED">BALANCED — Default (3+ Setups/Day Target, OB or FVG/iFVG)</option>
-            <option value="ACTIVE_SCANNING">ACTIVE SCANNING (High-Activity London/NY/Asia Sweep Detection)</option>
+            <option value="ACTIVE_SCANNING">ACTIVE SCANNING — Default (Target 3+ Valid Signals/Day)</option>
+            <option value="BALANCED">BALANCED (OB or FVG/iFVG + 5M Trigger)</option>
             <option value="CONSERVATIVE">CONSERVATIVE (Strict OB + CHoCH + FVG Triple Confluence)</option>
           </select>
         </div>

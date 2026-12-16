@@ -537,7 +537,7 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
     if (first.signal.tp3 > 0) {
       expect(first.signal.tp3).toBeGreaterThan(first.signal.tp2);
     }
-    expect(first.signal.rr1).toBeGreaterThanOrEqual(1.5);
+    expect(first.signal.rr1).toBeGreaterThanOrEqual(1.35);
     expect(first.signal.riskManagement?.recommendedLotSize).toBeGreaterThan(0);
     expect(first.signal.structuredReport?.aiReasoning.length).toBe(8);
 

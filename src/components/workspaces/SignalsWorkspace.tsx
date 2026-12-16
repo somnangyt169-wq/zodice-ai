@@ -450,7 +450,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
           {latestSignal.confidenceBreakdown && (
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-[11px] font-mono">
               {[
-                ['6-TF Align', latestSignal.confidenceBreakdown.timeframeAgreement, 35],
+                ['3-TF Align', latestSignal.confidenceBreakdown.timeframeAgreement, 35],
                 ['15M Setup', latestSignal.confidenceBreakdown.m15SetupScore ?? latestSignal.confidenceBreakdown.structureQuality, 25],
                 ['5M Entry', latestSignal.confidenceBreakdown.m5EntryScore ?? latestSignal.confidenceBreakdown.entryConfirmation, 20],
                 ['Liquidity', latestSignal.confidenceBreakdown.liquidityConditions, 5],

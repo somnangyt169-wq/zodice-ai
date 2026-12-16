@@ -744,15 +744,15 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation */}
+      {/* Mobile Bottom Navigation (6-Tab Zoqira-Inspired Flow) */}
       <nav className="fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t border-borderSubtle/80 bg-terminal/95 py-2 lg:hidden">
         {(
           [
-            ['overview', 'Overview', LayoutDashboard],
-            ['chart-analyzer', 'Chart', ChartIcon],
-            ['live-signals', 'Signals', Zap],
-            ['news-signals', 'News', Newspaper],
-            ['ai-workspace', 'AI', Sparkles],
+            ['overview', 'OVERVIEW', LayoutDashboard],
+            ['chart-analyzer', 'TERMINAL', ChartIcon],
+            ['ai-workspace', 'GENERATE', Sparkles],
+            ['live-signals', 'SIGNALS', Zap],
+            ['my-trades', 'MY TRADES', BookOpen],
           ] as [WorkspaceId, string, React.FC<{ className?: string }>][]
         ).map(([id, label, Icon]) => {
           const active = activeTab === id;
@@ -760,15 +760,24 @@ export default function App() {
             <button
               key={id}
               onClick={() => setActiveTab(id)}
-              className={`flex flex-col items-center gap-0.5 rounded-xl px-3 py-1 text-[10px] font-semibold transition-[color,transform] duration-150 active:scale-95 ${
+              className={`flex flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[9px] font-bold tracking-wide transition-[color,transform] duration-150 active:scale-95 ${
                 active ? 'text-gold-bright' : 'text-slate-400'
               }`}
             >
               <Icon className="h-4 w-4" />
-              {tNav(language, id, label)}
+              {label}
             </button>
           );
         })}
+        <button
+          onClick={() => setMobileMenuOpen((v) => !v)}
+          className={`flex flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[9px] font-bold tracking-wide transition-[color,transform] duration-150 active:scale-95 ${
+            mobileMenuOpen ? 'text-cyan-300' : 'text-slate-400'
+          }`}
+        >
+          <Menu className="h-4 w-4" />
+          MORE
+        </button>
       </nav>
     </div>
   );

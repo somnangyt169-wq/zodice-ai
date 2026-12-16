@@ -771,6 +771,9 @@ export interface SignalRecord {
   strategyRouterReport?: StrategyRouterReport;
   syncMatrix?: SixTfSyncMatrixRow[];
   smcIctReport?: SmcIctReport | null;
+  analysisMode?: AnalysisEngineMode;
+  zoqiraState?: ZoqiraSignalState;
+  twoEngineReport?: TwoEngineAgreementReport;
   premiumDiscountZone?: 'PREMIUM' | 'DISCOUNT' | 'EQUILIBRIUM';
   dealingRange?: { high: number; low: number; equilibrium: number; rangePct?: number | null } | null;
   setupScanner?: SetupScannerReport | null;
@@ -787,6 +790,37 @@ export type ActivityProfile = 'BALANCED' | 'HIGH_ACTIVITY' | 'STRICT';
 export type SignalFrequencyMode = 'CONSERVATIVE' | 'BALANCED' | 'ACTIVE_SCANNING';
 
 export type SignalStage = 'EARLY_SETUP' | 'SETUP_CONFIRMED' | 'TRADE_CONFIRMED';
+
+export type AnalysisEngineMode =
+  | 'LOCAL ANALYSIS'
+  | 'AI-ENHANCED ANALYSIS'
+  | 'DATA UNAVAILABLE';
+
+export type ZoqiraSignalState =
+  | 'WATCHLIST'
+  | 'SETUP CONFIRMED'
+  | 'WAITING FOR ENTRY'
+  | 'BUY CONFIRMED'
+  | 'SELL CONFIRMED'
+  | 'TRADE ACTIVE'
+  | 'TP1 HIT'
+  | 'TP2 HIT'
+  | 'STOP LOSS HIT'
+  | 'CANCELLED';
+
+export interface TwoEngineProcessResult {
+  name: string;
+  decision: SignalDecision;
+  summary: string;
+  evidence: string[];
+}
+
+export interface TwoEngineAgreementReport {
+  engineA: TwoEngineProcessResult;
+  engineB: TwoEngineProcessResult;
+  agreementStatus: 'BOTH ENGINES CHOSE BUY' | 'BOTH ENGINES CHOSE SELL' | 'ENGINES DISAGREE — WAIT';
+  agreed: boolean;
+}
 
 export interface DevelopingSetupInfo {
   stage: SignalStage;
@@ -846,10 +880,35 @@ export interface ThreeMetricQuality {
   executionNotes: string[];
 }
 
+export interface HybridEngineStatus {
+  coreEngine: string;
+  aiReasoning: 'Connected' | 'Disabled' | 'Error';
+  newsIntelligence: 'Connected' | 'Delayed' | 'Disabled';
+  signalValidation: 'Passed' | 'Rejected' | 'Waiting';
+}
+
+export interface DailySignalCounter {
+  date: string;
+  targetPerDay: number;
+  signalsGenerated: number;
+  buySignals: number;
+  sellSignals: number;
+  pendingLimitSignals: number;
+  confirmedEntries: number;
+  executedTrades: number;
+  wins: number;
+  losses: number;
+  targetReached: boolean;
+  statusNote: string;
+}
+
 export interface ZodiceDecisionSummary {
   timestamp: number;
   decision: SignalDecision;
   tradeDecision?: TradeDecision;
+  marketDirection?: 'BULLISH' | 'BEARISH' | 'NEUTRAL' | 'RANGING';
+  hybridEngineStatus?: HybridEngineStatus;
+  dailySignalCounter?: DailySignalCounter;
   marketRegime: 'FULL_ALIGNMENT' | 'PARTIAL_ALIGNMENT' | 'REVERSAL_DEVELOPING' | 'CONFLICTING' | 'WEAK_OR_UNSAFE';
   marketRegimeClass?: MarketRegimeClass;
   alignmentStatus?: string;
@@ -865,6 +924,9 @@ export interface ZodiceDecisionSummary {
   timeframeModules?: Record<Timeframe, TimeframeModuleOutput>;
   syncMatrix?: SixTfSyncMatrixRow[];
   smcIctReport?: SmcIctReport | null;
+  analysisMode?: AnalysisEngineMode;
+  zoqiraState?: ZoqiraSignalState;
+  twoEngineReport?: TwoEngineAgreementReport;
   premiumDiscountZone?: 'PREMIUM' | 'DISCOUNT' | 'EQUILIBRIUM';
   dealingRange?: { high: number; low: number; equilibrium: number; rangePct?: number | null } | null;
   setupScanner?: SetupScannerReport | null;

@@ -86,6 +86,60 @@ export const OverviewWorkspace: React.FC<Props> = ({
         </div>
       </div>
 
+      {/* ZODICE Hybrid Intelligence Engine Status Strip */}
+      {overview.zodiceSummary?.hybridEngineStatus && (
+        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 text-[11px] font-mono">
+          <div className="rounded-xl border border-gold/25 bg-panel/75 px-3 py-2">
+            <div className="text-[10px] text-slate-400">CORE ENGINE</div>
+            <div className="font-bold text-gold-bright truncate">{overview.zodiceSummary.hybridEngineStatus.coreEngine}</div>
+          </div>
+          <div className="rounded-xl border border-borderSubtle bg-panel/75 px-3 py-2">
+            <div className="text-[10px] text-slate-400">AI REASONING</div>
+            <div className={`font-bold ${overview.zodiceSummary.hybridEngineStatus.aiReasoning === 'Connected' ? 'text-bull-bright' : 'text-slate-300'}`}>
+              {overview.zodiceSummary.hybridEngineStatus.aiReasoning}
+            </div>
+          </div>
+          <div className="rounded-xl border border-borderSubtle bg-panel/75 px-3 py-2">
+            <div className="text-[10px] text-slate-400">NEWS INTELLIGENCE</div>
+            <div className={`font-bold ${overview.zodiceSummary.hybridEngineStatus.newsIntelligence === 'Connected' ? 'text-cyan-300' : 'text-yellow-300'}`}>
+              {overview.zodiceSummary.hybridEngineStatus.newsIntelligence}
+            </div>
+          </div>
+          <div className="rounded-xl border border-borderSubtle bg-panel/75 px-3 py-2">
+            <div className="text-[10px] text-slate-400">SIGNAL VALIDATION</div>
+            <div className={`font-bold ${
+              overview.zodiceSummary.hybridEngineStatus.signalValidation === 'Passed'
+                ? 'text-bull-bright'
+                : overview.zodiceSummary.hybridEngineStatus.signalValidation === 'Rejected'
+                  ? 'text-bear-bright'
+                  : 'text-amber-300'
+            }`}>
+              {overview.zodiceSummary.hybridEngineStatus.signalValidation}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Daily Signal Counter (Target: 3+ Valid XAUUSD Signals / Day) */}
+      {overview.zodiceSummary?.dailySignalCounter && (
+        <div className="zodice-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs font-mono">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-bold text-gold-bright">
+              TODAY&apos;S SIGNAL TARGET: {overview.zodiceSummary.dailySignalCounter.signalsGenerated}/{overview.zodiceSummary.dailySignalCounter.targetPerDay}
+            </span>
+            <span className="text-bull-bright">BUY: {overview.zodiceSummary.dailySignalCounter.buySignals}</span>
+            <span className="text-bear-bright">SELL: {overview.zodiceSummary.dailySignalCounter.sellSignals}</span>
+            <span className="text-cyan-300">LIMIT: {overview.zodiceSummary.dailySignalCounter.pendingLimitSignals}</span>
+            <span className="text-slate-300">
+              Exec: {overview.zodiceSummary.dailySignalCounter.executedTrades} ({overview.zodiceSummary.dailySignalCounter.wins}W/{overview.zodiceSummary.dailySignalCounter.losses}L)
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-400">
+            {overview.zodiceSummary.dailySignalCounter.statusNote}
+          </span>
+        </div>
+      )}
+
       {/* XAUUSD Market Cosmic Strip + Today/7-Day Performance */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="zodice-card-gold p-4 flex flex-col justify-between gap-2">
@@ -93,8 +147,9 @@ export const OverviewWorkspace: React.FC<Props> = ({
             <span className="rounded-md bg-gold/20 border border-gold/40 px-2 py-0.5 font-black text-gold-bright">
               {dict.common.goldMarket}
             </span>
-            <span className="font-mono text-[11px] text-slate-400">
-              {tvStatus.feedStatus} · {overview.zodiceSummary?.marketRegimeClass ?? 'SCANNING'}
+            <span className="font-mono text-[11px] text-slate-300">
+              Data: <strong>{tvStatus.feedStatus}</strong> · Dir:{' '}
+              <strong className="text-gold-bright">{overview.zodiceSummary?.marketDirection ?? 'NEUTRAL'}</strong>
             </span>
           </div>
           <div className="flex items-baseline justify-between">
@@ -106,10 +161,12 @@ export const OverviewWorkspace: React.FC<Props> = ({
             </span>
           </div>
           <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
-            <span>Spread {tick ? `${tick.spreadPoints} pts` : 'N/A'}</span>
-            {overview.goldIntelligence && (
+            <span>
+              Bid/Ask {tick ? `${tick.bid.toFixed(2)} / ${tick.ask.toFixed(2)}` : 'N/A'} · Spread {tick ? `${tick.spreadPoints} pts` : 'N/A'}
+            </span>
+            {overview.zodiceSummary?.marketDirection && (
               <span className="text-slate-300">
-                {overview.goldIntelligence.bias} ({overview.goldIntelligence.score}/100)
+                Direction: {overview.zodiceSummary.marketDirection}
               </span>
             )}
             <button onClick={() => onNavigate('xauusd-intelligence')} className="text-gold-bright hover:underline">
@@ -134,26 +191,30 @@ export const OverviewWorkspace: React.FC<Props> = ({
             <div className="rounded-lg bg-terminal/70 p-2 border border-indigo-400/15">
               <div className="text-[10px] text-slate-500">{dict.reports.dailyTitle}</div>
               <div className="font-bold text-white">
-                {overview.signalPerformance.dailyPerformance[0]
+                {overview.signalPerformance.dailyPerformance[0] && overview.signalPerformance.dailyPerformance[0].closed > 0
                   ? `${overview.signalPerformance.dailyPerformance[0].winRate}%`
-                  : '0%'}
+                  : 'N/A'}
               </div>
             </div>
             <div className="rounded-lg bg-terminal/70 p-2 border border-indigo-400/15">
               <div className="text-[10px] text-slate-500">{dict.reports.winRate} (7D)</div>
               <div className="font-bold text-bull-bright">
-                {overview.signalPerformance.last7dWinRate}% ({overview.signalPerformance.last7dCount})
+                {overview.signalPerformance.last7dCount > 0
+                  ? `${overview.signalPerformance.last7dWinRate}% (${overview.signalPerformance.last7dCount} closed)`
+                  : 'N/A (0 closed)'}
               </div>
             </div>
             <div className="rounded-lg bg-terminal/70 p-2 border border-indigo-400/15">
               <div className="text-[10px] text-slate-500">{dict.reports.profitFactor}</div>
               <div className="font-bold text-gold-bright">
-                {overview.signalPerformance.profitFactor}
+                {overview.signalPerformance.profitFactor > 0 && overview.signalPerformance.profitFactor < 99
+                  ? overview.signalPerformance.profitFactor
+                  : 'N/A'}
               </div>
             </div>
           </div>
           <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
-            <span>Recent signals tracked: {signals.length}</span>
+            <span>{overview.signalPerformance.resolvedSignals} closed trades · {signals.length} signals</span>
             <button onClick={() => onNavigate('performance-tracker')} className="text-violet-300 hover:underline">
               Timeframe Stats →
             </button>

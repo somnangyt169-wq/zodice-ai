@@ -165,6 +165,6 @@ describe('ZODICE AI — Complete SMC + ICT Upgrade Verification', () => {
     });
     expect(tp.tp1.available).toBe(true);
     expect(tp.tp1.price).toBeGreaterThan(2650);
-    expect(tp.tp1.rr).toBeGreaterThanOrEqual(1.5);
+    expect(tp.tp1.rr).toBeGreaterThanOrEqual(1.35);
   });
 });

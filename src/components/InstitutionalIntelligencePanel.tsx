@@ -83,7 +83,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
             <span className="rounded-full border border-gold/40 bg-gold/10 px-2.5 py-0.5 text-gold-bright font-bold">
-              Sync Confluence: {zodiceSummary?.alignmentScorePct ?? 0}% (NOT win probability)
+              Directional Agreement: {zodiceSummary?.alignmentScorePct ?? 0}% (NOT win probability)
             </span>
             <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 text-slate-300">
               {zodiceSummary?.alignmentStatus ?? 'EVALUATING'}

@@ -313,9 +313,23 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             </span>
             <span className="inline-flex items-center gap-1 text-slate-400">
               <CheckCircle2 className="h-3.5 w-3.5 text-bull-bright" />
-              {tvStatus.sourceName || 'TradingView OANDA:XAUUSD'} ·{' '}
-              {TF_LABELS[selectedTf]}
+              {zodiceSummary?.hybridEngineStatus
+                ? `HYBRID CORE: ${zodiceSummary.hybridEngineStatus.aiReasoning === 'Connected' ? 'AI-ENHANCED' : 'ACTIVE'}`
+                : 'ZODICE HYBRID ENGINE'} · {TF_LABELS[selectedTf]}
             </span>
+            {zodiceSummary?.twoEngineReport && (
+              <span
+                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                  zodiceSummary.twoEngineReport.agreementStatus === 'BOTH ENGINES CHOSE BUY'
+                    ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                    : zodiceSummary.twoEngineReport.agreementStatus === 'BOTH ENGINES CHOSE SELL'
+                      ? 'border-bear/40 bg-bear/15 text-bear-bright'
+                      : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                }`}
+              >
+                {zodiceSummary.twoEngineReport.agreementStatus}
+              </span>
+            )}
           </div>
 
           {(() => {
@@ -346,7 +360,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                       : 'border-bull/40 bg-bull/10 text-bull-bright';
             return (
               <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${regimeBadgeClass}`}>
-                ZODICE SMC/ICT 1H·15M·5M·1M · {displayRegime}
+                ZODICE SMC/ICT 1H·15M·5M · {displayRegime}
               </span>
             );
           })()}
@@ -550,6 +564,39 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                     <strong className="text-slate-200">{dict.signals.stopLoss}:</strong> {latestSignal.slJustification}
                   </p>
                 )}
+                {/* Two-Engine & Trade Management / Invalidation / News Strip */}
+                {zodiceSummary?.twoEngineReport && (
+                  <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2 text-[11px] font-mono">
+                    <div className="rounded-lg border border-borderSubtle bg-terminal/80 px-3 py-2">
+                      <div className="text-[10px] text-slate-400">{zodiceSummary.twoEngineReport.engineA.name}</div>
+                      <div className="mt-0.5 font-bold text-slate-200">{zodiceSummary.twoEngineReport.engineA.summary}</div>
+                    </div>
+                    <div className="rounded-lg border border-borderSubtle bg-terminal/80 px-3 py-2">
+                      <div className="text-[10px] text-slate-400">{zodiceSummary.twoEngineReport.engineB.name}</div>
+                      <div className="mt-0.5 font-bold text-slate-200">{zodiceSummary.twoEngineReport.engineB.summary}</div>
+                    </div>
+                  </div>
+                )}
+                <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-3 text-[11px] font-mono">
+                  <div className="rounded-lg border border-borderSubtle bg-terminal/70 p-2.5">
+                    <div className="text-[10px] text-gold font-bold">TRADE MANAGEMENT</div>
+                    <div className="mt-1 text-slate-300">
+                      Partial TP1 (40%) → Move SL to BE → Trail TP2/TP3
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-bear/30 bg-bear/5 p-2.5">
+                    <div className="text-[10px] text-bear-bright font-bold">INVALIDATION &amp; EXPIRY</div>
+                    <div className="mt-1 text-slate-300">
+                      Invalidate @ ${latestSignal.invalidationLevel.toFixed(2)} · Exp {new Date(latestSignal.expiresAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                    </div>
+                  </div>
+                  <div className="rounded-lg border border-cyan-400/25 bg-cyan-500/5 p-2.5">
+                    <div className="text-[10px] text-cyan-300 font-bold">USD NEWS &amp; FEED</div>
+                    <div className="mt-1 text-slate-300">
+                      {latestSignal.newsConditions}
+                    </div>
+                  </div>
+                </div>
                 {activeAna?.liquidityLevels[0] && (
                   <p className="text-slate-400">
                     Key {TF_LABELS[selectedTf]} liquidity: {activeAna.liquidityLevels[activeAna.liquidityLevels.length - 1].label}

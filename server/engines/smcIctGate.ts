@@ -99,13 +99,16 @@ export function evaluateSmcIctConfluence(
   if (!hasFvg) missing.push('FVG');
 
   const hasZoneOverlap = hasOrderBlock && hasFvg;
-  const independentZoneValid = hasStructureBreak && (hasOrderBlock || hasFvg);
+  const independentZoneValid =
+    frequencyMode === 'ACTIVE_SCANNING'
+      ? hasStructureBreak && (hasOrderBlock || hasFvg || hasLiquiditySweep)
+      : hasStructureBreak && (hasOrderBlock || hasFvg);
   const passed =
     (direction === 'BUY' || direction === 'SELL') &&
     (frequencyMode === 'CONSERVATIVE' ? missing.length === 0 : independentZoneValid);
 
   const summaryEn = passed
-    ? `SMC + ICT Confirmed (${effectiveDir}${hasZoneOverlap ? ' · OB+FVG Overlap' : ''}): ${hasOrderBlock ? obDetail : 'FVG/iFVG Independent'} · ${chochDetail} · ${hasFvg ? fvgDetail : 'OB Independent'}${hasLiquiditySweep ? ' · Liq Sweep ✓' : ''}${hasOteZone ? ' · ICT OTE ✓' : ''}`
+    ? `SMC + ICT Confirmed (${effectiveDir}${hasZoneOverlap ? ' · OB+FVG Overlap' : ''}): ${hasOrderBlock ? obDetail : hasFvg ? 'FVG/iFVG Independent' : 'Liquidity Sweep + Structure'} · ${chochDetail} · ${hasFvg ? fvgDetail : hasOrderBlock ? 'OB Independent' : 'Sweep Reversal'}${hasLiquiditySweep ? ' · Liq Sweep ✓' : ''}${hasOteZone ? ' · ICT OTE ✓' : ''}`
     : `SMC + ICT WAIT: Awaiting ${missing.join(' + ')} on 15M/5M (${obDetail} | ${chochDetail} | ${fvgDetail}).`;
 
   const summaryKm = passed

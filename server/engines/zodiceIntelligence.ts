@@ -51,6 +51,7 @@ import { buildSixTfSyncMatrix, TimeframeModulesEngine } from './timeframeModules
 import { computeAdaptiveStopLoss } from './adaptiveStopLossEngine.js';
 import { routeStrategies } from './strategyRouter.js';
 import { attachLocalizedExplanation } from '../services/i18nService.js';
+import { evaluateTwoIndependentEngines } from './twoEngineValidator.js';
 
 export interface ZodiceEvaluationInput {
   tvStatus: TradingViewStatus;
@@ -65,6 +66,7 @@ export interface ZodiceEvaluationInput {
   marketValidation?: MarketDataValidationResult | null;
   newsBlackout?: NewsBlackoutAssessment | null;
   goldIntelligence?: GoldIntelligenceReport | null;
+  aiReasoningConfigured?: boolean;
 }
 
 export interface ZodiceEvaluationResult {
@@ -405,6 +407,17 @@ export class ZodiceIntelligenceEngine {
       tradeDecision = candidateDecision;
       marketRegime = 'PARTIAL_ALIGNMENT';
       alignmentStatus = `SMC 15M/5M ${m15OrM5Bullish ? 'BULLISH' : 'BEARISH'} ENTRY`;
+    } else if (
+      h1Dir !== 'WAIT' &&
+      m15HasValidSetup &&
+      m15Dir === h1Dir &&
+      (preferences.signalFrequencyMode ?? 'ACTIVE_SCANNING') === 'ACTIVE_SCANNING'
+    ) {
+      candidateDecision = h1Dir;
+      tradeDecision = h1Dir;
+      marketRegime = 'PARTIAL_ALIGNMENT';
+      alignmentStatus = `ACTIVE LIMIT SETUP (1H+15M ${h1Dir})`;
+      riskWarnings.push('LIMIT setup: 1H + 15M OB/FVG validated, awaiting 5M retest inside zone.');
     } else if (h1Dir !== 'WAIT') {
       marketRegime = 'PARTIAL_ALIGNMENT';
       alignmentStatus = `${h1Dir === 'BUY' ? 'BULLISH' : 'BEARISH'} BIAS / AWAITING ${!m15HasValidSetup ? '15M SETUP' : '5M ENTRY'}`;
@@ -1005,10 +1018,20 @@ export class ZodiceIntelligenceEngine {
       modules,
       routerReport: strategyRouterReport,
     });
+    const twoEngineReport = evaluateTwoIndependentEngines({
+      h1,
+      m15,
+      m5,
+      smcIct: smcIctReport,
+      candidateDecision,
+      rrValid: netRr1 >= (preferences.minRiskReward || 1.35),
+    });
+
     const supportingTimeframes: Timeframe[] = ACTIVE_FIVE_TIMEFRAMES.filter(
       (tf) => modules[tf]?.direction === candidateDecision
     );
-    const alignmentScorePct = Math.round((supportingTimeframes.length / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
+    const rawAlignPct = Math.round((supportingTimeframes.length / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
+    const alignmentScorePct = twoEngineReport.agreed ? rawAlignPct : Math.min(67, rawAlignPct);
 
     const scenarios = this.scenarioEngine.generate({
       livePrice: tick.bid,
@@ -1043,7 +1066,7 @@ export class ZodiceIntelligenceEngine {
       rr1,
       rr2,
       rr3,
-      confirmationRequired: '5-TF SMC/ICT hierarchy validated (1H -> 30M -> 15M -> 5M -> 1M; OB + CHoCH + FVG)',
+      confirmationRequired: '3-TF SMC/ICT hierarchy validated (1H -> 15M -> 5M; OB + FVG/iFVG + BOS/CHoCH)',
       invalidationLevel: `${finalStopLoss.toFixed(2)} (15M structural invalidation ${m15InvalidationLevel.toFixed(2)})`,
       riskReport,
       conflictReport,
@@ -1051,6 +1074,20 @@ export class ZodiceIntelligenceEngine {
       falseSignalReport,
       now,
     });
+
+    const analysisMode =
+      tvStatus.feedStatus === 'DISCONNECTED' || tvStatus.feedStatus === 'STALE' || !tick
+        ? 'DATA UNAVAILABLE'
+        : input.aiReasoningConfigured
+          ? 'AI-ENHANCED ANALYSIS'
+          : 'LOCAL ANALYSIS';
+
+    const zoqiraState =
+      candidateDecision === 'BUY'
+        ? 'BUY CONFIRMED'
+        : candidateDecision === 'SELL'
+          ? 'SELL CONFIRMED'
+          : 'WATCHLIST';
 
     const signal: SignalRecord = {
       id: `zod_${now}_${Math.random().toString(36).slice(2, 7)}`,
@@ -1122,7 +1159,7 @@ export class ZodiceIntelligenceEngine {
       smartExitReport,
       slJustification,
       tpJustification: smartExitReport.exitReasoning.join(' '),
-      whyThisTrade: `${alignmentStatus} (${regimeAssessment.regime}) with ${h1Dir} 1H bias, ${m30Dir} 30M structure, ${m15Dir} 15M setup, and ${m5Dir} 5M confirmation.`,
+      whyThisTrade: `${alignmentStatus} (${regimeAssessment.regime}) with ${h1Dir} 1H direction, ${m15Dir} 15M setup, and ${m5Dir} 5M confirmation.`,
       whyThisEntry: `${entryType} entry @ $${entryPrice.toFixed(2)} confirmed by 5M execution trigger and ${tick.spreadPoints} pts spread.`,
       finalDecision: 'TRADE',
       v2EvidenceBreakdown: {
@@ -1139,6 +1176,9 @@ export class ZodiceIntelligenceEngine {
       strategyRouterReport,
       syncMatrix,
       smcIctReport,
+      analysisMode,
+      zoqiraState,
+      twoEngineReport,
       signalStage: 'TRADE_CONFIRMED',
       developingSetup: null,
       premiumDiscountZone: pdGate.zone,
@@ -1146,9 +1186,7 @@ export class ZodiceIntelligenceEngine {
         ? { high: pdGate.rangeHigh, low: pdGate.rangeLow, equilibrium: pdGate.equilibrium, rangePct: pdGate.rangePct }
         : null,
       bestAvailableSetup: `${modules.M15.outputLabel} (${m15.marketCycle ?? 'SETUP'})`,
-      nextRequiredConfirmation: m1HasPrecisionTrigger
-        ? 'All 5 TF (1H–1M) SMC/ICT conditions aligned'
-        : 'Monitor 1M precision trigger & spread execution',
+      nextRequiredConfirmation: 'All 3-TF (1H · 15M · 5M) SMC/ICT conditions aligned',
     };
 
     const setupScanner = scanTwelveSetupModels({
@@ -1173,6 +1211,13 @@ export class ZodiceIntelligenceEngine {
       timestamp: now,
       decision: candidateDecision,
       tradeDecision,
+      marketDirection: candidateDecision === 'BUY' ? 'BULLISH' : candidateDecision === 'SELL' ? 'BEARISH' : 'NEUTRAL',
+      hybridEngineStatus: {
+        coreEngine: 'ACTIVE (1H · 15M · 5M Deterministic SMC+ICT)',
+        aiReasoning: input.aiReasoningConfigured ? 'Connected' : 'Disabled',
+        newsIntelligence: input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
+        signalValidation: 'Passed',
+      },
       marketRegime,
       marketRegimeClass: regimeAssessment.regime,
       alignmentStatus,
@@ -1206,6 +1251,9 @@ export class ZodiceIntelligenceEngine {
       explanation: signal.explanation,
       strategyRouterReport,
       smcIctReport,
+      analysisMode,
+      zoqiraState,
+      twoEngineReport,
       signalStage: 'TRADE_CONFIRMED',
       developingSetup: null,
       premiumDiscountZone: pdGate.zone,
@@ -1681,17 +1729,23 @@ export class ZodiceIntelligenceEngine {
         livePrice: tick?.bid ?? 0,
       });
 
+    const primaryWaitDir =
+      params.modules.H1.direction !== 'WAIT'
+        ? params.modules.H1.direction
+        : params.modules.M15.direction !== 'WAIT'
+          ? params.modules.M15.direction
+          : 'WAIT';
     const syncMatrix = buildSixTfSyncMatrix({ modules: params.modules, routerReport: waitRouter });
-    const alignCount = syncMatrix.filter((r) => r.confirmationStatus === 'CONFIRMED').length;
-    const alignmentScorePct = Math.round((alignCount / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
+    const alignCount =
+      primaryWaitDir === 'WAIT'
+        ? 0
+        : syncMatrix.filter((r) => r.direction === primaryWaitDir && r.confirmationStatus === 'CONFIRMED').length;
+    const rawWaitAlign = Math.round((alignCount / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
+    const alignmentScorePct = Math.min(67, rawWaitAlign);
     const smcIctReport =
       params.smcIctReport ??
       evaluateSmcIctConfluence(
-        params.modules.H1.direction !== 'WAIT'
-          ? params.modules.H1.direction
-          : params.modules.M15.direction !== 'WAIT'
-            ? params.modules.M15.direction
-            : 'WAIT',
+        primaryWaitDir,
         analyses
       );
     const bestAvailableSetup = `${params.modules.M15.outputLabel} (1H: ${params.modules.H1.outputLabel})`;
@@ -1700,7 +1754,7 @@ export class ZodiceIntelligenceEngine {
         ? `Awaiting SMC/ICT: ${smcIctReport.missing.join(' + ')}`
         : params.conflictReport?.confirmationRequired ||
           params.missingConfirmations[0] ||
-          'Awaiting aligned 1H/30M/15M/5M/1M SMC+ICT structure';
+          'Awaiting aligned 1H / 15M / 5M SMC+ICT structure';
     const currentWaitReason = params.rejectionReasons[0] || params.explanation;
 
     const signal: SignalRecord = {
@@ -1851,10 +1905,53 @@ export class ZodiceIntelligenceEngine {
           }
         : null;
 
+    const waitAnalysisMode =
+      tvStatus.feedStatus === 'DISCONNECTED' || tvStatus.feedStatus === 'STALE' || !tick
+        ? 'DATA UNAVAILABLE'
+        : params.input.aiReasoningConfigured
+          ? 'AI-ENHANCED ANALYSIS'
+          : 'LOCAL ANALYSIS';
+    const waitTwoEngine = evaluateTwoIndependentEngines({
+      h1: analyses.H1,
+      m15: analyses.M15,
+      m5: analyses.M5,
+      smcIct: smcIctReport,
+      candidateDecision: 'WAIT',
+      rrValid: false,
+    });
+    const waitZoqiraState =
+      waitStage === 'SETUP_CONFIRMED'
+        ? 'SETUP CONFIRMED'
+        : developingSetup
+          ? 'WAITING FOR ENTRY'
+          : 'WATCHLIST';
+
+    const waitDirection: ZodiceDecisionSummary['marketDirection'] =
+      analyses.H1?.trend === 'RANGING'
+        ? 'RANGING'
+        : params.modules.H1.direction === 'BUY' || analyses.H1?.trend === 'BULLISH'
+          ? 'BULLISH'
+          : params.modules.H1.direction === 'SELL' || analyses.H1?.trend === 'BEARISH'
+            ? 'BEARISH'
+            : 'NEUTRAL';
+
     const summary: ZodiceDecisionSummary = {
       timestamp: params.now,
       decision: 'WAIT',
       tradeDecision: params.tradeDecision,
+      marketDirection: waitDirection,
+      hybridEngineStatus: {
+        coreEngine:
+          waitAnalysisMode === 'DATA UNAVAILABLE'
+            ? 'PAUSED (DATA UNAVAILABLE)'
+            : 'ACTIVE (1H · 15M · 5M Deterministic SMC+ICT)',
+        aiReasoning: params.input.aiReasoningConfigured ? 'Connected' : 'Disabled',
+        newsIntelligence: params.input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
+        signalValidation: params.tradeDecision === 'NO TRADE' ? 'Rejected' : 'Waiting',
+      },
+      analysisMode: waitAnalysisMode,
+      zoqiraState: waitZoqiraState,
+      twoEngineReport: waitTwoEngine,
       signalStage: waitStage,
       developingSetup,
       marketRegime: params.marketRegime,

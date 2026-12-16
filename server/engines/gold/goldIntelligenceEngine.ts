@@ -40,7 +40,7 @@ export class GoldIntelligenceEngine {
 
     const sweeps: string[] = [];
     const falseBreakouts: string[] = [];
-    for (const tf of ['H4', 'H1', 'M30', 'M15'] as Timeframe[]) {
+    for (const tf of ['H1', 'M15', 'M5'] as Timeframe[]) {
       const ana = params.analyses[tf];
       if (!ana) continue;
       for (const l of ana.liquidityLevels.filter((x) => x.swept).slice(-2)) {
@@ -73,6 +73,7 @@ export class GoldIntelligenceEngine {
     if (h1Trend === 'BULLISH') score += 10;
     else if (h1Trend === 'BEARISH') score -= 10;
 
+    const m15Trend = params.analyses.M15?.trend ?? 'UNKNOWN';
     const openSess = params.sessions.sessions.filter((s) => s.isOpen).map((s) => s.name);
     const sessionState = openSess.length > 0 ? openSess.join(' + ') : params.sessions.marketStatusLabel;
 
@@ -83,9 +84,9 @@ export class GoldIntelligenceEngine {
       bias = 'HIGH RISK';
     } else if (params.analyses.M15?.volatility === 'EXTREME') {
       bias = 'HIGH RISK';
-    } else if (score >= 62 && h1Trend === 'BULLISH') {
+    } else if (h1Trend === 'BULLISH' && (score >= 55 || (m15Trend === 'BULLISH' && score >= 48))) {
       bias = 'BULLISH';
-    } else if (score <= 38 && h1Trend === 'BEARISH') {
+    } else if (h1Trend === 'BEARISH' && (score <= 45 || (m15Trend === 'BEARISH' && score <= 52))) {
       bias = 'BEARISH';
     } else if (params.macro.classification === 'MIXED' || h1Trend === 'RANGING') {
       bias = 'NEUTRAL';

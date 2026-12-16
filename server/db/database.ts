@@ -26,7 +26,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   tradingViewXauSymbol: 'OANDA:XAUUSD',
   tradingViewBtcSymbol: 'BINANCE:BTCUSDT',
   maxSpreadPoints: 55,
-  minRiskReward: 1.5,
+  minRiskReward: 1.35,
   signalExpirationMinutes: 120,
   telegramEnabled: false,
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
@@ -36,7 +36,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   autoExecutionEnabled: false,
   defaultRiskPercent: 0.5,
   activityProfile: 'HIGH_ACTIVITY',
-  signalFrequencyMode: 'BALANCED',
+  signalFrequencyMode: 'ACTIVE_SCANNING',
   galaxy: {
     galaxyEnabled: true,
     starAnimation: true,

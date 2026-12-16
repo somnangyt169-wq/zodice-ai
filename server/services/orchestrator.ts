@@ -328,7 +328,41 @@ export class PlatformOrchestrator extends EventEmitter {
       marketValidation: xauValidation,
       newsBlackout: xauBlackout,
       goldIntelligence,
+      aiReasoningConfigured: Boolean(this.apiRegistry.getApiKey('AI_REASONING_API_KEY')),
     });
+    // Compute Daily Signal Counter (Target: 3+ distinct valid BUY/SELL signals per active day)
+    const tzOffsetMs = prefs.timezone === 'GMT+7' ? 7 * 3600_000 : 0;
+    const todayStr = new Date(nowMs + tzOffsetMs).toISOString().slice(0, 10);
+    const allXauSignals = this.db.getSignals(250, 'XAUUSD');
+    const todayValidSignals = allXauSignals.filter((s) => {
+      if (s.decision !== 'BUY' && s.decision !== 'SELL') return false;
+      if (s.status === 'CANCELLED' || s.status === 'EXPIRED') return false;
+      return new Date(s.createdAt + tzOffsetMs).toISOString().slice(0, 10) === todayStr;
+    });
+    const buySignals = todayValidSignals.filter((s) => s.decision === 'BUY').length;
+    const sellSignals = todayValidSignals.filter((s) => s.decision === 'SELL').length;
+    const pendingLimitSignals = todayValidSignals.filter((s) => s.status === 'CONFIRMED' && s.entryType === 'LIMIT').length;
+    const executedSignals = todayValidSignals.filter((s) => ['LIVE', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'STOP LOSS HIT'].includes(s.status));
+    const wins = executedSignals.filter((s) => s.status === 'TP1 HIT' || s.status === 'TP2 HIT' || s.status === 'TP3 HIT').length;
+    const losses = executedSignals.filter((s) => s.status === 'STOP LOSS HIT').length;
+    const targetPerDay = 3;
+    const targetReached = todayValidSignals.length >= targetPerDay;
+    evaluation.summary.dailySignalCounter = {
+      date: todayStr,
+      targetPerDay,
+      signalsGenerated: todayValidSignals.length,
+      buySignals,
+      sellSignals,
+      pendingLimitSignals,
+      confirmedEntries: executedSignals.length,
+      executedTrades: executedSignals.length,
+      wins,
+      losses,
+      targetReached,
+      statusNote: targetReached
+        ? `Daily target reached (${todayValidSignals.length}/${targetPerDay} valid XAUUSD signals today).`
+        : `${todayValidSignals.length}/${targetPerDay} valid signals today — ACTIVE scanning London/NY for next OB/FVG/Sweep setup.`,
+    };
     this.zodiceSummary = evaluation.summary;
 
     // Lock active BUY/SELL signal while fresh (< 2h) and before TP1 HIT — prevents spam while allowing 5+ setups/day!
