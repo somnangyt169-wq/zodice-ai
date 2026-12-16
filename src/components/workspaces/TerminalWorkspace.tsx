@@ -100,7 +100,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
         )}
         <div className="mt-3 rounded-lg border border-borderSubtle bg-terminal p-3 text-xs text-slate-300 space-y-1.5">
           <div className="font-bold text-gold">TradingView Data &amp; Webhook Integration:</div>
-          <div>1. Primary live feed streams directly from <code className="text-gold-bright">{tvStatus.tvSymbol}</code> (XAUUSD) and <code className="text-sky-300">BINANCE:BTCUSDT</code> (Bitcoin).</div>
+          <div>1. Primary live feed streams directly from <code className="text-gold-bright">{tvStatus.tvSymbol}</code> (XAUUSD).</div>
           <div>2. Optional Pine Script Alert Webhook: <code className="text-gold-bright">POST /api/tv/webhook</code></div>
           {tvStatus.state !== 'CONNECTED' && (
             <div className="pt-2 flex items-center gap-2">
@@ -112,7 +112,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
                 {replaying ? 'Loading Historical Replay...' : 'Load Historical XAUUSD Replay (Inspection)'}
               </button>
               <span className="text-[11px] text-slate-400">
-                Populates 1H / 30M / 15M / 5M historical candles so you can inspect charts &amp; run backtests offline.
+                Populates 1H / 15M / 5M historical candles so you can inspect charts &amp; run backtests offline.
               </span>
             </div>
           )}
@@ -182,7 +182,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
             OHLC Candle Feed ({candles.length} cached)
           </h3>
           <div className="flex gap-1">
-            {(['H4', 'H1', 'M30', 'M15', 'M5', 'M1'] as Timeframe[]).map((t) => (
+            {(['H1', 'M15', 'M5'] as Timeframe[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTf(t)}

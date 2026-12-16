@@ -66,14 +66,9 @@ function scoreHeadline(title: string, now: number, publishedAt: number): {
     category = 'GOLD';
     instruments.push('XAUUSD');
   }
-  if (/\b(bitcoin|btc|etf|crypto|binance|coinbase|sec|halving|liquidation)\b/.test(lower)) {
-    category = lower.includes('sec') || lower.includes('regulat') ? 'REGULATION' : 'BITCOIN';
-    if (!instruments.includes('BTCUSDT')) instruments.push('BTCUSDT');
-  }
   if (/\b(fed|fomc|powell|ecb|boj|central bank|interest rate|rate cut|rate hike)\b/.test(lower)) {
     category = 'CENTRAL_BANK';
     if (!instruments.includes('XAUUSD')) instruments.push('XAUUSD');
-    if (!instruments.includes('BTCUSDT')) instruments.push('BTCUSDT');
   }
   if (/\b(cpi|pce|nfp|payroll|unemployment|gdp|treasury|yield|dxy|dollar|inflation)\b/.test(lower)) {
     if (!instruments.includes('XAUUSD')) instruments.push('XAUUSD');
@@ -107,14 +102,11 @@ export function evaluateNewsBlackout(
   preferences: UserPreferences,
   now = Date.now()
 ): NewsBlackoutAssessment {
-  const beforeMin = preferences.newsBlackoutMinutesBefore ?? (symbol === 'XAUUSD' ? 30 : 20);
-  const afterMin = preferences.newsBlackoutMinutesAfter ?? (symbol === 'XAUUSD' ? 30 : 20);
+  const beforeMin = preferences.newsBlackoutMinutesBefore ?? 30;
+  const afterMin = preferences.newsBlackoutMinutesAfter ?? 30;
 
   const highEvents = events.filter((e) => {
     if (e.impact !== 'HIGH') return false;
-    if (symbol === 'BTCUSDT') {
-      return /\b(fomc|fed|cpi|pce|powell|nfp|interest rate|federal funds)\b/i.test(e.title);
-    }
     return e.currency === 'USD';
   });
 
@@ -200,7 +192,7 @@ export class MultiSourceNewsService {
         reliability: 'PRIMARY',
         impact: ev.impact === 'HIGH' ? 'HIGH IMPACT' : 'MEDIUM IMPACT',
         sentiment,
-        instruments: /\b(fed|fomc|cpi|pce|powell|nfp)\b/i.test(ev.title) ? ['XAUUSD', 'BTCUSDT'] : ['XAUUSD'],
+        instruments: ['XAUUSD'],
         consensusCount: 1,
         pricedInAssessment: ev.actual
           ? `Surprise: ${ev.surprise}. Verify actual M15/M5 reaction before trading.`
@@ -231,7 +223,7 @@ export class MultiSourceNewsService {
         reliability: item.verified ? 'VERIFIED_MEDIA' : 'UNCONFIRMED',
         impact: item.impact === 'HIGH' ? 'HIGH IMPACT' : item.impact === 'MEDIUM' ? 'MEDIUM IMPACT' : 'LOW IMPACT',
         sentiment: item.sentiment,
-        instruments: item.category === 'FED_MACRO' ? ['BTCUSDT', 'XAUUSD'] : ['BTCUSDT'],
+        instruments: ['XAUUSD'],
         consensusCount: 1,
         pricedInAssessment: 'Compare headline sentiment against spot/futures volume & M15 reaction.',
         summaryEn: item.summary,
@@ -366,7 +358,7 @@ export class MultiSourceNewsService {
 
     const sorted = unique.sort((a, b) => b.publishedAt - a.publishedAt);
     const goldNews = sorted.filter((a) => a.instruments.includes('XAUUSD') && a.category !== 'BITCOIN').slice(0, 15);
-    const btcNews = sorted.filter((a) => a.instruments.includes('BTCUSDT')).slice(0, 15);
+    const btcNews: NewsIntelligenceArticle[] = [];
     const centralBankNews = sorted.filter((a) => a.category === 'CENTRAL_BANK' || a.category === 'MACRO').slice(0, 12);
 
     // Detect contradicting directional claims across recent high/medium sources

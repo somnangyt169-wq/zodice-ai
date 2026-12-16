@@ -347,11 +347,32 @@ export class ZodiceIntelligenceEngine {
         (m5Dir === 'SELL' && m5HasEntryTrigger && m15Dir !== 'BUY')) &&
       (h1Dir !== 'BUY' || (m15Dir === 'SELL' && m5Dir === 'SELL'));
 
+    const reversalBuyEvidence =
+      m15Dir === 'BUY' &&
+      m5Dir === 'BUY' &&
+      m15HasValidSetup &&
+      m5HasEntryTrigger &&
+      Boolean(m15.structureBreaks.some((b) => (b.type === 'CHoCH' || b.type === 'MSS') && b.direction === 'BULLISH')) &&
+      Boolean(m15.liquidityLevels.some((l) => l.swept) || m5.liquidityLevels.some((l) => l.swept));
+    const reversalSellEvidence =
+      m15Dir === 'SELL' &&
+      m5Dir === 'SELL' &&
+      m15HasValidSetup &&
+      m5HasEntryTrigger &&
+      Boolean(m15.structureBreaks.some((b) => (b.type === 'CHoCH' || b.type === 'MSS') && b.direction === 'BEARISH')) &&
+      Boolean(m15.liquidityLevels.some((l) => l.swept) || m5.liquidityLevels.some((l) => l.swept));
+
     if (h1.trend === 'RANGING' && !breakoutScalpBullish && !breakoutScalpBearish && !m15OrM5Bullish && !m15OrM5Bearish) {
       marketRegime = 'CONFLICTING';
       alignmentStatus = 'SIDEWAYS MARKET — WAIT';
       tradeDecision = 'WAIT';
       rejectionReasons.push('1H and 15M are consolidating — avoiding chop entries.');
+    } else if (conflictReport.hasConflict && (reversalBuyEvidence || reversalSellEvidence)) {
+      candidateDecision = reversalBuyEvidence ? 'BUY' : 'SELL';
+      tradeDecision = candidateDecision;
+      marketRegime = 'REVERSAL_DEVELOPING';
+      alignmentStatus = `VALIDATED ${candidateDecision} REVERSAL (SWEEP + CHoCH + OB/FVG)`;
+      riskWarnings.push('Counter-1H reversal setup validated by liquidity sweep + CHoCH/MSS on 15M/5M.');
     } else if (conflictReport.hasConflict) {
       marketRegime = 'REVERSAL_DEVELOPING';
       alignmentStatus = 'CONFLICT DETECTED';
@@ -438,8 +459,9 @@ export class ZodiceIntelligenceEngine {
       riskWarnings.push(`Advisory: 4H context is ${modules.H4.outputLabel} while 1H–1M align ${candidateDecision}.`);
     }
 
-    // Mandatory SMC + ICT Confluence Gate (OB + CHoCH + FVG required before BUY/SELL)
-    const smcIctReport = evaluateSmcIctConfluence(candidateDecision, analyses);
+    // SMC + ICT Confluence Gate (OB + FVG/iFVG + BOS/CHoCH, tuned by SignalFrequencyMode)
+    const frequencyMode = preferences.signalFrequencyMode ?? 'BALANCED';
+    const smcIctReport = evaluateSmcIctConfluence(candidateDecision, analyses, { frequencyMode });
     if (!smcIctReport.passed) {
       missingConfirmations.push(...smcIctReport.missing);
       rejectionReasons.push(smcIctReport.summaryEn);
@@ -925,7 +947,13 @@ export class ZodiceIntelligenceEngine {
 
     const qualityGrade = confidenceBreakdown.qualityGrade ?? classifySignalQuality(confidenceBreakdown.total);
 
-    const profile = preferences.activityProfile ?? 'HIGH_ACTIVITY';
+    const freqMode = preferences.signalFrequencyMode ?? 'BALANCED';
+    const profile =
+      freqMode === 'CONSERVATIVE'
+        ? 'STRICT'
+        : freqMode === 'ACTIVE_SCANNING'
+          ? 'HIGH_ACTIVITY'
+          : preferences.activityProfile ?? 'HIGH_ACTIVITY';
     const profileBase = profile === 'STRICT' ? 85 : profile === 'BALANCED' ? 76 : 72;
     const ultraPrecision = preferences.ultraPrecisionMode !== false;
     const baseThreshold = ultraPrecision ? profileBase : Math.min(profileBase, 70);
@@ -1111,6 +1139,8 @@ export class ZodiceIntelligenceEngine {
       strategyRouterReport,
       syncMatrix,
       smcIctReport,
+      signalStage: 'TRADE_CONFIRMED',
+      developingSetup: null,
       premiumDiscountZone: pdGate.zone,
       dealingRange: pdGate.rangeHigh !== null && pdGate.rangeLow !== null && pdGate.equilibrium !== null
         ? { high: pdGate.rangeHigh, low: pdGate.rangeLow, equilibrium: pdGate.equilibrium, rangePct: pdGate.rangePct }
@@ -1176,6 +1206,8 @@ export class ZodiceIntelligenceEngine {
       explanation: signal.explanation,
       strategyRouterReport,
       smcIctReport,
+      signalStage: 'TRADE_CONFIRMED',
+      developingSetup: null,
       premiumDiscountZone: pdGate.zone,
       dealingRange: pdGate.rangeHigh !== null && pdGate.rangeLow !== null && pdGate.equilibrium !== null
         ? { high: pdGate.rangeHigh, low: pdGate.rangeLow, equilibrium: pdGate.equilibrium, rangePct: pdGate.rangePct }
@@ -1798,10 +1830,33 @@ export class ZodiceIntelligenceEngine {
       decision: 'WAIT',
     });
 
+    const topConfirmed = waitScanner.confirmed[0] ?? null;
+    const topWatch = waitScanner.watchlist[0] ?? null;
+    const activeCand = topConfirmed ?? topWatch;
+    const waitStage =
+      topConfirmed || (params.modules.M15.direction !== 'WAIT' && smcIctReport.hasOrderBlock)
+        ? 'SETUP_CONFIRMED'
+        : 'EARLY_SETUP';
+    const developingSetup =
+      activeCand && activeCand.direction !== 'NEUTRAL' && activeCand.entryZone
+        ? {
+            stage: waitStage as 'EARLY_SETUP' | 'SETUP_CONFIRMED',
+            direction: activeCand.direction,
+            setupType: activeCand.name,
+            zoneLow: activeCand.entryZone.low,
+            zoneHigh: activeCand.entryZone.high,
+            obFvgConfluence: smcIctReport.hasOrderBlock && smcIctReport.hasFvg,
+            reason: activeCand.reason,
+            remainingConfirmation: nextRequiredConfirmation,
+          }
+        : null;
+
     const summary: ZodiceDecisionSummary = {
       timestamp: params.now,
       decision: 'WAIT',
       tradeDecision: params.tradeDecision,
+      signalStage: waitStage,
+      developingSetup,
       marketRegime: params.marketRegime,
       marketRegimeClass: params.marketRegimeClass,
       alignmentStatus: params.alignmentStatus,

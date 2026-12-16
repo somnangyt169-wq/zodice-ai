@@ -4,14 +4,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { AppDatabase, DEFAULT_PREFERENCES } from '../server/db/database.js';
 import {
-  DEFAULT_BTCUSDT_SPEC,
   DEFAULT_XAUUSD_SPEC,
   TradingViewMarketService,
 } from '../server/data/tradingview/tradingViewService.js';
 import { computeAdaptiveStopLoss } from '../server/engines/adaptiveStopLossEngine.js';
 import { SmartTakeProfitEngine } from '../server/engines/smartTakeProfitEngine.js';
 import { RiskManagementEngine } from '../server/engines/riskManagementEngine.js';
-import { evaluateBtcRisk } from '../server/engines/btc/riskEngine.js';
 import { ZodiceIntelligenceEngine } from '../server/engines/zodiceIntelligence.js';
 import { detectRouterMarketRegime, routeStrategies } from '../server/engines/strategyRouter.js';
 import { PerformanceEngine } from '../server/engines/performanceEngine.js';
@@ -304,23 +302,6 @@ describe('ZODICE AI V2 Repair Verification Suite (Section 17)', () => {
     expect(cappedExit.tp1.cappedByBarrier).toBe(true);
     expect(cappedExit.netRr1!).toBeLessThan(DEFAULT_PREFERENCES.minRiskReward);
     expect(cappedExit.validationPassed).toBe(false);
-
-    // BTC Risk Engine also computes netRiskReward1 after fees/spread/slippage and respects barriers
-    const btcRisk = evaluateBtcRisk({
-      isBuy: true,
-      entryPrice: 95000,
-      spread: 5,
-      invalidationPrice: 94400,
-      analyses: { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
-      indicators: { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
-      trendStrength: 'STRONG',
-      riskPercent: 0.5,
-      accountBalanceUsd: 10000,
-      minRiskReward: 1.5,
-    });
-    expect(btcRisk.approved).toBe(true);
-    expect(btcRisk.netRiskReward1!).toBeLessThan(btcRisk.riskReward1);
-    expect(btcRisk.tp1).toBeGreaterThan(95000);
   });
 
   it('3. Entry Quality & Historical Loss Prevention: Blocks chasing SELL in DISCOUNT into Support / opposing 5M CHoCH & enforces Post-Loss Review Lock', () => {
@@ -476,7 +457,7 @@ describe('ZODICE AI V2 Repair Verification Suite (Section 17)', () => {
     expect(ranging).toBe('SIDEWAYS_MARKET');
 
     const routedRange = routeStrategies({
-      market: 'BTCUSDT',
+      market: 'XAUUSD',
       dataQuality: 'LIVE',
       newsRisk: 'LOW',
       analyses: {

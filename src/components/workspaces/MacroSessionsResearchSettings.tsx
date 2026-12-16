@@ -523,13 +523,21 @@ export const SettingsWorkspace: React.FC<{
           />
         </div>
         <div>
-          <label className="block text-slate-400 mb-1">TradingView BTCUSDT Symbol</label>
-          <input
-            value={form.tradingViewBtcSymbol || 'BINANCE:BTCUSDT'}
-            onChange={(e) => setForm({ ...form, tradingViewBtcSymbol: e.target.value })}
-            placeholder="BINANCE:BTCUSDT"
-            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
-          />
+          <label className="block text-slate-400 mb-1">Signal Frequency Mode (Daily Target)</label>
+          <select
+            value={form.signalFrequencyMode || 'BALANCED'}
+            onChange={(e) =>
+              setForm({
+                ...form,
+                signalFrequencyMode: e.target.value as 'CONSERVATIVE' | 'BALANCED' | 'ACTIVE_SCANNING',
+              })
+            }
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white"
+          >
+            <option value="BALANCED">BALANCED — Default (3+ Setups/Day Target, OB or FVG/iFVG)</option>
+            <option value="ACTIVE_SCANNING">ACTIVE SCANNING (High-Activity London/NY/Asia Sweep Detection)</option>
+            <option value="CONSERVATIVE">CONSERVATIVE (Strict OB + CHoCH + FVG Triple Confluence)</option>
+          </select>
         </div>
         <div>
           <label className="block text-slate-400 mb-1">Display Timezone</label>

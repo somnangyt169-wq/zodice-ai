@@ -25,36 +25,7 @@ export interface ReferencePriceQuote {
 export class MarketDataVerificationService {
   constructor(private readonly registry: ApiProviderRegistry) {}
 
-  public async fetchReferenceQuote(symbol: MarketSymbol): Promise<ReferencePriceQuote | null> {
-    if (symbol === 'BTCUSDT') {
-      const res = await this.registry.fetchWithCache(
-        'binance_spot',
-        'ref:BTCUSDT:binance_spot',
-        async () => {
-          const json = await this.registry.fetchJson<{
-            symbol: string;
-            bidPrice: string;
-            askPrice: string;
-          }>('https://api.binance.com/api/v3/ticker/bookTicker?symbol=BTCUSDT');
-          const bid = Number.parseFloat(json.bidPrice);
-          const ask = Number.parseFloat(json.askPrice);
-          if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0) {
-            throw new Error('Invalid Binance Spot BookTicker payload');
-          }
-          return {
-            provider: 'Binance Spot API (BTCUSDT)',
-            price: Number(((bid + ask) / 2).toFixed(2)),
-            bid,
-            ask,
-            timestamp: Date.now(),
-            spotVsFuturesNote: 'Verified Spot BookTicker benchmark (distinct from Perpetual Futures)',
-          } satisfies ReferencePriceQuote;
-        },
-        15000
-      );
-      return res.ok ? res.data : null;
-    }
-
+  public async fetchReferenceQuote(_symbol: MarketSymbol): Promise<ReferencePriceQuote | null> {
     // XAUUSD: Use GoldAPI when GOLD_API_KEY is configured, otherwise cross-check TradingView CFD Scanner
     const goldKey = this.registry.getApiKey('GOLD_API_KEY');
     if (goldKey) {
@@ -119,7 +90,7 @@ export class MarketDataVerificationService {
     now?: number;
   }): MarketDataValidationResult {
     const now = params.now ?? Date.now();
-    const tolerancePct = params.tolerancePct ?? (params.symbol === 'BTCUSDT' ? 0.5 : 0.45);
+    const tolerancePct = params.tolerancePct ?? 0.45;
     const { symbol, tvStatus, tick, referenceQuote } = params;
 
     const dataFreshness: ApiFreshnessStatus =

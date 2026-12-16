@@ -2,6 +2,7 @@ import type {
   Candle,
   MarketSessionsState,
   SignalDecision,
+  SignalFrequencyMode,
   SmcIctReport,
   Timeframe,
   TimeframeAnalysis,
@@ -9,17 +10,23 @@ import type {
 import { analyzeSmcModule } from './smcEngine.js';
 import { analyzeIctModule } from './ictEngine.js';
 
-const FOUR_TFS: Timeframe[] = ['H1', 'M15', 'M5', 'M1'];
+const THREE_TFS: Timeframe[] = ['H1', 'M15', 'M5'];
 
 /**
- * Core SMC + ICT Confluence Gate (1H / 15M / 5M / 1M).
- * Requires verified Order Block (OB) + BOS/CHoCH + Fair Value Gap (FVG/iFVG)
- * before permitting a BUY or SELL signal. Returns WAIT with exact missing items otherwise.
+ * Core SMC + ICT Confluence Gate (1H / 15M / 5M).
+ * - CONSERVATIVE: Requires OB + BOS/CHoCH + FVG/iFVG.
+ * - BALANCED / ACTIVE_SCANNING: Allows valid OB OR valid FVG/iFVG independently with BOS/CHoCH,
+ *   prioritizing OB + FVG/iFVG overlap as higher confluence.
  */
 export function evaluateSmcIctConfluence(
   direction: SignalDecision,
   analyses: Record<Timeframe, TimeframeAnalysis | null>,
-  opts?: { h1Candles?: Candle[]; sessions?: MarketSessionsState; now?: number }
+  opts?: {
+    h1Candles?: Candle[];
+    sessions?: MarketSessionsState;
+    now?: number;
+    frequencyMode?: SignalFrequencyMode;
+  }
 ): SmcIctReport {
   const effectiveDir: 'BUY' | 'SELL' =
     direction === 'BUY' || direction === 'SELL'
@@ -78,23 +85,28 @@ export function evaluateSmcIctConfluence(
     }
   }
 
-  const hasLiquiditySweep = FOUR_TFS.some((tf) =>
+  const hasLiquiditySweep = THREE_TFS.some((tf) =>
     Boolean(analyses[tf]?.liquidityLevels.some((l) => l.swept))
   );
   const hasOteZone = Boolean(
     analyses.M15?.oteZone?.inOteZone || analyses.M5?.oteZone?.inOteZone
   );
 
+  const frequencyMode: SignalFrequencyMode = opts?.frequencyMode ?? 'BALANCED';
   const missing: Array<'OB' | 'CHoCH' | 'FVG'> = [];
   if (!hasOrderBlock) missing.push('OB');
   if (!hasStructureBreak) missing.push('CHoCH');
   if (!hasFvg) missing.push('FVG');
 
-  const passed = (direction === 'BUY' || direction === 'SELL') && missing.length === 0;
+  const hasZoneOverlap = hasOrderBlock && hasFvg;
+  const independentZoneValid = hasStructureBreak && (hasOrderBlock || hasFvg);
+  const passed =
+    (direction === 'BUY' || direction === 'SELL') &&
+    (frequencyMode === 'CONSERVATIVE' ? missing.length === 0 : independentZoneValid);
 
   const summaryEn = passed
-    ? `SMC + ICT Confirmed (${effectiveDir}): ${obDetail} · ${chochDetail} · ${fvgDetail}${hasLiquiditySweep ? ' · Liq Sweep ✓' : ''}${hasOteZone ? ' · ICT OTE ✓' : ''}`
-    : `SMC + ICT WAIT: Awaiting ${missing.join(' + ')} (OB + BOS/CHoCH + FVG/iFVG) on 15M/5M (${obDetail} | ${chochDetail} | ${fvgDetail}).`;
+    ? `SMC + ICT Confirmed (${effectiveDir}${hasZoneOverlap ? ' · OB+FVG Overlap' : ''}): ${hasOrderBlock ? obDetail : 'FVG/iFVG Independent'} · ${chochDetail} · ${hasFvg ? fvgDetail : 'OB Independent'}${hasLiquiditySweep ? ' · Liq Sweep ✓' : ''}${hasOteZone ? ' · ICT OTE ✓' : ''}`
+    : `SMC + ICT WAIT: Awaiting ${missing.join(' + ')} on 15M/5M (${obDetail} | ${chochDetail} | ${fvgDetail}).`;
 
   const summaryKm = passed
     ? `បញ្ជាក់ SMC + ICT (${effectiveDir})៖ ${obDetail} · ${chochDetail} · ${fvgDetail}`

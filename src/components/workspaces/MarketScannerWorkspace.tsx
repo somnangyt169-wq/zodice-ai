@@ -24,10 +24,10 @@ export const MarketScannerWorkspace: React.FC<Props> = ({
           <Radar className="h-5 w-5 text-gold" />
           <div>
             <h2 className="text-sm font-bold text-white">
-              {dict.nav['market-scanner']} — {dict.common.goldMarket} &amp; {dict.common.btcMarket}
+              {dict.nav['market-scanner']} — {dict.common.goldMarket}
             </h2>
             <p className="text-xs text-slate-400">
-              Independent 6-timeframe TradingView scan across Gold (OANDA:XAUUSD) and Bitcoin (BINANCE:BTCUSDT).
+              Independent 3-timeframe (1H · 15M · 5M) TradingView scan on Gold (OANDA:XAUUSD).
             </p>
           </div>
         </div>
@@ -78,14 +78,11 @@ export const MarketScannerWorkspace: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
+            <div className="grid grid-cols-3 gap-2 text-center text-xs">
               {[
-                { label: '4H', val: m.h4Bias ?? 'WAIT' },
                 { label: '1H', val: m.h1Bias },
-                { label: '30M', val: m.m30Bias },
                 { label: '15M', val: m.m15Bias },
                 { label: '5M', val: m.m5Bias },
-                { label: '1M', val: m.m1Bias ?? 'WAIT' },
               ].map((tf) => (
                 <div key={tf.label} className="rounded-lg bg-terminal p-2">
                   <div className="text-[10px] text-slate-500">{tf.label}</div>

@@ -1,14 +1,16 @@
-export type MarketSymbol = 'XAUUSD' | 'BTCUSDT';
+export type MarketSymbol = 'XAUUSD';
 
 export type AppLanguage = 'en' | 'km';
 
 export type Timeframe = 'H4' | 'H1' | 'M30' | 'M15' | 'M5' | 'M1';
 
-export const ALL_TIMEFRAMES: Timeframe[] = ['H1', 'M15', 'M5', 'M1'];
+export const ALL_TIMEFRAMES: Timeframe[] = ['H1', 'M15', 'M5'];
 
-export const ACTIVE_FIVE_TIMEFRAMES: Timeframe[] = ['H1', 'M15', 'M5', 'M1'];
+export const ACTIVE_THREE_TIMEFRAMES: Timeframe[] = ['H1', 'M15', 'M5'];
 
-export const ACTIVE_FOUR_TIMEFRAMES: Timeframe[] = ['H1', 'M15', 'M5', 'M1'];
+export const ACTIVE_FIVE_TIMEFRAMES: Timeframe[] = ['H1', 'M15', 'M5'];
+
+export const ACTIVE_FOUR_TIMEFRAMES: Timeframe[] = ['H1', 'M15', 'M5'];
 
 export interface SmcDetectionItem {
   key: string;
@@ -128,7 +130,6 @@ export type WorkspaceId =
   | 'desk-chart'
   | 'my-trades'
   | 'alerts'
-  | 'ai-chat'
   | 'ai-workspace'
   | 'macro-radar'
   | 'market-sessions'
@@ -774,12 +775,29 @@ export interface SignalRecord {
   dealingRange?: { high: number; low: number; equilibrium: number; rangePct?: number | null } | null;
   setupScanner?: SetupScannerReport | null;
   threeMetricQuality?: ThreeMetricQuality | null;
+  signalStage?: SignalStage;
+  developingSetup?: DevelopingSetupInfo | null;
   bestAvailableSetup?: string;
   nextRequiredConfirmation?: string;
   currentWaitReason?: string;
 }
 
 export type ActivityProfile = 'BALANCED' | 'HIGH_ACTIVITY' | 'STRICT';
+
+export type SignalFrequencyMode = 'CONSERVATIVE' | 'BALANCED' | 'ACTIVE_SCANNING';
+
+export type SignalStage = 'EARLY_SETUP' | 'SETUP_CONFIRMED' | 'TRADE_CONFIRMED';
+
+export interface DevelopingSetupInfo {
+  stage: SignalStage;
+  direction: 'BUY' | 'SELL';
+  setupType: string;
+  zoneLow: number;
+  zoneHigh: number;
+  obFvgConfluence: boolean;
+  reason: string;
+  remainingConfirmation: string;
+}
 
 export type SetupModelId =
   | 'LIQUIDITY_SWEEP_REVERSAL'
@@ -851,6 +869,8 @@ export interface ZodiceDecisionSummary {
   dealingRange?: { high: number; low: number; equilibrium: number; rangePct?: number | null } | null;
   setupScanner?: SetupScannerReport | null;
   threeMetricQuality?: ThreeMetricQuality | null;
+  signalStage?: SignalStage;
+  developingSetup?: DevelopingSetupInfo | null;
   bestAvailableSetup?: string;
   nextRequiredConfirmation?: string;
   currentWaitReason?: string;
@@ -1235,6 +1255,7 @@ export interface UserPreferences {
   partialTp3Pct?: number;
   ultraPrecisionMode?: boolean;
   activityProfile?: ActivityProfile;
+  signalFrequencyMode?: SignalFrequencyMode;
   maxDailySignals?: number;
   maxConsecutiveLosses?: number;
   maxDailyLossPct?: number;

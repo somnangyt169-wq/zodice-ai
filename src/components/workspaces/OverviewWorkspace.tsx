@@ -12,14 +12,13 @@ import {
   ShieldCheck,
   Zap,
 } from 'lucide-react';
-import type { BtcOverviewPayload, SignalRecord, SystemOverviewPayload, Timeframe, WorkspaceId } from '../../../shared/types';
+import type { SignalRecord, SystemOverviewPayload, Timeframe, WorkspaceId } from '../../../shared/types';
 import { InstitutionalIntelligencePanel } from '../InstitutionalIntelligencePanel';
 import { ZodiceSignalCard } from '../ZodiceSignalCard';
 import { useTranslation } from '../../i18n/LanguageContext';
 
 interface Props {
   overview: SystemOverviewPayload;
-  btcOverview?: BtcOverviewPayload | null;
   signals?: SignalRecord[];
   onNavigate: (tab: WorkspaceId) => void;
   onAnalyzeNow: () => void;
@@ -28,7 +27,6 @@ interface Props {
 
 export const OverviewWorkspace: React.FC<Props> = ({
   overview,
-  btcOverview,
   signals = [],
   onNavigate,
   onAnalyzeNow,
@@ -72,7 +70,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
             {dict.appTitle} — {dict.appSubtitle}
           </div>
           <div className="text-[11px] text-slate-400">
-            1H {dict.timeframes.H1.role} → 15M {dict.timeframes.M15.role} → 5M {dict.timeframes.M5.role} → 1M {dict.timeframes.M1.role}
+            1H {dict.timeframes.H1.role} → 15M {dict.timeframes.M15.role} → 5M {dict.timeframes.M5.role}
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono">
@@ -88,8 +86,8 @@ export const OverviewWorkspace: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Dual Market Cosmic Strip: XAUUSD (Gold) + BTCUSDT (Electric Blue) + Today/7-Day Performance */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+      {/* XAUUSD Market Cosmic Strip + Today/7-Day Performance */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="zodice-card-gold p-4 flex flex-col justify-between gap-2">
           <div className="flex items-center justify-between text-xs">
             <span className="rounded-md bg-gold/20 border border-gold/40 px-2 py-0.5 font-black text-gold-bright">
@@ -123,37 +121,6 @@ export const OverviewWorkspace: React.FC<Props> = ({
               {language === 'km' ? overview.goldIntelligence.reasoningKm : overview.goldIntelligence.reasoningEn}
             </div>
           )}
-        </div>
-
-        <div className="zodice-card-btc p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="rounded-md bg-sky-500/20 border border-sky-400/40 px-2 py-0.5 font-black text-cyan-300">
-              {dict.common.btcMarket}
-            </span>
-            <span className="font-mono text-[11px] text-slate-400">
-              {btcOverview?.feedStatus.feedStatus ?? 'CONNECTING'} · 24/7 CRYPTO
-            </span>
-          </div>
-          <div className="flex items-baseline justify-between">
-            <div className="text-2xl font-black font-mono text-white tabular-nums">
-              {btcOverview?.tick
-                ? `$${btcOverview.tick.last.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                : '--.--'}
-            </div>
-            <span className={`rounded border px-2 py-0.5 text-xs font-bold ${badgeColor(btcOverview?.latestSignal?.decision)}`}>
-              {btcOverview?.latestSignal?.tradeDecision ?? btcOverview?.latestSignal?.decision ?? 'WAIT'}
-            </span>
-          </div>
-          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
-            <span>
-              24h {btcOverview?.tick?.dailyChangePercent !== undefined
-                ? `${btcOverview.tick.dailyChangePercent >= 0 ? '+' : ''}${btcOverview.tick.dailyChangePercent.toFixed(2)}%`
-                : '--'}
-            </span>
-            <button onClick={() => onNavigate('btc-intelligence')} className="text-cyan-300 hover:underline">
-              Open BTC AI →
-            </button>
-          </div>
         </div>
 
         <div className="zodice-card p-4 flex flex-col justify-between gap-2">
@@ -275,21 +242,20 @@ export const OverviewWorkspace: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* 4-Timeframe ZODICE Intelligence Matrix (1H / 15M / 5M / 1M) */}
+        {/* 3-Timeframe ZODICE Intelligence Matrix (1H / 15M / 5M) */}
         <div className="zodice-card-interactive p-5">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="flex items-center gap-1.5 font-semibold text-slate-200">
-              <Layers className="h-3.5 w-3.5 text-gold" /> 4-TF Intelligence (1H–1M)
+              <Layers className="h-3.5 w-3.5 text-gold" /> 3-TF Intelligence (1H–5M)
             </span>
             <span>{overview.symbolSpec.marketStatus}</span>
           </div>
-          <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
+          <div className="mt-3 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-3">
             {(
               [
                 ['H1', '1H Direction'],
                 ['M15', '15M Setup'],
                 ['M5', '5M Confirm'],
-                ['M1', '1M Precision'],
               ] as const
             ).map(([tf, role]) => {
               const a = analysis[tf];
@@ -365,7 +331,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
         </div>
       </div>
 
-      {/* Clickable 1H / 15M / 5M / 1M ZODICE Signal Card */}
+      {/* Clickable 1H / 15M / 5M ZODICE Signal Card */}
       <ZodiceSignalCard
         overview={overview}
         selectedTf={selectedTf}
@@ -374,7 +340,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
         analyzing={analyzing}
       />
 
-      {/* Institutional 4-TF Cards, Main Intelligence, Execution Panel & AI Reasoning */}
+      {/* Institutional 3-TF Cards, Main Intelligence, Execution Panel & AI Reasoning */}
       <InstitutionalIntelligencePanel overview={overview} />
 
       {/* Second Row: Trade Plan, News & Macro, Session & Status */}

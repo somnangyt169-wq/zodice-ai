@@ -29,7 +29,6 @@ import {
 import type {
   AlertRecord,
   AppLanguage,
-  BtcOverviewPayload,
   Candle,
   EconomicEvent,
   MarketScannerPayload,
@@ -50,11 +49,6 @@ import { OverviewWorkspace } from './components/workspaces/OverviewWorkspace';
 import { GalaxyBackground, DEFAULT_GALAXY_SETTINGS } from './components/galaxy/GalaxyBackground';
 import { GalaxyLoader } from './components/galaxy/GalaxyLoader';
 
-const BtcIntelligenceWorkspace = lazy(() =>
-  import('./components/workspaces/BtcIntelligenceWorkspace').then((m) => ({
-    default: m.BtcIntelligenceWorkspace,
-  }))
-);
 const MarketScannerWorkspace = lazy(() =>
   import('./components/workspaces/MarketScannerWorkspace').then((m) => ({
     default: m.MarketScannerWorkspace,
@@ -101,9 +95,6 @@ const TradesWorkspace = lazy(() =>
 const AlertsWorkspace = lazy(() =>
   import('./components/workspaces/AlertsWorkspace').then((m) => ({ default: m.AlertsWorkspace }))
 );
-const AiChatWorkspace = lazy(() =>
-  import('./components/workspaces/AiChatWorkspace').then((m) => ({ default: m.AiChatWorkspace }))
-);
 const MacroRadarWorkspace = lazy(() =>
   import('./components/workspaces/MacroSessionsResearchSettings').then((m) => ({
     default: m.MacroRadarWorkspace,
@@ -133,9 +124,8 @@ const ApiManagementWorkspace = lazy(() =>
 const NAV_ITEMS: { id: WorkspaceId; label: string; icon: React.FC<{ className?: string }> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'xauusd-intelligence', label: 'XAUUSD AI', icon: Coins },
-  { id: 'btc-intelligence', label: 'BTC AI', icon: Bitcoin },
   { id: 'chart-analyzer', label: 'TradingView Charts', icon: ChartIcon },
-  { id: 'mtf-analysis', label: 'Six-Timeframe Analysis', icon: Layers },
+  { id: 'mtf-analysis', label: '3-Timeframe Analysis (1H/15M/5M)', icon: Layers },
   { id: 'live-signals', label: 'Live Signals', icon: Zap },
   { id: 'strategy-center', label: 'Strategy Center', icon: Cpu },
   { id: 'market-scanner', label: 'Market Intelligence', icon: Radar },
@@ -145,7 +135,6 @@ const NAV_ITEMS: { id: WorkspaceId; label: string; icon: React.FC<{ className?: 
   { id: 'weekly-report', label: '7-Day Performance', icon: CalendarDays },
   { id: 'performance-tracker', label: 'Strategy Performance', icon: BarChart3 },
   { id: 'ai-workspace', label: 'AI Workspace', icon: Sparkles },
-  { id: 'ai-chat', label: 'AI Chat', icon: Bot },
   { id: 'terminal', label: 'Feed Terminal', icon: Terminal },
   { id: 'alerts', label: 'Alerts', icon: Bell },
   { id: 'api-management', label: 'API & Validation', icon: KeyRound },
@@ -183,7 +172,6 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [overview, setOverview] = useState<SystemOverviewPayload | null>(null);
-  const [btcOverview, setBtcOverview] = useState<BtcOverviewPayload | null>(null);
   const [scanner, setScanner] = useState<MarketScannerPayload | null>(null);
   const [candlesByTf, setCandlesByTf] = useState<Record<Timeframe, Candle[]>>({
     H4: [],
@@ -193,16 +181,7 @@ export default function App() {
     M5: [],
     M1: [],
   });
-  const [btcCandlesByTf, setBtcCandlesByTf] = useState<Record<Timeframe, Candle[]>>({
-    H4: [],
-    H1: [],
-    M30: [],
-    M15: [],
-    M5: [],
-    M1: [],
-  });
   const [signals, setSignals] = useState<SignalRecord[]>([]);
-  const [btcSignals, setBtcSignals] = useState<SignalRecord[]>([]);
   const [events, setEvents] = useState<EconomicEvent[]>([]);
   const [newsStatus, setNewsStatus] = useState({
     available: false,
@@ -232,22 +211,11 @@ export default function App() {
     try {
       const [
         ov,
-        btcOv,
         scanRes,
-        h4,
         h1,
-        m30,
         m15,
         m5,
-        m1,
-        bh4,
-        bh1,
-        bm30,
-        bm15,
-        bm5,
-        bm1,
         sigRes,
-        btcSigRes,
         newsRes,
         trRes,
         altRes,
@@ -255,22 +223,11 @@ export default function App() {
         setRes,
       ] = await Promise.all([
         api.getOverview(),
-        api.getBtcOverview(),
         api.getMarketScanner(),
-        api.getCandles('H4'),
         api.getCandles('H1'),
-        api.getCandles('M30'),
         api.getCandles('M15'),
         api.getCandles('M5'),
-        api.getCandles('M1'),
-        api.getBtcCandles('H4'),
-        api.getBtcCandles('H1'),
-        api.getBtcCandles('M30'),
-        api.getBtcCandles('M15'),
-        api.getBtcCandles('M5'),
-        api.getBtcCandles('M1'),
         api.getSignals('XAUUSD'),
-        api.getSignals('BTCUSDT'),
         api.getNews(),
         api.getTrades(),
         api.getAlerts(),
@@ -278,26 +235,16 @@ export default function App() {
         api.getSettings(),
       ]);
       setOverview(ov);
-      setBtcOverview(btcOv);
       setScanner(scanRes);
       setCandlesByTf({
-        H4: h4.candles,
+        H4: [],
         H1: h1.candles,
-        M30: m30.candles,
+        M30: [],
         M15: m15.candles,
         M5: m5.candles,
-        M1: m1.candles,
-      });
-      setBtcCandlesByTf({
-        H4: bh4.candles,
-        H1: bh1.candles,
-        M30: bm30.candles,
-        M15: bm15.candles,
-        M5: bm5.candles,
-        M1: bm1.candles,
+        M1: [],
       });
       setSignals(sigRes.signals);
-      setBtcSignals(btcSigRes.signals);
       setEvents(newsRes.events);
       setNewsStatus(newsRes.status);
       setTrades(trRes.trades);
@@ -350,30 +297,6 @@ export default function App() {
           } else if (msg.type === 'signal_update') {
             const sig = msg.payload as SignalRecord;
             setSignals((prev) => [sig, ...prev.filter((s) => s.id !== sig.id)].slice(0, 50));
-          } else if (msg.type === 'btc_tick') {
-            setBtcOverview((prev) =>
-              prev ? { ...prev, tick: msg.payload as BtcOverviewPayload['tick'] } : prev
-            );
-          } else if (msg.type === 'btc_status') {
-            setBtcOverview((prev) =>
-              prev ? { ...prev, feedStatus: msg.payload as BtcOverviewPayload['feedStatus'] } : prev
-            );
-          } else if (msg.type === 'btc_overview') {
-            setBtcOverview(msg.payload as BtcOverviewPayload);
-          } else if (msg.type === 'btc_candles') {
-            const payload = msg.payload as Partial<Record<Timeframe, Candle[]>>;
-            setBtcCandlesByTf((prev) => ({
-              ...prev,
-              ...(payload.H4 ? { H4: payload.H4 } : {}),
-              ...(payload.H1 ? { H1: payload.H1 } : {}),
-              ...(payload.M30 ? { M30: payload.M30 } : {}),
-              ...(payload.M15 ? { M15: payload.M15 } : {}),
-              ...(payload.M5 ? { M5: payload.M5 } : {}),
-              ...(payload.M1 ? { M1: payload.M1 } : {}),
-            }));
-          } else if (msg.type === 'btc_signal_update') {
-            const sig = msg.payload as SignalRecord;
-            setBtcSignals((prev) => [sig, ...prev.filter((s) => s.id !== sig.id)].slice(0, 50));
           } else if (msg.type === 'alert') {
             const alt = msg.payload as AlertRecord;
             setAlerts((prev) => [alt, ...prev.filter((x) => x.id !== alt.id)].slice(0, 100));
@@ -413,20 +336,15 @@ export default function App() {
     setAnalyzing(true);
     setAnalyzeError(null);
     try {
-      const res = await api.analyzeNow(targetMarket, null, controller.signal);
+      const res = await api.analyzeNow('XAUUSD', null, controller.signal);
       if (controller.signal.aborted) return;
       setLastAnalyzedAt(res.analyzedAt ?? Date.now());
-      if (targetMarket === 'BTCUSDT') {
-        setBtcSignals((prev) => [res.signal, ...prev.filter((s) => s.id !== res.signal.id)]);
-        if (res.btcOverview) setBtcOverview(res.btcOverview);
+      setSignals((prev) => [res.signal, ...prev.filter((s) => s.id !== res.signal.id)]);
+      if (res.overview) {
+        setOverview(res.overview);
       } else {
-        setSignals((prev) => [res.signal, ...prev.filter((s) => s.id !== res.signal.id)]);
-        if (res.overview) {
-          setOverview(res.overview);
-        } else {
-          const ov = await api.getOverview();
-          setOverview(ov);
-        }
+        const ov = await api.getOverview();
+        setOverview(ov);
       }
     } catch (err) {
       if ((err as Error)?.name !== 'AbortError') {
@@ -441,8 +359,7 @@ export default function App() {
   }, [activeMarket]);
 
   const handleSelectNav = (id: WorkspaceId) => {
-    if (id === 'xauusd-intelligence') setActiveMarket('XAUUSD');
-    if (id === 'btc-intelligence') setActiveMarket('BTCUSDT');
+    setActiveMarket('XAUUSD');
     setActiveTab(id);
   };
 
@@ -572,32 +489,11 @@ export default function App() {
           <span className="text-sm font-black tracking-wide text-white">ZODICE AI</span>
         </div>
         <div className="flex items-center gap-2">
-          <div className="flex rounded-lg border border-indigo-400/25 bg-[#050814] p-0.5 text-[10px] font-bold">
-            <button
-              onClick={() => setActiveMarket('XAUUSD')}
-              className={`rounded-md px-2 py-1 ${activeMarket === 'XAUUSD' ? 'bg-gold text-obsidian' : 'text-slate-400'}`}
-            >
-              XAU
-            </button>
-            <button
-              onClick={() => setActiveMarket('BTCUSDT')}
-              className={`rounded-md px-2 py-1 ${activeMarket === 'BTCUSDT' ? 'bg-sky-500 text-obsidian' : 'text-slate-400'}`}
-            >
-              BTC
-            </button>
-          </div>
-          <span
-            className={`font-mono text-xs font-bold tabular-nums ${
-              activeMarket === 'BTCUSDT' ? 'text-cyan-300' : 'text-gold-bright'
-            }`}
-          >
-            {activeMarket === 'BTCUSDT'
-              ? btcOverview?.tick
-                ? `$${btcOverview.tick.last.toFixed(2)}`
-                : '--.--'
-              : overview?.tick
-                ? `$${overview.tick.bid.toFixed(2)}`
-                : '--.--'}
+          <span className="rounded-md border border-gold/40 bg-gold/15 px-2 py-0.5 text-[10px] font-bold text-gold-bright">
+            XAUUSD
+          </span>
+          <span className="font-mono text-xs font-bold tabular-nums text-gold-bright">
+            {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
           </span>
           <button
             onClick={() => setMobileMenuOpen((v) => !v)}
@@ -659,40 +555,13 @@ export default function App() {
               {tNav(language, activeTab, NAV_ITEMS.find((n) => n.id === activeTab)?.label || 'Overview')}
             </span>
             <span className="text-slate-600">|</span>
-            <div className="flex items-center rounded-xl border border-indigo-400/25 bg-[#040714] p-0.5 text-[11px] font-bold">
-              <button
-                onClick={() => setActiveMarket('XAUUSD')}
-                className={`rounded-lg px-2.5 py-1 transition ${
-                  activeMarket === 'XAUUSD'
-                    ? 'bg-gradient-to-r from-amber-500 to-gold-bright text-obsidian shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {i18n.common.goldMarket}
-              </button>
-              <button
-                onClick={() => setActiveMarket('BTCUSDT')}
-                className={`rounded-lg px-2.5 py-1 transition ${
-                  activeMarket === 'BTCUSDT'
-                    ? 'bg-gradient-to-r from-blue-500 to-cyan-400 text-obsidian shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
-              >
-                {i18n.common.btcMarket}
-              </button>
-            </div>
-            <span className="font-mono text-slate-300">
-              XAU:{' '}
-              <strong className="text-gold-bright tabular-nums">
-                {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
-              </strong>
+            <span className="rounded-xl border border-gold/40 bg-gradient-to-r from-amber-500/20 to-gold-bright/20 px-2.5 py-1 text-[11px] font-bold text-gold-bright">
+              {i18n.common.goldMarket}
             </span>
             <span className="font-mono text-slate-300">
-              BTC:{' '}
-              <strong className="text-cyan-300 tabular-nums">
-                {btcOverview?.tick
-                  ? `$${btcOverview.tick.last.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                  : 'DISCONNECTED'}
+              XAUUSD:{' '}
+              <strong className="text-gold-bright tabular-nums">
+                {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
               </strong>
             </span>
           </div>
@@ -757,49 +626,22 @@ export default function App() {
             <LanguageProvider language={language} setLanguage={handleSetLanguage}>
               <div key={activeTab} className="zodice-page-enter">
                 <Suspense fallback={<GalaxyLoader compact message={i18n.loadingWorkspace} />}>
-                {activeTab === 'overview' &&
-                  (activeMarket === 'BTCUSDT' ? (
-                    <BtcIntelligenceWorkspace
-                      btcOverview={btcOverview}
-                      candlesByTf={btcCandlesByTf}
-                      btcSignals={btcSignals}
-                      onRefresh={loadAll}
-                    />
-                  ) : (
-                    <OverviewWorkspace
-                      overview={overview}
-                      btcOverview={btcOverview}
-                      signals={signals}
-                      onNavigate={setActiveTab}
-                      onAnalyzeNow={handleAnalyzeNow}
-                      analyzing={analyzing}
-                    />
-                  ))}
-                {activeTab === 'xauusd-intelligence' && (
+                {(activeTab === 'overview' || activeTab === 'xauusd-intelligence') && (
                   <OverviewWorkspace
                     overview={overview}
-                    btcOverview={btcOverview}
                     signals={signals}
                     onNavigate={setActiveTab}
                     onAnalyzeNow={handleAnalyzeNow}
                     analyzing={analyzing}
                   />
                 )}
-                {activeTab === 'btc-intelligence' && (
-                  <BtcIntelligenceWorkspace
-                    btcOverview={btcOverview}
-                    candlesByTf={btcCandlesByTf}
-                    btcSignals={btcSignals}
-                    onRefresh={loadAll}
-                  />
-                )}
                 {activeTab === 'market-scanner' && (
                   <MarketScannerWorkspace
                     scanner={scanner}
-                    activeMarket={activeMarket}
-                    onSelectMarket={(sym) => {
-                      setActiveMarket(sym);
-                      setActiveTab(sym === 'BTCUSDT' ? 'btc-intelligence' : 'xauusd-intelligence');
+                    activeMarket="XAUUSD"
+                    onSelectMarket={() => {
+                      setActiveMarket('XAUUSD');
+                      setActiveTab('xauusd-intelligence');
                     }}
                   />
                 )}
@@ -807,18 +649,10 @@ export default function App() {
                   activeTab === 'performance-tracker' ||
                   activeTab === 'backtesting') && (
                   <PerformanceRiskWorkspace
-                    activeMarket={activeMarket}
-                    signalPerf={
-                      activeMarket === 'BTCUSDT'
-                        ? btcOverview?.signalPerformance ?? null
-                        : overview.signalPerformance
-                    }
+                    activeMarket="XAUUSD"
+                    signalPerf={overview.signalPerformance}
                     tradeStats={tradeStats}
-                    livePrice={
-                      activeMarket === 'BTCUSDT'
-                        ? btcOverview?.tick?.last ?? null
-                        : overview.tick?.bid ?? null
-                    }
+                    livePrice={overview.tick?.bid ?? null}
                   />
                 )}
                 {(activeTab === 'daily-report' ||
@@ -860,11 +694,8 @@ export default function App() {
                 {activeTab === 'live-signals' && (
                   <SignalsWorkspace
                     overview={overview}
-                    btcOverview={btcOverview}
-                    activeMarket={activeMarket}
-                    onSelectMarket={(m) => setActiveMarket(m)}
-                    signals={activeMarket === 'BTCUSDT' ? btcSignals : signals}
-                    onAnalyzeNow={() => void handleAnalyzeNow(activeMarket)}
+                    signals={signals}
+                    onAnalyzeNow={() => void handleAnalyzeNow('XAUUSD')}
                     analyzing={analyzing}
                     lastAnalyzedAt={lastAnalyzedAt}
                     analyzeError={analyzeError}
@@ -873,11 +704,8 @@ export default function App() {
                 {activeTab === 'ai-workspace' && (
                   <SignalsWorkspace
                     overview={overview}
-                    btcOverview={btcOverview}
-                    activeMarket={activeMarket}
-                    onSelectMarket={(m) => setActiveMarket(m)}
-                    signals={activeMarket === 'BTCUSDT' ? btcSignals : signals}
-                    onAnalyzeNow={() => void handleAnalyzeNow(activeMarket)}
+                    signals={signals}
+                    onAnalyzeNow={() => void handleAnalyzeNow('XAUUSD')}
                     analyzing={analyzing}
                     lastAnalyzedAt={lastAnalyzedAt}
                     analyzeError={analyzeError}
@@ -898,7 +726,6 @@ export default function App() {
                 {activeTab === 'alerts' && (
                   <AlertsWorkspace alerts={alerts} onReload={loadAll} />
                 )}
-                {activeTab === 'ai-chat' && <AiChatWorkspace />}
                 {activeTab === 'macro-radar' && <MacroRadarWorkspace macro={overview.macro} />}
                 {activeTab === 'market-sessions' && (
                   <MarketSessionsWorkspace sessions={overview.sessions} />
@@ -925,7 +752,7 @@ export default function App() {
             ['chart-analyzer', 'Chart', ChartIcon],
             ['live-signals', 'Signals', Zap],
             ['news-signals', 'News', Newspaper],
-            ['ai-chat', 'AI Chat', Bot],
+            ['ai-workspace', 'AI', Sparkles],
           ] as [WorkspaceId, string, React.FC<{ className?: string }>][]
         ).map(([id, label, Icon]) => {
           const active = activeTab === id;

@@ -36,6 +36,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   autoExecutionEnabled: false,
   defaultRiskPercent: 0.5,
   activityProfile: 'HIGH_ACTIVITY',
+  signalFrequencyMode: 'BALANCED',
   galaxy: {
     galaxyEnabled: true,
     starAnimation: true,
@@ -435,8 +436,8 @@ export class AppDatabase {
 
   // ==================== CANDLES CACHE ====================
 
-  public saveCandles(timeframe: Timeframe, candles: Candle[], symbol: MarketSymbol = 'XAUUSD'): void {
-    const table = symbol === 'BTCUSDT' ? 'btc_candles_cache' : 'candles_cache';
+  public saveCandles(timeframe: Timeframe, candles: Candle[], _symbol: MarketSymbol = 'XAUUSD'): void {
+    const table = 'candles_cache';
     const stmt = this.db.prepare(
       `INSERT OR REPLACE INTO ${table} (timeframe, time, open, high, low, close, volume, is_complete)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
@@ -457,8 +458,8 @@ export class AppDatabase {
     this.saveCandles(timeframe, candles, symbol);
   }
 
-  public getCachedCandles(timeframe: Timeframe, limit = 500, symbol: MarketSymbol = 'XAUUSD'): Candle[] {
-    const table = symbol === 'BTCUSDT' ? 'btc_candles_cache' : 'candles_cache';
+  public getCachedCandles(timeframe: Timeframe, limit = 500, _symbol: MarketSymbol = 'XAUUSD'): Candle[] {
+    const table = 'candles_cache';
     const rows = this.db
       .prepare(
         `SELECT time, open, high, low, close, volume, is_complete FROM ${table} WHERE timeframe = ? ORDER BY time DESC LIMIT ?`

@@ -14,10 +14,9 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
   app.get('/api/health', (_req, res) => {
     res.json({
       ok: true,
-      product: 'ZODICE AI — SMART TRADING INTELLIGENCE (TRADINGVIEW ONLY)',
+      product: 'ZODICE TRADING INTELLIGENT (TRADINGVIEW ONLY)',
       tvState: orchestrator.xauFeed.getStatus().state,
       feedStatus: orchestrator.xauFeed.getStatus().feedStatus,
-      btcTvState: orchestrator.btcFeed.getStatus().state,
       zeroApiKeysRequired: true,
       timestamp: Date.now(),
     });
@@ -33,8 +32,6 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
       status: orchestrator.xauFeed.getStatus(),
       tick: orchestrator.xauFeed.getTick(),
       symbolSpec: orchestrator.xauFeed.getSymbolSpec(),
-      btcStatus: orchestrator.btcFeed.getStatus(),
-      btcTick: orchestrator.btcFeed.getTick(),
       intervals: orchestrator.xauFeed.getIntervalMapping(),
     });
   });
@@ -42,42 +39,18 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
   app.get('/api/tv/intervals', (_req, res) => {
     res.json({
       xauusd: orchestrator.xauFeed.getIntervalMapping(),
-      btcusdt: orchestrator.btcFeed.getIntervalMapping(),
       xauFreshness: {
-        H4: orchestrator.xauFeed.getTimeframeFreshness('H4'),
         H1: orchestrator.xauFeed.getTimeframeFreshness('H1'),
-        M30: orchestrator.xauFeed.getTimeframeFreshness('M30'),
         M15: orchestrator.xauFeed.getTimeframeFreshness('M15'),
         M5: orchestrator.xauFeed.getTimeframeFreshness('M5'),
-        M1: orchestrator.xauFeed.getTimeframeFreshness('M1'),
-      },
-      btcFreshness: {
-        H4: orchestrator.btcFeed.getTimeframeFreshness('H4'),
-        H1: orchestrator.btcFeed.getTimeframeFreshness('H1'),
-        M30: orchestrator.btcFeed.getTimeframeFreshness('M30'),
-        M15: orchestrator.btcFeed.getTimeframeFreshness('M15'),
-        M5: orchestrator.btcFeed.getTimeframeFreshness('M5'),
-        M1: orchestrator.btcFeed.getTimeframeFreshness('M1'),
       },
     });
   });
 
   app.get('/api/tv/candles', (req, res) => {
     const tf = (String(req.query.tf || 'M15').toUpperCase() as Timeframe);
-    const symbol = String(req.query.symbol || 'XAUUSD').toUpperCase();
-    if (!['H4', 'H1', 'M30', 'M15', 'M5', 'M1'].includes(tf)) {
-      res.status(400).json({ error: 'Invalid timeframe. Supported: H4, H1, M30, M15, M5, M1' });
-      return;
-    }
-    if (symbol === 'BTCUSDT' || symbol === 'BTCUSD' || symbol === 'BTC') {
-      const btcOv = orchestrator.getBtcOverview();
-      res.json({
-        timeframe: tf,
-        symbol: 'BTCUSDT',
-        candles: orchestrator.btcFeed.getCandles(tf),
-        indicators: btcOv.indicators[tf],
-        analysis: btcOv.analysis[tf],
-      });
+    if (!['H1', 'M15', 'M5'].includes(tf)) {
+      res.status(400).json({ error: 'Invalid timeframe. Supported: H1, M15, M5' });
       return;
     }
     res.json({
@@ -90,24 +63,11 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
   });
 
   app.post('/api/tv/ingest', (req, res) => {
-    const symbol = String(req.query.symbol || req.body?.symbol || 'XAUUSD').toUpperCase();
-    if (symbol === 'BTCUSDT' || symbol === 'BTCUSD' || symbol === 'BTC') {
-      orchestrator.btcFeed.ingest(req.body);
-      res.json({ ok: true, status: orchestrator.btcFeed.getStatus() });
-      return;
-    }
     orchestrator.xauFeed.ingest(req.body);
     res.json({ ok: true, status: orchestrator.xauFeed.getStatus() });
   });
 
   app.post('/api/tv/webhook', (req, res) => {
-    const rawSym = String(req.body?.symbol || req.body?.ticker || 'XAUUSD').toUpperCase();
-    if (rawSym.includes('BTC')) {
-      orchestrator.btcFeed.ingestWebhook(req.body);
-      const btcOverview = orchestrator.runBtcAnalysisCycle();
-      res.json({ ok: true, market: 'BTCUSDT', status: orchestrator.btcFeed.getStatus(), overview: btcOverview });
-      return;
-    }
     orchestrator.xauFeed.ingestWebhook(req.body);
     const overview = orchestrator.runFullAnalysisCycle();
     res.json({ ok: true, market: 'XAUUSD', status: orchestrator.xauFeed.getStatus(), overview });
@@ -191,46 +151,19 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     res.json({ ok: true, mode: 'HISTORICAL_REPLAY', overview });
   });
 
-  // ==================== SIGNALS & ANALYSIS ====================
+  // ==================== SIGNALS & ANALYSIS (XAUUSD ONLY) ====================
   app.get('/api/signals', (req, res) => {
     const limit = Number(req.query.limit || 50);
-    const symbolParam = req.query.symbol ? String(req.query.symbol).toUpperCase() : undefined;
-    const symbol: MarketSymbol | undefined =
-      symbolParam === 'BTCUSDT' ? 'BTCUSDT' : symbolParam === 'XAUUSD' ? 'XAUUSD' : undefined;
-    if (symbol === 'BTCUSDT') {
-      const btcOverview = orchestrator.getBtcOverview();
-      res.json({
-        signals: orchestrator.db.getSignals(limit, 'BTCUSDT'),
-        zodiceSummary: btcOverview.zodiceSummary,
-        signalPerformance: btcOverview.signalPerformance,
-      });
-      return;
-    }
     const overview = orchestrator.getOverview();
     res.json({
-      signals: orchestrator.db.getSignals(limit, symbol),
+      signals: orchestrator.db.getSignals(limit, 'XAUUSD'),
       zodiceSummary: overview.zodiceSummary,
       signalPerformance: overview.signalPerformance,
     });
   });
 
-  app.post('/api/signals/analyze', (req, res) => {
+  app.post('/api/signals/analyze', (_req, res) => {
     const startedAt = Date.now();
-    const symbolParam = String(req.query.symbol || req.body?.symbol || 'XAUUSD').toUpperCase();
-    if (symbolParam === 'BTCUSDT') {
-      const bal = req.body?.accountBalanceUsd !== undefined ? Number(req.body.accountBalanceUsd) : null;
-      const btcOverview = orchestrator.runBtcAnalysisCycle(true, bal);
-      res.json({
-        symbol: 'BTCUSDT',
-        analyzedAt: Date.now(),
-        analysisDurationMs: Date.now() - startedAt,
-        signal: btcOverview.latestSignal,
-        zodiceSummary: btcOverview.zodiceSummary,
-        signalPerformance: btcOverview.signalPerformance,
-        btcOverview,
-      });
-      return;
-    }
     const overview = orchestrator.runFullAnalysisCycle(true);
     res.json({
       symbol: 'XAUUSD',
@@ -243,67 +176,61 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     });
   });
 
-  // ==================== BTCUSDT MULTI-ASSET ENDPOINTS ====================
-  app.get('/api/btc/overview', (_req, res) => {
-    res.json(orchestrator.getBtcOverview());
-  });
-
-  app.get('/api/btc/status', (_req, res) => {
-    res.json({
-      status: orchestrator.btcFeed.getStatus(),
-      tick: orchestrator.btcFeed.getTick(),
-      symbolSpec: orchestrator.btcFeed.getSymbolSpec(),
-    });
-  });
-
-  app.get('/api/btc/candles', (req, res) => {
-    const tf = String(req.query.tf || 'M15').toUpperCase() as Timeframe;
-    if (!['H4', 'H1', 'M30', 'M15', 'M5', 'M1'].includes(tf)) {
-      res.status(400).json({ error: 'Invalid timeframe. Supported: H4, H1, M30, M15, M5, M1' });
-      return;
-    }
-    const btcOverview = orchestrator.getBtcOverview();
-    res.json({
-      timeframe: tf,
-      candles: orchestrator.btcFeed.getCandles(tf),
-      indicators: btcOverview.indicators[tf],
-      analysis: btcOverview.analysis[tf],
-    });
-  });
-
-  app.post('/api/btc/ingest', (req, res) => {
-    orchestrator.btcFeed.ingest(req.body);
-    res.json({ ok: true, status: orchestrator.btcFeed.getStatus() });
-  });
-
-  app.get('/api/btc/news', (_req, res) => {
-    const bundle = orchestrator.btcNews.getNews(orchestrator.forexFactory.getEvents());
-    res.json(bundle);
-  });
-
-  app.post('/api/btc/news/refresh', async (_req, res) => {
-    await orchestrator.btcNews.refresh();
-    res.json(orchestrator.btcNews.getNews(orchestrator.forexFactory.getEvents()));
-  });
-
   app.get('/api/scanner', (_req, res) => {
     res.json(orchestrator.getMarketScanner());
   });
 
-  // ==================== V3 API REGISTRY, GOLD/BTC INTEL & VALIDATION ====================
+  // ==================== V3 API REGISTRY, GOLD INTEL & VALIDATION ====================
   app.get('/api/providers', (_req, res) => {
     res.json({
       providers: orchestrator.apiRegistry.getAllStatuses(),
       xauValidation: orchestrator.getOverview().marketValidation ?? null,
-      btcValidation: orchestrator.getBtcOverview().marketValidation ?? null,
+      btcValidation: null,
     });
   });
 
   app.post('/api/providers/refresh', async (_req, res) => {
     await orchestrator.refreshV3ExternalIntelligence();
     orchestrator.runFullAnalysisCycle();
-    orchestrator.runBtcAnalysisCycle();
     res.json(orchestrator.getV3IntelligenceBundle());
+  });
+
+  app.post('/api/providers/configure', (req, res) => {
+    const body = req.body as {
+      id?: string;
+      name?: string;
+      category?: 'MARKET_DATA' | 'FINANCIAL_NEWS' | 'ECONOMIC_CALENDAR' | 'MACRO_DATA';
+      endpointUrl?: string;
+      apiKey?: string;
+      enabled?: boolean;
+    };
+    if (!body?.id || typeof body.id !== 'string') {
+      res.status(400).json({ error: 'Provider id is required' });
+      return;
+    }
+    const updated = orchestrator.apiRegistry.configureProvider({
+      id: body.id.trim(),
+      name: body.name,
+      category: body.category,
+      endpointUrl: body.endpointUrl,
+      apiKey: body.apiKey,
+      enabled: body.enabled,
+    });
+    res.json({ ok: true, provider: updated, bundle: orchestrator.getV3IntelligenceBundle() });
+  });
+
+  app.post('/api/providers/test', async (req, res) => {
+    const { id } = req.body as { id?: string };
+    if (!id) {
+      res.status(400).json({ error: 'Provider id is required' });
+      return;
+    }
+    try {
+      const result = await orchestrator.apiRegistry.testProvider(id);
+      res.json({ ...result, bundle: orchestrator.getV3IntelligenceBundle() });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : 'Unknown provider' });
+    }
   });
 
   app.get('/api/v3/intelligence', (_req, res) => {
@@ -342,63 +269,37 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
   app.get('/api/reports/daily', (req, res) => {
     const prefs = orchestrator.db.getPreferences();
     const tz = (req.query.tz === 'UTC' || req.query.tz === 'GMT+7' ? req.query.tz : prefs.timezone) as 'UTC' | 'GMT+7';
-    const symbolParam = String(req.query.symbol || 'ALL').toUpperCase();
-    const symbol = symbolParam === 'XAUUSD' || symbolParam === 'BTCUSDT' ? (symbolParam as MarketSymbol) : 'ALL';
     const dirParam = String(req.query.direction || 'ALL').toUpperCase();
     const direction = dirParam === 'BUY' || dirParam === 'SELL' ? dirParam : 'ALL';
     const date = req.query.date ? String(req.query.date) : undefined;
-    const signals = orchestrator.db.getSignals(500);
-    res.json(orchestrator.performanceEngine.computeDailyReport(signals, { date, timezone: tz, symbol, direction }));
+    const signals = orchestrator.db.getSignals(500, 'XAUUSD');
+    res.json(orchestrator.performanceEngine.computeDailyReport(signals, { date, timezone: tz, symbol: 'XAUUSD', direction }));
   });
 
   app.get('/api/reports/weekly', (req, res) => {
     const prefs = orchestrator.db.getPreferences();
     const tz = (req.query.tz === 'UTC' || req.query.tz === 'GMT+7' ? req.query.tz : prefs.timezone) as 'UTC' | 'GMT+7';
-    const symbolParam = String(req.query.symbol || 'ALL').toUpperCase();
-    const symbol = symbolParam === 'XAUUSD' || symbolParam === 'BTCUSDT' ? (symbolParam as MarketSymbol) : 'ALL';
     const dirParam = String(req.query.direction || 'ALL').toUpperCase();
     const direction = dirParam === 'BUY' || dirParam === 'SELL' ? dirParam : 'ALL';
     const outParam = String(req.query.outcome || 'ALL').toUpperCase();
     const outcome = outParam === 'WIN' || outParam === 'LOSS' || outParam === 'BREAKEVEN' ? outParam : 'ALL';
-    const signals = orchestrator.db.getSignals(500);
-    res.json(orchestrator.performanceEngine.computeSevenDayReport(signals, { timezone: tz, symbol, direction, outcome }));
+    const signals = orchestrator.db.getSignals(500, 'XAUUSD');
+    res.json(orchestrator.performanceEngine.computeSevenDayReport(signals, { timezone: tz, symbol: 'XAUUSD', direction, outcome }));
   });
 
-  app.get('/api/review', (req, res) => {
-    const symbolParam = String(req.query.symbol || 'ALL').toUpperCase();
-    const signals =
-      symbolParam === 'XAUUSD' || symbolParam === 'BTCUSDT'
-        ? orchestrator.db.getSignals(500, symbolParam as MarketSymbol)
-        : orchestrator.db.getSignals(500);
+  app.get('/api/review', (_req, res) => {
+    const signals = orchestrator.db.getSignals(500, 'XAUUSD');
     res.json(orchestrator.performanceEngine.computeTradeReview(signals));
   });
 
-  app.get('/api/performance/timeframes', (req, res) => {
-    const symbolParam = String(req.query.symbol || 'ALL').toUpperCase();
-    const marketFilter: 'ALL' | MarketSymbol =
-      symbolParam === 'XAUUSD' || symbolParam === 'BTCUSDT' ? (symbolParam as MarketSymbol) : 'ALL';
-    const signals = orchestrator.db.getSignals(500);
-    res.json(orchestrator.performanceEngine.computeTimeframePerformance(signals, marketFilter));
+  app.get('/api/performance/timeframes', (_req, res) => {
+    const signals = orchestrator.db.getSignals(500, 'XAUUSD');
+    res.json(orchestrator.performanceEngine.computeTimeframePerformance(signals, 'XAUUSD'));
   });
 
-  app.get('/api/strategies', (req, res) => {
-    const symbolParam = String(req.query.symbol || 'XAUUSD').toUpperCase();
-    const market: MarketSymbol = symbolParam === 'BTCUSDT' ? 'BTCUSDT' : 'XAUUSD';
-    const signals = orchestrator.db.getSignals(500, market);
+  app.get('/api/strategies', (_req, res) => {
+    const signals = orchestrator.db.getSignals(500, 'XAUUSD');
     const strategyPerformance = orchestrator.performanceEngine.computeStrategyPerformance(signals);
-    if (market === 'BTCUSDT') {
-      const btc = orchestrator.getBtcOverview();
-      const router = routeStrategies({
-        market: 'BTCUSDT',
-        dataQuality: btc.feedStatus.feedStatus,
-        newsRisk: 'LOW',
-        analyses: btc.analysis,
-        indicators: btc.indicators,
-        livePrice: btc.tick?.last ?? 0,
-      });
-      res.json({ market, router, strategyPerformance });
-      return;
-    }
     const ov = orchestrator.getOverview();
     const router = routeStrategies({
       market: 'XAUUSD',
@@ -408,20 +309,17 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
       indicators: ov.indicators,
       livePrice: ov.tick?.bid ?? 0,
     });
-    res.json({ market, router, strategyPerformance });
+    res.json({ market: 'XAUUSD', router, strategyPerformance });
   });
 
   // ==================== BACKTEST ====================
   app.post('/api/backtest', (req, res) => {
-    const symbolParam = String(req.query.symbol || req.body?.symbol || 'XAUUSD').toUpperCase();
     const m5Candles = req.body?.candles?.length
       ? req.body.candles
-      : symbolParam === 'BTCUSDT'
-        ? orchestrator.btcFeed.getCandles('M5')
-        : orchestrator.xauFeed.getCandles('M5');
+      : orchestrator.xauFeed.getCandles('M5');
     if (!m5Candles || m5Candles.length < 250) {
       res.status(400).json({
-        error: `At least 250 M5 candles are required to run a genuine 4-timeframe ${symbolParam} backtest.`,
+        error: 'At least 250 M5 candles are required to run a genuine 3-timeframe XAUUSD backtest.',
       });
       return;
     }
@@ -471,7 +369,7 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     const source = req.query.source as TradeSource | undefined;
     const symbolParam = req.query.symbol ? String(req.query.symbol).toUpperCase() : undefined;
     const symbol: MarketSymbol | undefined =
-      symbolParam === 'BTCUSDT' ? 'BTCUSDT' : symbolParam === 'XAUUSD' ? 'XAUUSD' : undefined;
+      symbolParam === 'XAUUSD' ? 'XAUUSD' : undefined;
     res.json({
       trades: orchestrator.tradeJournal.getTrades(source, symbol),
       stats: {
@@ -610,11 +508,7 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     if (updated.tradingViewXauSymbol && updated.tradingViewXauSymbol !== current.tradingViewXauSymbol) {
       orchestrator.xauFeed.setTvSymbol(updated.tradingViewXauSymbol);
     }
-    if (updated.tradingViewBtcSymbol && updated.tradingViewBtcSymbol !== current.tradingViewBtcSymbol) {
-      orchestrator.btcFeed.setTvSymbol(updated.tradingViewBtcSymbol);
-    }
     orchestrator.runFullAnalysisCycle();
-    orchestrator.runBtcAnalysisCycle();
     res.json({ ok: true, preferences: updated });
   });
 
@@ -629,7 +523,6 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     orchestrator.db.savePreferences(updated);
     orchestrator.db.log('INFO', 'RISK', `Risk review lock acknowledged: ${note}`);
     orchestrator.runFullAnalysisCycle();
-    orchestrator.runBtcAnalysisCycle();
     res.json({ ok: true, riskReviewAcknowledgedAt: ackAt, preferences: updated });
   });
 

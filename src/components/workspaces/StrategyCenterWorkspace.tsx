@@ -62,20 +62,9 @@ export const StrategyCenterWorkspace: React.FC<Props> = ({ activeMarket }) => {
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex rounded-lg border border-borderSubtle bg-terminal p-0.5 text-xs font-bold">
-            <button
-              onClick={() => setMarket('XAUUSD')}
-              className={`rounded-md px-2.5 py-1 ${market === 'XAUUSD' ? 'bg-gold text-obsidian' : 'text-slate-400'}`}
-            >
-              XAUUSD
-            </button>
-            <button
-              onClick={() => setMarket('BTCUSDT')}
-              className={`rounded-md px-2.5 py-1 ${market === 'BTCUSDT' ? 'bg-gold text-obsidian' : 'text-slate-400'}`}
-            >
-              BTCUSDT
-            </button>
-          </div>
+          <span className="rounded-lg border border-gold/40 bg-gold/10 px-3 py-1 text-xs font-bold text-gold-bright">
+            XAUUSD
+          </span>
           <button onClick={loadData} disabled={loading} className="zodice-btn-ghost px-2.5 py-1.5 text-xs">
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
           </button>

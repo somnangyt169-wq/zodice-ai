@@ -1,6 +1,6 @@
 {
-  "appTitle": "ZODICE AI",
-  "appSubtitle": "ប្រព័ន្ធវិភាគទីផ្សារឆ្លាតវៃ GALAXY",
+  "appTitle": "ZODICE TRADING INTELLIGENT",
+  "appSubtitle": "មាស XAUUSD តែមួយ • ការវិភាគទីផ្សារឆ្លាតវៃ • សញ្ញាច្បាស់លាស់ • AI កម្រិតខ្ពស់",
   "apiKeysZero": "មិនត្រូវការ API KEY",
   "newsRiskLabel": "ហានិភ័យព័ត៌មាន",
   "connectingEngine": "កំពុងភ្ជាប់ទៅកាន់ម៉ាស៊ីនវិភាគ ZODICE...",
@@ -8,10 +8,9 @@
   "nav": {
     "overview": "ទិដ្ឋភាពទូទៅ",
     "xauusd-intelligence": "វិភាគមាស XAUUSD",
-    "btc-intelligence": "វិភាគប៊ីតខញ BTC",
     "market-scanner": "ស្កេនទីផ្សារ AI",
     "live-signals": "សញ្ញាជួញដូរផ្ទាល់",
-    "mtf-analysis": "វិភាគ ៦ ពេលវេលា",
+    "mtf-analysis": "វិភាគ ៣ ពេលវេលា (1H/15M/5M)",
     "smc-analysis": "វិភាគ Smart Money (SMC)",
     "strategy-center": "មជ្ឈមណ្ឌលយុទ្ធសាស្ត្រ",
     "news-signals": "ព័ត៌មានសេដ្ឋកិច្ច",
@@ -28,7 +27,6 @@
     "terminal": "ស្ថានីយទិន្នន័យ",
     "alerts": "ការជូនដំណឹង",
     "ai-workspace": "បន្ទប់វិភាគ AI",
-    "ai-chat": "ជជែកជាមួយ AI",
     "macro-radar": "រ៉ាដាម៉ាក្រូសេដ្ឋកិច្ច",
     "market-sessions": "វគ្គទីផ្សារជួញដូរ",
     "desk-chart": "ក្រាហ្វិកមជ្ឈមណ្ឌល",

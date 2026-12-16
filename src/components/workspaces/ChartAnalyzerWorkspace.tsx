@@ -82,7 +82,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             {deskMode ? 'ZODICE DESK CHART — XAUUSD' : 'ZODICE CHART ANALYZER — XAUUSD'}
           </span>
           <div className="ml-2 flex gap-1">
-            {(['H1', 'M15', 'M5', 'M1'] as Timeframe[]).map((t) => (
+            {(['H1', 'M15', 'M5'] as Timeframe[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTf(t)}

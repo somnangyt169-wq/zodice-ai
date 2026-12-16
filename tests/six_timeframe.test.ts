@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AppDatabase, DEFAULT_PREFERENCES } from '../server/db/database.js';
 import {
-  DEFAULT_BTCUSDT_SPEC,
   DEFAULT_XAUUSD_SPEC,
   TradingViewMarketService,
 } from '../server/data/tradingview/tradingViewService.js';
@@ -9,7 +8,6 @@ import { IndicatorEngine } from '../server/engines/indicatorEngine.js';
 import { ChartAnalyzerEngine } from '../server/engines/chartAnalyzerEngine.js';
 import { TimeframeModulesEngine } from '../server/engines/timeframeModules.js';
 import { ZodiceIntelligenceEngine } from '../server/engines/zodiceIntelligence.js';
-import { BtcIntelligenceEngine } from '../server/engines/btc/btcIntelligenceEngine.js';
 import { PerformanceEngine } from '../server/engines/performanceEngine.js';
 import { routeStrategies } from '../server/engines/strategyRouter.js';
 import { PlatformOrchestrator } from '../server/services/orchestrator.js';
@@ -124,8 +122,8 @@ function makeMockTfAnalysis(
 }
 
 describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/5M/1M)', () => {
-  it('1. TradingView interval mapping never confuses 1M (1-minute = "1") with 1-month ("1M") and tracks freshness across all 6 intervals', () => {
-    expect(ALL_TIMEFRAMES).toEqual(['H1', 'M15', 'M5', 'M1']);
+  it('1. TradingView interval mapping tracks freshness across active 1H/15M/5M intervals', () => {
+    expect(ALL_TIMEFRAMES).toEqual(['H1', 'M15', 'M5']);
     expect(TV_RESOLUTION_BY_TF.H4).toBe('240');
     expect(TV_RESOLUTION_BY_TF.H1).toBe('60');
     expect(TV_RESOLUTION_BY_TF.M30).toBe('30');
@@ -146,11 +144,11 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
     expect(mapping.H4.tvResolution).toBe('240');
 
     const now = Date.now();
-    // Webhook '1' & '240' parse to M1 (1-min) and H4 (4H)
-    expect(tv.ingestWebhook({ symbol: 'OANDA:XAUUSD', timeframe: '1', open: 2650, high: 2652, low: 2649, close: 2651 }, now).ok).toBe(true);
-    expect(tv.getCandles('M1').length).toBe(1);
-    expect(tv.getTimeframeFreshness('M1', now)).toBe('CONFIRMED');
-    expect(tv.getTimeframeFreshness('H4', now)).toBe('UNAVAILABLE');
+    // Webhook '5' parses to M5 (5-min) while M15 remains UNAVAILABLE until ingested
+    expect(tv.ingestWebhook({ symbol: 'OANDA:XAUUSD', timeframe: '5', open: 2650, high: 2652, low: 2649, close: 2651 }, now).ok).toBe(true);
+    expect(tv.getCandles('M5').length).toBe(1);
+    expect(tv.getTimeframeFreshness('M5', now)).toBe('CONFIRMED');
+    expect(tv.getTimeframeFreshness('M15', now)).toBe('UNAVAILABLE');
 
     // Forming bar vs confirmed bar freshness
     tv.ingest({
@@ -161,7 +159,7 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
 
     // Reconnection / staleness recovery
     tv.disconnect('Dropped');
-    expect(tv.getTimeframeFreshness('M1', now + 1000)).toBe('DELAYED');
+    expect(tv.getTimeframeFreshness('M5', now + 1000)).toBe('DELAYED');
     tv.ingest({ tick: { symbol: 'XAUUSD', bid: 2652, ask: 2652.25, spread: 0.25, spreadPoints: 25, last: 2652, time: now + 2000, source: 'TRADINGVIEW' } }, now + 2000);
     expect(tv.getStatus(now + 2000).feedStatus).toBe('LIVE');
     db.close();
@@ -220,8 +218,8 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
       preferences: DEFAULT_PREFERENCES,
     }, now);
     expect(evalRes.signal.decision).toBe('WAIT');
-    expect(evalRes.summary.syncMatrix?.length).toBe(4);
-    expect(evalRes.summary.syncMatrix?.map((r) => r.timeframe)).toEqual(['H1', 'M15', 'M5', 'M1']);
+    expect(evalRes.summary.syncMatrix?.length).toBe(3);
+    expect(evalRes.summary.syncMatrix?.map((r) => r.timeframe)).toEqual(['H1', 'M15', 'M5']);
     db.close();
   });
 
@@ -251,7 +249,7 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
       newsRisk: 'LOW',
       newsConditions: 'Clear',
       macroBias: 'BULLISH GOLD',
-      preferences: { ...DEFAULT_PREFERENCES, ultraPrecisionMode: false },
+      preferences: { ...DEFAULT_PREFERENCES, ultraPrecisionMode: false, signalFrequencyMode: 'CONSERVATIVE' },
     }, now);
     expect(missingFvgRes.signal.decision).toBe('WAIT');
     expect(missingFvgRes.summary.smcIctReport?.passed).toBe(false);
@@ -274,60 +272,50 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
       newsRisk: 'LOW',
       newsConditions: 'Clear',
       macroBias: 'BULLISH GOLD',
-      preferences: { ...DEFAULT_PREFERENCES, ultraPrecisionMode: false },
+      preferences: { ...DEFAULT_PREFERENCES, ultraPrecisionMode: false, signalFrequencyMode: 'CONSERVATIVE' },
     }, now);
     expect(alignedRes.signal.decision).toBe('BUY');
     expect(alignedRes.signal.smcIctReport?.passed).toBe(true);
-    expect(alignedRes.signal.supportingTimeframes).toEqual(['H1', 'M15', 'M5', 'M1']);
+    expect(alignedRes.signal.supportingTimeframes).toEqual(['H1', 'M15', 'M5']);
     expect(alignedRes.summary.alignmentScorePct).toBe(100);
-    expect(alignedRes.summary.syncMatrix?.length).toBe(4);
+    expect(alignedRes.summary.syncMatrix?.length).toBe(3);
 
-    // Strategy Router selects SMC_STRUCTURE (OB+CHoCH+FVG) and M1 specialized strategies cleanly
+    // Strategy Router selects SMC_STRUCTURE (OB+CHoCH+FVG) cleanly
     const router = routeStrategies({
       market: 'XAUUSD',
       dataQuality: 'LIVE',
       newsRisk: 'LOW',
       analyses: {
-        H4: makeMockTfAnalysis('H4', 'BULLISH', 'BUY', 2650),
         H1: makeMockTfAnalysis('H1', 'BULLISH', 'BUY', 2650),
-        M30: makeMockTfAnalysis('M30', 'BULLISH', 'BUY', 2650),
         M15: makeMockTfAnalysis('M15', 'BULLISH', 'BUY', 2650),
         M5: makeMockTfAnalysis('M5', 'BULLISH', 'BUY', 2650),
-        M1: makeMockTfAnalysis('M1', 'BULLISH', 'BUY', 2650),
       },
-      indicators: { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
+      indicators: { H1: null, M15: null, M5: null },
       livePrice: 2650,
     });
     expect(router.selectedStrategies.some((s) => s.strategyId === 'SMC_STRUCTURE')).toBe(true);
-    expect(router.selectedStrategies.some((s) => s.timeframe === 'M1')).toBe(true);
 
-    // Persist & hydrate from DB without losing 4-TF metadata
+    // Persist & hydrate from DB without losing 3-TF metadata
     db.saveSignal(alignedRes.signal);
     const hydrated = db.getSignals(5, 'XAUUSD')[0];
     expect(hydrated.sixTfConfirmation?.H1).toBe('BUY');
-    expect(hydrated.sixTfConfirmation?.M1).toBe('BUY');
-    expect(hydrated.supportingTimeframes).toEqual(['H1', 'M15', 'M5', 'M1']);
+    expect(hydrated.sixTfConfirmation?.M5).toBe('BUY');
+    expect(hydrated.supportingTimeframes).toEqual(['H1', 'M15', 'M5']);
 
-    // BTCUSDT 4-TF independent engine + Orchestrator 4-TF candle pipeline
+    // Orchestrator 3-TF candle pipeline for XAUUSD
     const orch = new PlatformOrchestrator(db);
-    orch.btcFeed.ingest({
-      tick: { symbol: 'BTCUSDT', bid: 98000, ask: 98005, spread: 5, spreadPoints: 500, last: 98002, time: now, source: 'TRADINGVIEW' },
+    orch.xauFeed.ingest({
+      tick: { symbol: 'XAUUSD', bid: 2650, ask: 2650.25, spread: 0.25, spreadPoints: 25, last: 2650.1, time: now, source: 'TRADINGVIEW' },
       candles: {
-        H4: makeCandles(50, 91000, 140, 14400, 180),
-        H1: makeCandles(60, 94500, 58, 3600, 110),
-        M30: makeCandles(60, 96200, 30, 1800, 80),
-        M15: makeCandles(60, 97100, 16, 900, 55),
-        M5: makeCandles(60, 97600, 8, 300, 30),
-        M1: makeCandles(60, 97880, 2.5, 60, 12),
+        H1: makeCandles(60, 2600, 0.8, 3600, 3),
+        M15: makeCandles(60, 2630, 0.4, 900, 2),
+        M5: makeCandles(60, 2642, 0.2, 300, 1.2),
       },
     }, now);
-    const btcOv = orch.runBtcAnalysisCycle();
-    expect(btcOv.zodiceSummary?.syncMatrix?.length).toBe(4);
-    expect(btcOv.zodiceSummary?.timeframeModules?.H1.role).toBe('MACRO TREND');
-    expect(btcOv.zodiceSummary?.timeframeModules?.M1.role).toBe('PRECISION ENTRY');
-
-    const btcEngine = new BtcIntelligenceEngine(db);
-    expect(btcEngine).toBeDefined();
+    const xauOv = orch.runFullAnalysisCycle();
+    expect(xauOv.zodiceSummary?.syncMatrix?.length).toBe(3);
+    expect(xauOv.zodiceSummary?.timeframeModules?.H1.role).toBe('PRIMARY DIRECTION');
+    expect(xauOv.zodiceSummary?.timeframeModules?.M5.role).toBe('ENTRY CONFIRMATION');
     db.close();
   });
 
@@ -383,22 +371,21 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
     const sig2: SignalRecord = {
       ...sig1,
       id: 'tf_loss_2',
-      symbol: 'BTCUSDT',
+      symbol: 'XAUUSD',
       status: 'STOP LOSS HIT',
-      supportingTimeframes: ['H1', 'M30', 'M15', 'M5'], // No H4/M1
+      supportingTimeframes: ['H1', 'M15', 'M5'],
       selectedStrategies: ['SMC_STRUCTURE'],
     };
 
     const report = perf.computeTimeframePerformance([sig1, sig2], 'ALL');
     expect(report.totalUniqueClosedTrades).toBe(2);
-    expect(report.items.length).toBe(4);
+    expect(report.items.length).toBe(3);
 
     const h1Row = report.items.find((i) => i.timeframe === 'H1')!;
     const m15Row = report.items.find((i) => i.timeframe === 'M15')!;
     expect(h1Row.closedSignals).toBe(2);
     expect(h1Row.winRate).toBe(50);
-    expect(h1Row.xauusd.closed).toBe(1);
-    expect(h1Row.btcusdt.closed).toBe(1);
+    expect(h1Row.xauusd.closed).toBe(2);
     expect(m15Row.closedSignals).toBe(2);
     expect(report.bestCombinations.length).toBe(2);
   });

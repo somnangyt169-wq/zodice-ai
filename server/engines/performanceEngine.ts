@@ -457,7 +457,7 @@ export class PerformanceEngine {
         if (cumR > peak) peak = cumR;
         if (peak - cumR > maxDdR) maxDdR = peak - cumR;
 
-        const targetBucket = s.symbol === 'BTCUSDT' ? btc : xau;
+        const targetBucket = xau;
         targetBucket.closed += 1;
         if (won) targetBucket.wins += 1;
         targetBucket.realizedR = Number((targetBucket.realizedR + r).toFixed(2));
@@ -649,7 +649,7 @@ export class PerformanceEngine {
     const buys = completed.filter((e) => e.direction === 'BUY');
     const sells = completed.filter((e) => e.direction === 'SELL');
     const xaus = completed.filter((e) => e.symbol === 'XAUUSD');
-    const btcs = completed.filter((e) => e.symbol === 'BTCUSDT');
+    const btcs: typeof completed = [];
 
     return {
       date: targetDate,
@@ -822,7 +822,7 @@ export class PerformanceEngine {
         ? { date: worstDay.date, dayName: worstDay.dayName, realizedR: worstDay.realizedR }
         : null,
       xauusd: bucketStats(entries.filter((e) => e.symbol === 'XAUUSD')),
-      btcusdt: bucketStats(entries.filter((e) => e.symbol === 'BTCUSDT')),
+      btcusdt: bucketStats([]),
       buyStats: bucketStats(entries.filter((e) => e.direction === 'BUY')),
       sellStats: bucketStats(entries.filter((e) => e.direction === 'SELL')),
       equityCurve,

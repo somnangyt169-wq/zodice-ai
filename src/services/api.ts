@@ -1,9 +1,6 @@
 import type {
   AlertRecord,
   BacktestReport,
-  BtcNewsItem,
-  BtcNewsStatus,
-  BtcOverviewPayload,
   Candle,
   DailyReportPayload,
   EconomicEvent,
@@ -74,24 +71,10 @@ export const api = {
       zodiceSummary: ZodiceDecisionSummary | null;
       signalPerformance: SignalPerformanceStats;
       overview?: SystemOverviewPayload;
-      btcOverview?: BtcOverviewPayload;
     }>(`/api/signals/analyze?symbol=${symbol}`, {
       method: 'POST',
       body: JSON.stringify({ symbol, accountBalanceUsd }),
       signal,
-    }),
-  getBtcOverview: () => request<BtcOverviewPayload>('/api/btc/overview'),
-  getBtcCandles: (tf: Timeframe) =>
-    request<{
-      timeframe: Timeframe;
-      candles: Candle[];
-      indicators: IndicatorSnapshot | null;
-      analysis: TimeframeAnalysis | null;
-    }>(`/api/btc/candles?tf=${tf}`),
-  getBtcNews: () => request<{ items: BtcNewsItem[]; status: BtcNewsStatus }>('/api/btc/news'),
-  refreshBtcNews: () =>
-    request<{ items: BtcNewsItem[]; status: BtcNewsStatus }>('/api/btc/news/refresh', {
-      method: 'POST',
     }),
   getMarketScanner: () => request<MarketScannerPayload>('/api/scanner'),
   getDailyReport: (params?: { date?: string; tz?: 'UTC' | 'GMT+7'; symbol?: 'ALL' | MarketSymbol; direction?: 'ALL' | 'BUY' | 'SELL' }) => {
@@ -271,6 +254,23 @@ export const api = {
     }>('/api/providers'),
   refreshProviders: () =>
     request<V3IntelligenceBundle>('/api/providers/refresh', { method: 'POST' }),
+  configureProvider: (body: {
+    id: string;
+    name?: string;
+    category?: 'MARKET_DATA' | 'FINANCIAL_NEWS' | 'ECONOMIC_CALENDAR' | 'MACRO_DATA';
+    endpointUrl?: string;
+    apiKey?: string;
+    enabled?: boolean;
+  }) =>
+    request<{ ok: boolean; provider: ApiProviderStatus; bundle: V3IntelligenceBundle }>('/api/providers/configure', {
+      method: 'POST',
+      body: JSON.stringify(body),
+    }),
+  testProvider: (id: string) =>
+    request<{ ok: boolean; status: ApiProviderStatus; message: string; bundle: V3IntelligenceBundle }>('/api/providers/test', {
+      method: 'POST',
+      body: JSON.stringify({ id }),
+    }),
   getV3Intelligence: () => request<V3IntelligenceBundle>('/api/v3/intelligence'),
   createBackup: () => request<{ ok: boolean; filePath: string }>('/api/backup', { method: 'POST' }),
 };

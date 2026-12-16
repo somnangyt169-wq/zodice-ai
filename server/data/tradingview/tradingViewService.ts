@@ -27,19 +27,6 @@ export const DEFAULT_XAUUSD_SPEC: SymbolSpec = {
   tradingSessions: ['ASIAN', 'LONDON', 'NEW YORK'],
 };
 
-export const DEFAULT_BTCUSDT_SPEC: SymbolSpec = {
-  symbol: 'BTCUSDT',
-  tickSize: 0.01,
-  tickValue: 1.0,
-  minLot: 0.001,
-  maxLot: 100.0,
-  lotStep: 0.001,
-  contractSize: 1,
-  digits: 2,
-  marketStatus: 'OPEN',
-  tradingSessions: ['24/7 CRYPTO', 'ASIA', 'LONDON', 'NEW YORK'],
-};
-
 export interface TradingViewIngestPayload {
   tick?: TickData;
   symbolSpec?: Partial<SymbolSpec>;
@@ -137,17 +124,11 @@ export class TradingViewMarketService extends EventEmitter {
     this.tvSymbol = options.tvSymbol;
     this.sourceName = `TradingView (${this.tvSymbol})`;
     this.staleThresholdMs =
-      options.staleThresholdMs ||
-      Number(
-        options.symbol === 'BTCUSDT'
-          ? process.env.BTC_STALE_THRESHOLD_MS || 12000
-          : process.env.TV_STALE_THRESHOLD_MS || 15000
-      );
-    this.defaultSpread = options.defaultSpread ?? (this.symbol === 'BTCUSDT' ? 0.5 : 0.35);
-    this.symbolSpec =
-      this.symbol === 'BTCUSDT' ? { ...DEFAULT_BTCUSDT_SPEC } : { ...DEFAULT_XAUUSD_SPEC };
+      options.staleThresholdMs || Number(process.env.TV_STALE_THRESHOLD_MS || 15000);
+    this.defaultSpread = options.defaultSpread ?? 0.35;
+    this.symbolSpec = { ...DEFAULT_XAUUSD_SPEC };
 
-    // Recover cached historical candles from persistent DB across all 6 timeframes (not marked live until real TV tick arrives)
+    // Recover cached historical candles from persistent DB across active timeframes (not marked live until real TV tick arrives)
     for (const tf of ALL_TIMEFRAMES) {
       const cached = this.db.getCachedCandles(tf, 300, this.symbol);
       if (cached.length > 0) {
@@ -521,7 +502,7 @@ export class TradingViewMarketService extends EventEmitter {
   private startTradingViewWs(): void {
     this.stopTradingViewWs();
     const pack = (msg: string) => `~m~${msg.length}~m~${msg}`;
-    const prefix = this.symbol === 'BTCUSDT' ? 'btc' : 'xau';
+    const prefix = 'xau';
 
     try {
       const ws = new WebSocket('wss://data.tradingview.com/socket.io/websocket', {
@@ -683,10 +664,10 @@ export class TradingViewMarketService extends EventEmitter {
                         time: Date.now(),
                         source: 'TRADINGVIEW',
                       },
-                      symbolSpec:
-                        this.symbol === 'XAUUSD'
-                          ? { ...DEFAULT_XAUUSD_SPEC, marketStatus: getXauusdMarketState().status }
-                          : DEFAULT_BTCUSDT_SPEC,
+                      symbolSpec: {
+                        ...DEFAULT_XAUUSD_SPEC,
+                        marketStatus: getXauusdMarketState().status,
+                      },
                     },
                     Date.now()
                   );
@@ -722,10 +703,7 @@ export class TradingViewMarketService extends EventEmitter {
   }
 
   public async pollTradingViewScanner(): Promise<boolean> {
-    const url =
-      this.symbol === 'BTCUSDT'
-        ? 'https://scanner.tradingview.com/crypto/scan'
-        : 'https://scanner.tradingview.com/cfd/scan';
+    const url = 'https://scanner.tradingview.com/cfd/scan';
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 4500);
@@ -734,10 +712,7 @@ export class TradingViewMarketService extends EventEmitter {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           symbols: { tickers: [this.tvSymbol] },
-          columns:
-            this.symbol === 'BTCUSDT'
-              ? ['close', 'open', 'change', 'volume']
-              : ['close', 'open', 'change', 'bid', 'ask'],
+          columns: ['close', 'open', 'change', 'bid', 'ask'],
         }),
         signal: controller.signal,
       });
@@ -750,13 +725,11 @@ export class TradingViewMarketService extends EventEmitter {
       const close = row[0];
       const open = row[1] || close;
       const changePct = row[2] ?? (open > 0 ? ((close - open) / open) * 100 : 0);
-      const bid =
-        this.symbol === 'XAUUSD' && row[3] ? Number(row[3].toFixed(2)) : Number(close.toFixed(2));
-      const ask =
-        this.symbol === 'XAUUSD' && row[4]
-          ? Number(row[4].toFixed(2))
-          : Number((bid + this.defaultSpread).toFixed(2));
-      const vol = this.symbol === 'BTCUSDT' && row[3] ? row[3] : undefined;
+      const bid = row[3] ? Number(row[3].toFixed(2)) : Number(close.toFixed(2));
+      const ask = row[4]
+        ? Number(row[4].toFixed(2))
+        : Number((bid + this.defaultSpread).toFixed(2));
+      const vol = undefined;
 
       this.sourceName = `TradingView Scanner (${this.tvSymbol})`;
       this.ingest({

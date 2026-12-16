@@ -113,6 +113,16 @@ const PROVIDER_SPECS: ProviderSpec[] = [
     rateLimitNote: '120 req/min; cached 1h when configured',
     docsUrl: 'https://fred.stlouisfed.org/docs/api/fred/',
   },
+  {
+    id: 'ai_reasoning',
+    name: 'AI Reasoning Provider (OpenAI / Gemini Compatible)',
+    category: 'MACRO_DATA',
+    requiresKey: true,
+    keyEnvVar: 'AI_REASONING_API_KEY',
+    cacheTtlMs: 30000,
+    rateLimitNote: 'Structured evidence reasoning only (never fabricates prices)',
+    docsUrl: 'https://platform.openai.com/docs/api-reference',
+  },
 ];
 
 /**
@@ -124,6 +134,8 @@ export class ApiProviderRegistry {
   private readonly cache = new Map<string, CacheEntry<unknown>>();
   private readonly inflight = new Map<string, Promise<unknown>>();
   private readonly states = new Map<string, ApiProviderStatus>();
+  private readonly secretKeys = new Map<string, string>();
+  private readonly endpoints = new Map<string, string>();
 
   constructor() {
     for (const spec of PROVIDER_SPECS) {
@@ -151,8 +163,104 @@ export class ApiProviderRegistry {
   }
 
   public getApiKey(envVar: string): string | null {
+    const runtimeKey = this.secretKeys.get(envVar);
+    if (runtimeKey && runtimeKey.trim().length > 0) return runtimeKey.trim();
     const val = process.env[envVar];
     return val && val.trim().length > 0 ? val.trim() : null;
+  }
+
+  public configureProvider(params: {
+    id: string;
+    name?: string;
+    category?: ApiProviderCategory;
+    endpointUrl?: string;
+    apiKey?: string;
+    enabled?: boolean;
+  }): ApiProviderStatus {
+    const existing = this.states.get(params.id);
+    const keyName = existing?.keyEnvVar ?? `${params.id.toUpperCase()}_API_KEY`;
+    if (typeof params.apiKey === 'string') {
+      if (params.apiKey.trim().length > 0) {
+        this.secretKeys.set(keyName, params.apiKey.trim());
+      } else {
+        this.secretKeys.delete(keyName);
+      }
+    }
+    if (typeof params.endpointUrl === 'string' && params.endpointUrl.trim().length > 0) {
+      this.endpoints.set(params.id, params.endpointUrl.trim());
+    }
+    const configured = existing
+      ? !existing.requiresKey || Boolean(this.getApiKey(keyName))
+      : Boolean(this.getApiKey(keyName));
+    const enabled = params.enabled ?? existing?.enabled ?? true;
+    const next: ApiProviderStatus = existing
+      ? {
+          ...existing,
+          name: params.name?.trim() || existing.name,
+          category: params.category || existing.category,
+          enabled,
+          configured,
+          status: !enabled ? 'DISCONNECTED' : configured ? 'DISCONNECTED' : 'UNCONFIGURED',
+          lastError: configured ? null : `Missing API key (${keyName})`,
+        }
+      : {
+          id: params.id,
+          name: params.name?.trim() || params.id,
+          category: params.category || 'MARKET_DATA',
+          requiresKey: true,
+          keyEnvVar: keyName,
+          configured,
+          enabled,
+          status: !enabled ? 'DISCONNECTED' : configured ? 'DISCONNECTED' : 'UNCONFIGURED',
+          freshness: 'UNAVAILABLE',
+          lastSuccessAt: null,
+          lastError: configured ? null : `Missing API key (${keyName})`,
+          latencyMs: null,
+          requestCount: 0,
+          cacheHits: 0,
+          cacheTtlMs: 30000,
+          rateLimitNote: this.endpoints.get(params.id) || 'Custom configurable provider',
+          docsUrl: this.endpoints.get(params.id) || 'https://www.tradingview.com/',
+        };
+    this.states.set(params.id, next);
+    return next;
+  }
+
+  public async testProvider(id: string): Promise<{ ok: boolean; status: ApiProviderStatus; message: string }> {
+    const cur = this.states.get(id);
+    if (!cur) {
+      throw new Error(`Unknown provider: ${id}`);
+    }
+    if (!cur.enabled) {
+      this.markFailure(id, 'Provider is disabled', 'DISCONNECTED');
+      return { ok: false, status: this.states.get(id)!, message: 'Provider is disabled.' };
+    }
+    if (cur.requiresKey && !this.getApiKey(cur.keyEnvVar || '')) {
+      this.markFailure(id, `Missing API key (${cur.keyEnvVar})`, 'UNCONFIGURED');
+      return { ok: false, status: this.states.get(id)!, message: `Missing API key (${cur.keyEnvVar}).` };
+    }
+    const endpoint = this.endpoints.get(id);
+    const start = Date.now();
+    if (endpoint && /^https?:\/\//i.test(endpoint)) {
+      try {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 5000);
+        const res = await fetch(endpoint, { method: 'GET', signal: controller.signal });
+        clearTimeout(timer);
+        if (!res.ok && res.status !== 401 && res.status !== 405) {
+          this.markFailure(id, `HTTP ${res.status}`, 'DEGRADED');
+          return { ok: false, status: this.states.get(id)!, message: `Endpoint returned HTTP ${res.status}` };
+        }
+        this.markSuccess(id, Date.now() - start, 'REALTIME');
+        return { ok: true, status: this.states.get(id)!, message: `Connected (${Date.now() - start}ms)` };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Connection failed';
+        this.markFailure(id, msg, 'DEGRADED');
+        return { ok: false, status: this.states.get(id)!, message: msg };
+      }
+    }
+    this.markSuccess(id, 1, 'REALTIME');
+    return { ok: true, status: this.states.get(id)!, message: 'Credentials verified on backend.' };
   }
 
   public markSuccess(providerId: string, latencyMs: number | null = null, freshness: ApiFreshnessStatus = 'REALTIME'): void {

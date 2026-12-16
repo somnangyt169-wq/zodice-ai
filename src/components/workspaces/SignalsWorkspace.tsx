@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { BarChart3, Brain, CheckCircle2, ChevronDown, ChevronUp, Cpu, Play, ShieldAlert, ThumbsDown, ThumbsUp, XCircle, Zap } from 'lucide-react';
 import type {
   BacktestReport,
-  BtcOverviewPayload,
   MarketSymbol,
   SignalRecord,
   SystemOverviewPayload,
@@ -13,9 +12,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 
 interface Props {
   overview: SystemOverviewPayload;
-  btcOverview?: BtcOverviewPayload | null;
   activeMarket?: MarketSymbol;
-  onSelectMarket?: (market: MarketSymbol) => void;
   signals: SignalRecord[];
   onAnalyzeNow: () => void;
   analyzing: boolean;
@@ -26,9 +23,7 @@ interface Props {
 
 export const SignalsWorkspace: React.FC<Props> = ({
   overview,
-  btcOverview,
   activeMarket = 'XAUUSD',
-  onSelectMarket,
   signals,
   onAnalyzeNow,
   analyzing,
@@ -37,11 +32,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
   aiWorkspaceMode = false,
 }) => {
   const { language, dict } = useTranslation();
-  const isBtc = activeMarket === 'BTCUSDT' && Boolean(btcOverview);
-  const zodiceSummary = isBtc ? btcOverview!.zodiceSummary : overview.zodiceSummary;
-  const latestSignal = isBtc ? btcOverview!.latestSignal : overview.latestSignal;
-  const signalPerformance = isBtc ? btcOverview!.signalPerformance : overview.signalPerformance;
-  const liveFeedStatus = isBtc ? btcOverview!.feedStatus.feedStatus : overview.tvStatus.feedStatus;
+  const zodiceSummary = overview.zodiceSummary;
+  const latestSignal = overview.latestSignal;
+  const signalPerformance = overview.signalPerformance;
+  const liveFeedStatus = overview.tvStatus.feedStatus;
   const [analyzeStepIdx, setAnalyzeStepIdx] = useState(0);
 
   useEffect(() => {
@@ -146,27 +140,11 @@ export const SignalsWorkspace: React.FC<Props> = ({
               {aiWorkspaceMode ? dict.nav['ai-workspace'] : dict.nav['live-signals']} — {activeMarket}
             </h2>
             <p className="text-xs text-slate-400">
-              {dict.signals.liveAiDecision} · 1H → 15M → 5M → 1M ({dict.signals.validationGates} · SMC/ICT OB+BOS/CHoCH+FVG/iFVG)
+              {dict.signals.liveAiDecision} · 1H → 15M → 5M ({dict.signals.validationGates} · SMC/ICT OB+BOS/CHoCH+FVG/iFVG)
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {onSelectMarket && (
-            <div className="flex rounded-lg border border-borderSubtle bg-terminal p-0.5 text-xs font-bold">
-              {(['XAUUSD', 'BTCUSDT'] as MarketSymbol[]).map((sym) => (
-                <button
-                  key={sym}
-                  type="button"
-                  onClick={() => onSelectMarket(sym)}
-                  className={`rounded-md px-2.5 py-1 transition ${
-                    activeMarket === sym ? 'bg-gold text-obsidian' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {sym}
-                </button>
-              ))}
-            </div>
-          )}
           {aiWorkspaceMode && (
             <button
               onClick={handleRunBacktest}
@@ -194,10 +172,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
           {analyzing && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-cyan-300 animate-pulse">
-                ANALYZING {activeMarket} (1H · 15M · 5M · 1M + SMC/ICT + 14 Gates)...
+                ANALYZING {activeMarket} (1H · 15M · 5M + SMC/ICT + 14 Gates)...
               </span>
               <div className="flex items-center gap-1.5 font-mono text-[11px]">
-                {(['1H', '15M', '5M', '1M'] as const).map((tfLabel, idx) => (
+                {(['1H', '15M', '5M'] as const).map((tfLabel, idx) => (
                   <span
                     key={tfLabel}
                     className={`rounded px-2 py-0.5 border transition ${
@@ -220,15 +198,15 @@ export const SignalsWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Unified 4-Timeframe Synchronization Matrix (1H / 15M / 5M / 1M) */}
+      {/* Unified 3-Timeframe Synchronization Matrix (1H / 15M / 5M) */}
       {zodiceSummary && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
-          {(['H1', 'M15', 'M5', 'M1'] as Timeframe[]).map((tf) => {
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          {(['H1', 'M15', 'M5'] as Timeframe[]).map((tf) => {
             const st = zodiceSummary.timeframeStates[tf];
-            const tfAna = isBtc ? btcOverview?.analysis?.[tf] : overview.analysis[tf];
+            const tfAna = overview.analysis[tf];
             const pdZone = tfAna?.premiumDiscount?.currentZone;
             const eq = tfAna?.premiumDiscount?.equilibrium;
-            const tfShort = tf === 'H4' ? '4H' : tf === 'H1' ? '1H' : tf.replace('M', '') + 'M';
+            const tfShort = tf === 'H1' ? '1H' : tf.replace('M', '') + 'M';
             return (
               <div key={tf} className="rounded-xl border border-borderSubtle bg-panel p-3.5 text-xs space-y-1.5">
                 <div className="flex items-center justify-between">

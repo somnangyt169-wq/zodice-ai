@@ -11,7 +11,6 @@ import {
   evaluateNewsBlackout,
 } from '../server/services/multiSourceNewsService.js';
 import { GoldIntelligenceEngine } from '../server/engines/gold/goldIntelligenceEngine.js';
-import { BtcSpecialIntelligenceEngine } from '../server/engines/btc/btcSpecialEngine.js';
 import { MacroService } from '../server/services/macroService.js';
 import { SessionService } from '../server/services/sessionService.js';
 import { LossAnalysisEngine } from '../server/engines/lossAnalysisEngine.js';
@@ -216,7 +215,6 @@ describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suit
 
     expect(report.available).toBe(true);
     expect(report.deduplicatedRemovedCount).toBeGreaterThanOrEqual(1);
-    expect(report.disagreementWarnings.some((w) => w.includes('BTCUSDT'))).toBe(true);
 
     const blackout = evaluateNewsBlackout('XAUUSD', events, DEFAULT_PREFERENCES, now);
     expect(blackout.blackoutActive).toBe(true);
@@ -239,18 +237,6 @@ describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suit
     });
     expect(['BULLISH', 'BEARISH', 'NEUTRAL', 'HIGH RISK', 'WAIT']).toContain(goldReport.bias);
     expect(goldReport.reasoningKm.length).toBeGreaterThan(10);
-
-    const btcSpecial = new BtcSpecialIntelligenceEngine(new ApiProviderRegistry());
-    const satUtc = Date.UTC(2026, 11, 5, 14, 0, 0);
-    const btcReport = btcSpecial.evaluate({
-      spotPrice: 95000,
-      analyses: { H4: null, H1: makeTfAnalysis('H1', 'BEARISH', 95000), M30: null, M15: null, M5: null, M1: null },
-      events: [],
-      preferences: DEFAULT_PREFERENCES,
-      now: satUtc,
-    });
-    expect(btcReport.weekendCondition).toBe(true);
-    expect(btcReport.liquidationRisk).toBe('UNAVAILABLE'); // Honest unavailable when offline/not fetched
 
     // Replay Trade 1 (SELL @ 3767.76, SL 3778.05) against real rising candles
     const createdAt = Date.UTC(2026, 11, 8, 22, 0, 0);

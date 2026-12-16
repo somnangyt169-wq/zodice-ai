@@ -194,11 +194,11 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             className="w-full zodice-btn-gold py-3 px-4 text-xs uppercase tracking-wider"
           >
             <Zap className={`h-4 w-4 ${analyzing ? 'animate-pulse' : ''}`} />
-            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1H · 15M · 5M · 1M)
+            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1H · 15M · 5M)
           </button>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/20 bg-terminal/85 px-3.5 py-2 text-[11px]">
             <span className="text-slate-400">
-              <strong className="text-cyan-300">ZODICE SMC + ICT ENGINE</strong> · Scans 1H / 15M / 5M / 1M TradingView feeds &amp; enforces Discount BUY / Premium SELL.
+              <strong className="text-cyan-300">ZODICE SMC + ICT ENGINE</strong> · Scans 1H / 15M / 5M TradingView feeds &amp; enforces Discount BUY / Premium SELL.
             </span>
             <button
               onClick={() => setAutoAnalyze((v) => !v)}
@@ -230,9 +230,26 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             <span className={`rounded-lg border px-3 py-1 text-sm font-black tracking-wide ${decisionStyle}`}>
               {localizedDecision}
             </span>
+            {zodiceSummary?.signalStage && (
+              <span
+                className={`rounded-lg border px-2 py-0.5 text-[10px] font-mono font-bold ${
+                  zodiceSummary.signalStage === 'TRADE_CONFIRMED'
+                    ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                    : zodiceSummary.signalStage === 'SETUP_CONFIRMED'
+                      ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                      : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                }`}
+              >
+                {zodiceSummary.signalStage === 'TRADE_CONFIRMED'
+                  ? 'STAGE 3 · TRADE CONFIRMED'
+                  : zodiceSummary.signalStage === 'SETUP_CONFIRMED'
+                    ? 'STAGE 2 · SETUP CONFIRMED'
+                    : 'STAGE 1 · EARLY SETUP (WATCHLIST)'}
+              </span>
+            )}
             <span className="text-base font-extrabold text-white tracking-wide">XAUUSD</span>
             <div className="flex items-center gap-1 rounded-lg bg-terminal p-1 border border-borderSubtle">
-              {(['H1', 'M15', 'M5', 'M1'] as Timeframe[]).map((tf) => {
+              {(['H1', 'M15', 'M5'] as Timeframe[]).map((tf) => {
                 const active = selectedTf === tf;
                 return (
                   <button
@@ -547,7 +564,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5 text-xs text-slate-300 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-yellow-300">
-                  {dict.common.wait} · {zodiceSummary?.alignmentStatus ?? '4-TF SMC+ICT SYNC'}
+                  {dict.common.wait} · {zodiceSummary?.alignmentStatus ?? '3-TF SMC+ICT SYNC'}
                 </div>
                 {zodiceSummary?.riskManagement?.reviewLockRequired && (
                   <button
@@ -572,8 +589,27 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                 {(language === 'km' && latestSignal?.explanationKm
                   ? latestSignal.explanationKm
                   : zodiceSummary?.explanation || latestSignal?.explanation) ||
-                  'ZODICE is waiting for synchronized 1H → 15M → 5M → 1M alignment and SMC+ICT OB + BOS/CHoCH + FVG/iFVG confluence.'}
+                  'ZODICE is waiting for synchronized 1H → 15M → 5M alignment and SMC+ICT OB + BOS/CHoCH + FVG/iFVG confluence.'}
               </p>
+              {zodiceSummary?.developingSetup && (
+                <div className="rounded-lg border border-cyan-400/25 bg-panel/70 p-2.5 text-[11px] font-mono space-y-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold text-cyan-300">
+                      {zodiceSummary.developingSetup.stage === 'SETUP_CONFIRMED'
+                        ? 'STAGE 2 · SETUP CONFIRMED'
+                        : 'STAGE 1 · EARLY SETUP (WATCHLIST)'}{' '}
+                      — {zodiceSummary.developingSetup.direction} ({zodiceSummary.developingSetup.setupType})
+                    </span>
+                    <span className="text-gold-bright">
+                      Zone ${zodiceSummary.developingSetup.zoneLow.toFixed(2)} – ${zodiceSummary.developingSetup.zoneHigh.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="text-slate-300">{zodiceSummary.developingSetup.reason}</div>
+                  <div className="text-amber-300">
+                    Awaiting: {zodiceSummary.developingSetup.remainingConfirmation}
+                  </div>
+                </div>
+              )}
               {zodiceSummary?.rejectionReasons && zodiceSummary.rejectionReasons.length > 0 && (
                 <div className="text-[11px] font-mono text-slate-400">
                   <strong className="text-slate-200">{dict.signals.rejectionReasons}:</strong>{' '}

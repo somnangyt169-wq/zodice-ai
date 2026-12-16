@@ -254,7 +254,7 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
       },
       now
     );
-    expect(res.signal.decision).toBe('SELL');
+    expect(res.signal.decision).toBe('WAIT');
     expect(res.summary.alignmentStatus).toBe('STRONG BEARISH ALIGNMENT');
   });
 

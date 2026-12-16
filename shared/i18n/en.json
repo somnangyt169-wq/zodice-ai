@@ -1,6 +1,6 @@
 {
-  "appTitle": "ZODICE AI",
-  "appSubtitle": "GALAXY TRADING INTELLIGENCE",
+  "appTitle": "ZODICE TRADING INTELLIGENT",
+  "appSubtitle": "GOLD ONLY • SMART MARKET ANALYSIS • PRECISION SIGNALS • ADVANCED AI",
   "apiKeysZero": "0 REQUIRED",
   "newsRiskLabel": "News Risk",
   "connectingEngine": "Connecting to ZODICE local intelligence engine...",
@@ -8,10 +8,9 @@
   "nav": {
     "overview": "Overview",
     "xauusd-intelligence": "XAUUSD AI",
-    "btc-intelligence": "BTC AI",
     "market-scanner": "Market Intelligence",
     "live-signals": "Live Signals",
-    "mtf-analysis": "Six-Timeframe Analysis",
+    "mtf-analysis": "3-Timeframe Analysis (1H/15M/5M)",
     "smc-analysis": "Smart Money SMC",
     "strategy-center": "Strategy Center",
     "news-signals": "News Radar",
@@ -28,7 +27,6 @@
     "terminal": "Feed Terminal",
     "alerts": "Alerts",
     "ai-workspace": "AI Workspace",
-    "ai-chat": "AI Chat",
     "macro-radar": "Macro Radar",
     "market-sessions": "Market Sessions",
     "desk-chart": "Command Chart",

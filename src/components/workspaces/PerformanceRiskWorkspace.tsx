@@ -31,7 +31,7 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
   const { dict } = useTranslation();
   const [accountBalance, setAccountBalance] = useState<string>('');
   const [riskPct, setRiskPct] = useState<string>('0.5');
-  const [stopDist, setStopDist] = useState<string>(activeMarket === 'BTCUSDT' ? '450' : '10');
+  const [stopDist, setStopDist] = useState<string>('10');
   const [backtest, setBacktest] = useState<BacktestReport | null>(null);
   const [runningBt, setRunningBt] = useState(false);
   const [tfPerf, setTfPerf] = useState<TimeframePerformanceReport | null>(null);
@@ -48,9 +48,7 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
   const riskUsd = hasBalance ? (balNum * riskNum) / 100 : null;
   const posSize =
     riskUsd !== null && Number.isFinite(stopNum) && stopNum > 0
-      ? activeMarket === 'BTCUSDT'
-        ? riskUsd / stopNum
-        : riskUsd / (stopNum * 100)
+      ? riskUsd / (stopNum * 100)
       : null;
 
   const handleRunBacktest = async () => {
@@ -102,7 +100,7 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
           </div>
           <div>
             <label className="block text-[10px] text-slate-400 mb-1">
-              SL Distance ({activeMarket === 'BTCUSDT' ? 'USD' : 'Price $'})
+              SL Distance (Price $)
             </label>
             <input
               type="number"
@@ -115,14 +113,12 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
             <div className="text-[10px] text-slate-400">CALCULATED SIZE</div>
             <div className="mt-1 font-mono text-sm font-bold text-gold-bright">
               {posSize !== null
-                ? activeMarket === 'BTCUSDT'
-                  ? `${posSize.toFixed(4)} BTC`
-                  : `${posSize.toFixed(2)} Lots`
+                ? `${posSize.toFixed(2)} Lots`
                 : 'Enter Balance'}
             </div>
             <div className="text-[10px] text-slate-500">
               {riskUsd !== null
-                ? `Risk $${riskUsd.toFixed(2)}${livePrice && activeMarket === 'BTCUSDT' && posSize ? ` · Notional $${(posSize * livePrice).toFixed(0)}` : ''}`
+                ? `Risk $${riskUsd.toFixed(2)}`
                 : 'No assumed balance'}
             </div>
           </div>
@@ -246,7 +242,7 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
             <Layers className="h-5 w-5 text-gold" />
             <div>
               <h2 className="text-sm font-bold text-white">
-                Six-Timeframe Performance History (4H · 1H · 30M · 15M · 5M · 1M)
+                Three-Timeframe Performance History (1H · 15M · 5M)
               </h2>
               <p className="text-xs text-slate-400">
                 {tfPerf?.note || 'Independent performance attribution per timeframe without counting 6 TFs as 6 separate trades.'}
@@ -254,7 +250,7 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
             </div>
           </div>
           <div className="flex items-center gap-1 rounded-lg bg-terminal p-1 border border-borderSubtle text-xs">
-            {(['ALL', 'XAUUSD', 'BTCUSDT'] as const).map((m) => (
+            {(['ALL', 'XAUUSD'] as const).map((m) => (
               <button
                 key={m}
                 onClick={() => setTfFilter(m)}
@@ -279,7 +275,7 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
                 <th className="py-2 pr-3">Expectancy</th>
                 <th className="py-2 pr-3">Profit Factor</th>
                 <th className="py-2 pr-3">Max DD</th>
-                <th className="py-2 pr-3">XAU / BTC WR</th>
+                <th className="py-2 pr-3">XAUUSD WR</th>
                 <th className="py-2">Top Strategy</th>
               </tr>
             </thead>
@@ -299,7 +295,7 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
                   <td className="py-2 pr-3 text-slate-200">{item.profitFactor}</td>
                   <td className="py-2 pr-3 text-bear-bright">{item.maxDrawdownR}R</td>
                   <td className="py-2 pr-3 text-slate-300">
-                    {item.xauusd.winRate}% / {item.btcusdt.winRate}%
+                    {item.xauusd.winRate}%
                   </td>
                   <td className="py-2 text-[11px] text-slate-400">
                     {item.topStrategies[0]

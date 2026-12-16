@@ -32,15 +32,8 @@ wss.on('connection', (ws) => {
       ts: Date.now(),
     })
   );
-  ws.send(
-    JSON.stringify({
-      type: 'btc_overview',
-      payload: orchestrator.getBtcOverview(),
-      ts: Date.now(),
-    })
-  );
-  // Also push current candles so the SMC chart doesn't wait for the next candle update (4-TF: 1H, 15M, 5M, 1M)
-  for (const tf of ['H1', 'M15', 'M5', 'M1'] as const) {
+  // Also push current candles so the SMC chart doesn't wait for the next candle update (3-TF: 1H, 15M, 5M)
+  for (const tf of ['H1', 'M15', 'M5'] as const) {
     const candles = orchestrator.xauFeed.getCandles(tf);
     if (candles.length > 0) {
       ws.send(JSON.stringify({ type: 'candles', payload: { timeframe: tf, candles }, ts: Date.now() }));
@@ -55,11 +48,6 @@ orchestrator.on('alert', (alert) => broadcast('alert', alert));
 orchestrator.on('overview', (overview) => broadcast('overview', overview));
 // Broadcast live candle updates so the ZODICE SMC chart stays in sync with TradingView
 orchestrator.on('candles', (data) => broadcast('candles', data));
-orchestrator.on('btc_tick', (tick) => broadcast('btc_tick', tick));
-orchestrator.on('btc_status', (status) => broadcast('btc_status', status));
-orchestrator.on('btc_signal_update', (signal) => broadcast('btc_signal_update', signal));
-orchestrator.on('btc_overview', (overview) => broadcast('btc_overview', overview));
-orchestrator.on('btc_candles', (data) => broadcast('btc_candles', data));
 
 orchestrator.start();
 

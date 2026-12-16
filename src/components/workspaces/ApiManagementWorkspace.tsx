@@ -9,6 +9,12 @@ export const ApiManagementWorkspace: React.FC = () => {
   const [bundle, setBundle] = useState<V3IntelligenceBundle | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [cfgId, setCfgId] = useState('ai_reasoning');
+  const [cfgEndpoint, setCfgEndpoint] = useState('');
+  const [cfgKey, setCfgKey] = useState('');
+  const [cfgEnabled, setCfgEnabled] = useState(true);
+  const [cfgStatusMsg, setCfgStatusMsg] = useState<string | null>(null);
+  const [savingCfg, setSavingCfg] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -63,46 +69,118 @@ export const ApiManagementWorkspace: React.FC = () => {
         </div>
       )}
 
-      {/* Multi-Source Market Data Validation */}
+      {/* XAUUSD Multi-Source Market Data Validation */}
       {bundle && (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {[bundle.xauValidation, bundle.btcValidation].map((v, idx) =>
-            v ? (
-              <div key={v.symbol} className="zodice-card p-4 space-y-2 text-xs">
+          {bundle.xauValidation ? (
+              <div className="zodice-card p-4 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
                   <span className="font-bold text-white">
-                    {v.symbol} · {dict.v3.dataValidationTitle}
+                    {bundle.xauValidation.symbol} · {dict.v3.dataValidationTitle}
                   </span>
                   <span
                     className={`rounded-full border px-2 py-0.5 text-[10px] font-bold ${
-                      v.valid
+                      bundle.xauValidation.valid
                         ? 'border-bull/40 bg-bull/15 text-bull-bright'
                         : 'border-bear/40 bg-bear/15 text-bear-bright'
                     }`}
                   >
-                    {v.conflictDetected ? 'DATA CONFLICT' : v.valid ? 'VERIFIED' : v.dataFreshness}
+                    {bundle.xauValidation.conflictDetected ? 'DATA CONFLICT' : bundle.xauValidation.valid ? 'VERIFIED' : bundle.xauValidation.dataFreshness}
                   </span>
                 </div>
                 <div className="grid grid-cols-2 gap-2 font-mono text-[11px] text-slate-300">
-                  <div>Primary: {v.primaryProvider}</div>
-                  <div>Ref: {v.referenceProvider ?? dict.common.noData}</div>
-                  <div>Price: {v.primaryPrice !== null ? `$${v.primaryPrice}` : '--'}</div>
-                  <div>Ref Price: {v.referencePrice !== null ? `$${v.referencePrice}` : '--'}</div>
+                  <div>Primary: {bundle.xauValidation.primaryProvider}</div>
+                  <div>Ref: {bundle.xauValidation.referenceProvider ?? dict.common.noData}</div>
+                  <div>Price: {bundle.xauValidation.primaryPrice !== null ? `$${bundle.xauValidation.primaryPrice}` : '--'}</div>
+                  <div>Ref Price: {bundle.xauValidation.referencePrice !== null ? `$${bundle.xauValidation.referencePrice}` : '--'}</div>
                   <div>
-                    {dict.v3.discrepancy}: {v.discrepancyPct !== null ? `${v.discrepancyPct}% (max ${v.tolerancePct}%)` : '--'}
+                    {dict.v3.discrepancy}: {bundle.xauValidation.discrepancyPct !== null ? `${bundle.xauValidation.discrepancyPct}% (max ${bundle.xauValidation.tolerancePct}%)` : '--'}
                   </div>
                   <div>
-                    {dict.v3.freshness}: {v.dataFreshness}
+                    {dict.v3.freshness}: {bundle.xauValidation.dataFreshness}
                   </div>
                 </div>
-                <p className="text-[11px] text-slate-400">{v.reason}</p>
+                <p className="text-[11px] text-slate-400">{bundle.xauValidation.reason}</p>
               </div>
-            ) : (
-              <div key={idx} className="zodice-card p-4 text-xs text-slate-500">
-                {dict.common.noData}
-              </div>
-            )
+          ) : (
+            <div className="zodice-card p-4 text-xs text-slate-500">
+              {dict.common.noData}
+            </div>
           )}
+
+          {/* Configurable External API Provider Form */}
+          <div className="zodice-card p-4 space-y-3 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="font-bold text-cyan-300">Configure &amp; Test External API Provider</span>
+              <span className="text-[10px] font-mono text-slate-400">Keys stored backend-only</span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+              <select
+                value={cfgId}
+                onChange={(e) => setCfgId(e.target.value)}
+                className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white"
+              >
+                <option value="ai_reasoning">AI Reasoning API</option>
+                <option value="gold_api">GoldAPI Spot Reference</option>
+                <option value="finnhub_news">Finnhub Financial News</option>
+                <option value="fred_macro">FRED Macro Data</option>
+              </select>
+              <label className="flex items-center gap-2 rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-slate-300">
+                <input
+                  type="checkbox"
+                  checked={cfgEnabled}
+                  onChange={(e) => setCfgEnabled(e.target.checked)}
+                />
+                Enabled
+              </label>
+              <input
+                value={cfgEndpoint}
+                onChange={(e) => setCfgEndpoint(e.target.value)}
+                placeholder="Optional custom endpoint URL (https://...)"
+                className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white font-mono"
+              />
+              <input
+                type="password"
+                value={cfgKey}
+                onChange={(e) => setCfgKey(e.target.value)}
+                placeholder="API Key (masked, never echoed back)"
+                className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white font-mono"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={savingCfg}
+                onClick={async () => {
+                  setSavingCfg(true);
+                  setCfgStatusMsg(null);
+                  try {
+                    const res = await api.configureProvider({
+                      id: cfgId,
+                      endpointUrl: cfgEndpoint,
+                      apiKey: cfgKey,
+                      enabled: cfgEnabled,
+                    });
+                    setBundle(res.bundle);
+                    setCfgKey('');
+                    const testRes = await api.testProvider(cfgId);
+                    setBundle(testRes.bundle);
+                    setCfgStatusMsg(`${cfgId}: ${testRes.message}`);
+                  } catch (err) {
+                    setCfgStatusMsg(err instanceof Error ? err.message : 'Configuration failed');
+                  } finally {
+                    setSavingCfg(false);
+                  }
+                }}
+                className="zodice-btn-gold px-3 py-1.5 text-[11px]"
+              >
+                {savingCfg ? 'Testing...' : 'Save & Test Connection'}
+              </button>
+              {cfgStatusMsg && (
+                <span className="font-mono text-[11px] text-cyan-300">{cfgStatusMsg}</span>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -186,7 +264,7 @@ export const ApiManagementWorkspace: React.FC = () => {
                     <strong>{dict.v3.disagreementDetected}:</strong> {w}
                   </div>
                 ))}
-                {[...bundle.multiSourceNews.goldNews, ...bundle.multiSourceNews.btcNews].slice(0, 8).map((art) => (
+                {bundle.multiSourceNews.goldNews.slice(0, 8).map((art) => (
                   <div key={art.id} className="rounded-lg border border-borderSubtle bg-terminal p-2.5 space-y-1">
                     <div className="flex items-center justify-between gap-2 font-mono text-[10px]">
                       <span className="text-cyan-300">{art.publisher} ({art.reliability})</span>

@@ -66,7 +66,7 @@ describe('ZODICE V3 — Daily Report, 7-Day Report, Trade Review & Weekly Risk',
 
     const signals: SignalRecord[] = [
       makeSignal({ id: 'w1', symbol: 'XAUUSD', decision: 'BUY', status: 'TP1 HIT', rr1: 1.6, updatedAt: monMorningUtc }),
-      makeSignal({ id: 'l1', symbol: 'BTCUSDT', decision: 'SELL', status: 'STOP LOSS HIT', updatedAt: monMorningUtc + 60_000 }),
+      makeSignal({ id: 'l1', symbol: 'XAUUSD', decision: 'SELL', status: 'STOP LOSS HIT', updatedAt: monMorningUtc + 60_000 }),
       makeSignal({ id: 'open1', symbol: 'XAUUSD', decision: 'BUY', status: 'LIVE', updatedAt: monMorningUtc + 120_000 }),
       makeSignal({ id: 'boundary', symbol: 'XAUUSD', decision: 'BUY', status: 'TP2 HIT', rr2: 2.2, updatedAt: boundaryTs }),
     ];
@@ -91,8 +91,8 @@ describe('ZODICE V3 — Daily Report, 7-Day Report, Trade Review & Weekly Risk',
 
     const signals: SignalRecord[] = [
       makeSignal({ id: 'm1', symbol: 'XAUUSD', decision: 'BUY', status: 'TP1 HIT', rr1: 1.5, updatedAt: mon }),
-      makeSignal({ id: 't1', symbol: 'BTCUSDT', decision: 'SELL', status: 'STOP LOSS HIT', updatedAt: tue }),
-      makeSignal({ id: 't2', symbol: 'BTCUSDT', decision: 'BUY', status: 'TP2 HIT', rr2: 2.4, updatedAt: tue + 60_000 }),
+      makeSignal({ id: 't1', symbol: 'XAUUSD', decision: 'SELL', status: 'STOP LOSS HIT', updatedAt: tue }),
+      makeSignal({ id: 't2', symbol: 'XAUUSD', decision: 'BUY', status: 'TP2 HIT', rr2: 2.4, updatedAt: tue + 60_000 }),
     ];
 
     const weeklyAll = perf.computeSevenDayReport(signals, { timezone: 'UTC', now: tue });
@@ -103,12 +103,11 @@ describe('ZODICE V3 — Daily Report, 7-Day Report, Trade Review & Weekly Risk',
     expect(weeklyAll.wins).toBe(2);
     expect(weeklyAll.losses).toBe(1);
     expect(weeklyAll.realizedR).toBe(2.9); // 1.5 - 1 + 2.4
-    expect(weeklyAll.xauusd.total).toBe(1);
-    expect(weeklyAll.btcusdt.total).toBe(2);
+    expect(weeklyAll.xauusd.total).toBe(3);
 
-    const weeklyBtc = perf.computeSevenDayReport(signals, { timezone: 'UTC', symbol: 'BTCUSDT', now: tue });
-    expect(weeklyBtc.totalCompleted).toBe(2);
-    expect(weeklyBtc.realizedR).toBe(1.4);
+    const weeklyXau = perf.computeSevenDayReport(signals, { timezone: 'UTC', symbol: 'XAUUSD', now: tue });
+    expect(weeklyXau.totalCompleted).toBe(3);
+    expect(weeklyXau.realizedR).toBe(2.9);
   });
 
   it('3. LossAnalysisEngine.analyzeCompletedTrades reviews both WINs and LOSSes cleanly', () => {
@@ -269,7 +268,7 @@ describe('ZODICE V3 — Daily Report, 7-Day Report, Trade Review & Weekly Risk',
     expect(trendRoute.disabledStrategies.some((s) => s.strategyId === 'MEAN_REVERSION_BB_RSI')).toBe(true);
 
     const sidewaysRoute = routeStrategies({
-      market: 'BTCUSDT',
+      market: 'XAUUSD',
       dataQuality: 'LIVE',
       newsRisk: 'LOW',
       analyses: {
@@ -336,18 +335,14 @@ describe('ZODICE V3 — Daily Report, 7-Day Report, Trade Review & Weekly Risk',
     };
     expect(pkg.scripts?.['dev:bridge']).toBeUndefined();
 
-    // TradingViewMarketService accepts TradingView webhook payloads for XAUUSD and BTCUSDT independently
+    // TradingViewMarketService accepts TradingView webhook payloads for XAUUSD
     const db = new AppDatabase(':memory:');
     const tvXau = new TradingViewMarketService(db, { symbol: 'XAUUSD', tvSymbol: 'OANDA:XAUUSD' });
-    const tvBtc = new TradingViewMarketService(db, { symbol: 'BTCUSDT', tvSymbol: 'BINANCE:BTCUSDT' });
 
     tvXau.ingestWebhook({ symbol: 'OANDA:XAUUSD', price: 3765.4, close: 3765.4 });
-    tvBtc.ingestWebhook({ symbol: 'BINANCE:BTCUSDT', price: 98500.0, close: 98500.0 });
 
     expect(tvXau.getTick()?.source).toBe('TRADINGVIEW_WEBHOOK');
     expect(tvXau.getTick()?.bid).toBe(3765.4);
-    expect(tvBtc.getTick()?.source).toBe('TRADINGVIEW_WEBHOOK');
-    expect(tvBtc.getTick()?.bid).toBe(98500.0);
     db.close();
   });
 
