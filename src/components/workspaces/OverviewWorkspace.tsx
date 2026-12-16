@@ -70,7 +70,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
             {dict.appTitle} — {dict.appSubtitle}
           </div>
           <div className="text-[11px] text-slate-400">
-            1H {dict.timeframes.H1.role} → 15M {dict.timeframes.M15.role} → 5M {dict.timeframes.M5.role}
+            1H {dict.timeframes.H1.role} → 30M {dict.timeframes.M30.role} → 15M {dict.timeframes.M15.role} → 5M {dict.timeframes.M5.role}
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono">
@@ -303,18 +303,19 @@ export const OverviewWorkspace: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* 3-Timeframe ZODICE Intelligence Matrix (1H / 15M / 5M) */}
+        {/* 4-Timeframe ZODICE Intelligence Matrix (1H / 30M / 15M / 5M) */}
         <div className="zodice-card-interactive p-5">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="flex items-center gap-1.5 font-semibold text-slate-200">
-              <Layers className="h-3.5 w-3.5 text-gold" /> 3-TF Intelligence (1H–5M)
+              <Layers className="h-3.5 w-3.5 text-gold" /> 4-TF SMC Intelligence (1H–5M)
             </span>
             <span>{overview.symbolSpec.marketStatus}</span>
           </div>
-          <div className="mt-3 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-3">
+          <div className="mt-3 grid grid-cols-2 gap-1.5 text-[11px]">
             {(
               [
                 ['H1', '1H Direction'],
+                ['M30', '30M Structure'],
                 ['M15', '15M Setup'],
                 ['M5', '5M Confirm'],
               ] as const

@@ -20,7 +20,7 @@ export function buildMarketScannerPayload(
     sessionLabel: xauOverview.sessions.marketStatusLabel,
     h4Bias: xauOverview.zodiceSummary?.timeframeStates.H1.bias ?? 'WAIT',
     h1Bias: xauOverview.zodiceSummary?.timeframeStates.H1.bias ?? 'WAIT',
-    m30Bias: 'WAIT',
+    m30Bias: xauOverview.zodiceSummary?.timeframeStates.M30.bias ?? 'WAIT',
     m15Bias: xauOverview.zodiceSummary?.timeframeStates.M15.bias ?? 'WAIT',
     m5Bias: xauOverview.zodiceSummary?.timeframeStates.M5.bias ?? 'WAIT',
     m1Bias: 'WAIT',

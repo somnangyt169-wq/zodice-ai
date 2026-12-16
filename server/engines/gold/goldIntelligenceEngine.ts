@@ -40,7 +40,7 @@ export class GoldIntelligenceEngine {
 
     const sweeps: string[] = [];
     const falseBreakouts: string[] = [];
-    for (const tf of ['H1', 'M15', 'M5'] as Timeframe[]) {
+    for (const tf of ['H1', 'M30', 'M15', 'M5'] as Timeframe[]) {
       const ana = params.analyses[tf];
       if (!ana) continue;
       for (const l of ana.liquidityLevels.filter((x) => x.swept).slice(-2)) {

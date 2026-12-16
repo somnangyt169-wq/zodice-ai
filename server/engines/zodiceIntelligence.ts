@@ -810,10 +810,11 @@ export class ZodiceIntelligenceEngine {
     riskReport.netRr1 = netRr1;
     riskWarnings.push(...riskReport.warnings);
 
-    if (!riskReport.approved || !smartExitReport.validationPassed || netRr1 < preferences.minRiskReward) {
-      if (!smartExitReport.validationPassed || netRr1 < preferences.minRiskReward) {
+    const effectiveMinRr = Math.max(2.0, preferences.minRiskReward || 2.0);
+    if (!riskReport.approved || !smartExitReport.validationPassed || netRr1 < effectiveMinRr) {
+      if (!smartExitReport.validationPassed || netRr1 < effectiveMinRr) {
         rejectionReasons.push(
-          `Net R:R (${netRr1}R after $${(smartExitReport.totalExecutionCostUnits ?? tick.spread).toFixed(2)} cost, gross ${rr1}R) below minimum (1:${preferences.minRiskReward}).`
+          `Net R:R (${netRr1}R after $${(smartExitReport.totalExecutionCostUnits ?? tick.spread).toFixed(2)} cost, gross ${rr1}R) below strict minimum (1:${effectiveMinRr}).`
         );
       }
       rejectionReasons.push(...riskReport.blockReasons);
@@ -1213,7 +1214,7 @@ export class ZodiceIntelligenceEngine {
       tradeDecision,
       marketDirection: candidateDecision === 'BUY' ? 'BULLISH' : candidateDecision === 'SELL' ? 'BEARISH' : 'NEUTRAL',
       hybridEngineStatus: {
-        coreEngine: 'ACTIVE (1H · 15M · 5M Deterministic SMC+ICT)',
+        coreEngine: 'ACTIVE (1H · 30M · 15M · 5M SMC Only)',
         aiReasoning: input.aiReasoningConfigured ? 'Connected' : 'Disabled',
         newsIntelligence: input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
         signalValidation: 'Passed',
@@ -1944,7 +1945,7 @@ export class ZodiceIntelligenceEngine {
         coreEngine:
           waitAnalysisMode === 'DATA UNAVAILABLE'
             ? 'PAUSED (DATA UNAVAILABLE)'
-            : 'ACTIVE (1H · 15M · 5M Deterministic SMC+ICT)',
+            : 'ACTIVE (1H · 30M · 15M · 5M SMC Only)',
         aiReasoning: params.input.aiReasoningConfigured ? 'Connected' : 'Disabled',
         newsIntelligence: params.input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
         signalValidation: params.tradeDecision === 'NO TRADE' ? 'Rejected' : 'Waiting',

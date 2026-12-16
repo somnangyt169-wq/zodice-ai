@@ -36,7 +36,7 @@ export const IndicatorsWorkspace: React.FC<Props> = ({
     }
   };
 
-  const tfs: Timeframe[] = ['H1', 'M15', 'M5'];
+  const tfs: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
 
   return (
     <div className="space-y-4">
@@ -59,7 +59,7 @@ export const IndicatorsWorkspace: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* H1 / M15 / M5 Live Matrix */}
+      {/* H1 / M30 / M15 / M5 Live Matrix */}
       <div className="rounded-xl border border-borderSubtle bg-panel p-4 overflow-x-auto">
         <table className="w-full text-left text-xs font-mono">
           <thead className="border-b border-borderSubtle text-slate-500">
@@ -67,6 +67,7 @@ export const IndicatorsWorkspace: React.FC<Props> = ({
               <th className="py-2 pr-4 font-sans">Indicator</th>
               <th className="py-2 pr-4 font-sans">Status</th>
               <th className="py-2 pr-4">1H</th>
+              <th className="py-2 pr-4">30M</th>
               <th className="py-2 pr-4">15M</th>
               <th className="py-2">5M</th>
             </tr>

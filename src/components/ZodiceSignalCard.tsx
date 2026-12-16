@@ -194,11 +194,11 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             className="w-full zodice-btn-gold py-3 px-4 text-xs uppercase tracking-wider"
           >
             <Zap className={`h-4 w-4 ${analyzing ? 'animate-pulse' : ''}`} />
-            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1H · 15M · 5M)
+            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1H · 30M · 15M · 5M)
           </button>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/20 bg-terminal/85 px-3.5 py-2 text-[11px]">
             <span className="text-slate-400">
-              <strong className="text-cyan-300">ZODICE SMC + ICT ENGINE</strong> · Scans 1H / 15M / 5M TradingView feeds &amp; enforces Discount BUY / Premium SELL.
+              <strong className="text-cyan-300">ZODICE SMC ENGINE</strong> · Scans 1H / 30M / 15M / 5M TradingView feeds · Strict 1:2 / 1:3 R:R.
             </span>
             <button
               onClick={() => setAutoAnalyze((v) => !v)}
@@ -249,7 +249,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             )}
             <span className="text-base font-extrabold text-white tracking-wide">XAUUSD</span>
             <div className="flex items-center gap-1 rounded-lg bg-terminal p-1 border border-borderSubtle">
-              {(['H1', 'M15', 'M5'] as Timeframe[]).map((tf) => {
+              {(['H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((tf) => {
                 const active = selectedTf === tf;
                 return (
                   <button
@@ -360,7 +360,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                       : 'border-bull/40 bg-bull/10 text-bull-bright';
             return (
               <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${regimeBadgeClass}`}>
-                ZODICE SMC/ICT 1H·15M·5M · {displayRegime}
+                ZODICE SMC 1H·30M·15M·5M · {displayRegime}
               </span>
             );
           })()}

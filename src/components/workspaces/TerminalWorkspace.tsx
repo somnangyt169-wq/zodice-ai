@@ -112,7 +112,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
                 {replaying ? 'Loading Historical Replay...' : 'Load Historical XAUUSD Replay (Inspection)'}
               </button>
               <span className="text-[11px] text-slate-400">
-                Populates 1H / 15M / 5M historical candles so you can inspect charts &amp; run backtests offline.
+                Populates 1H / 30M / 15M / 5M historical candles so you can inspect charts &amp; run backtests offline.
               </span>
             </div>
           )}
@@ -182,7 +182,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
             OHLC Candle Feed ({candles.length} cached)
           </h3>
           <div className="flex gap-1">
-            {(['H1', 'M15', 'M5'] as Timeframe[]).map((t) => (
+            {(['H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTf(t)}

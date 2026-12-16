@@ -263,8 +263,8 @@ export class PlatformOrchestrator extends EventEmitter {
     // Capture an atomic synchronized 6-TF + Tick snapshot so all 6 engines evaluate the same market state
     const tvStatus = this.xauFeed.getStatus();
     const tick = this.xauFeed.getTick();
-    // Reuse cached indicator/analysis for unchanged candles to keep Analyze Now instant (3-TF: 1H, 15M, 5M)
-    for (const tf of ['H1', 'M15', 'M5'] as Timeframe[]) {
+    // Reuse cached indicator/analysis for unchanged candles to keep Analyze Now instant (4-TF: 1H, 30M, 15M, 5M)
+    for (const tf of ['H1', 'M30', 'M15', 'M5'] as Timeframe[]) {
       this.computeTimeframe(tf, false);
     }
     const syncedAnalyses = { ...this.analysis };

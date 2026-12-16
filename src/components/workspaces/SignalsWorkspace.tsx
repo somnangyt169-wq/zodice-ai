@@ -140,7 +140,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
               {aiWorkspaceMode ? dict.nav['ai-workspace'] : dict.nav['live-signals']} — {activeMarket}
             </h2>
             <p className="text-xs text-slate-400">
-              {dict.signals.liveAiDecision} · 1H → 15M → 5M ({dict.signals.validationGates} · SMC/ICT OB+BOS/CHoCH+FVG/iFVG)
+              {dict.signals.liveAiDecision} · 1H → 30M → 15M → 5M ({dict.signals.validationGates} · SMC Only OB+BOS/CHoCH+FVG/iFVG)
             </p>
           </div>
         </div>
@@ -172,10 +172,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
           {analyzing && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-cyan-300 animate-pulse">
-                ANALYZING {activeMarket} (1H · 15M · 5M + SMC/ICT + 14 Gates)...
+                ANALYZING {activeMarket} (1H · 30M · 15M · 5M + SMC + 1:2/1:3 R:R)...
               </span>
               <div className="flex items-center gap-1.5 font-mono text-[11px]">
-                {(['1H', '15M', '5M'] as const).map((tfLabel, idx) => (
+                {(['1H', '30M', '15M', '5M'] as const).map((tfLabel, idx) => (
                   <span
                     key={tfLabel}
                     className={`rounded px-2 py-0.5 border transition ${
@@ -198,10 +198,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Unified 3-Timeframe Synchronization Matrix (1H / 15M / 5M) */}
+      {/* Unified 4-Timeframe Synchronization Matrix (1H / 30M / 15M / 5M) */}
       {zodiceSummary && (
-        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {(['H1', 'M15', 'M5'] as Timeframe[]).map((tf) => {
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+          {(['H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((tf) => {
             const st = zodiceSummary.timeframeStates[tf];
             const tfAna = overview.analysis[tf];
             const pdZone = tfAna?.premiumDiscount?.currentZone;
@@ -450,7 +450,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
           {latestSignal.confidenceBreakdown && (
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2 text-[11px] font-mono">
               {[
-                ['3-TF Align', latestSignal.confidenceBreakdown.timeframeAgreement, 35],
+                ['4-TF Align', latestSignal.confidenceBreakdown.timeframeAgreement, 35],
                 ['15M Setup', latestSignal.confidenceBreakdown.m15SetupScore ?? latestSignal.confidenceBreakdown.structureQuality, 25],
                 ['5M Entry', latestSignal.confidenceBreakdown.m5EntryScore ?? latestSignal.confidenceBreakdown.entryConfirmation, 20],
                 ['Liquidity', latestSignal.confidenceBreakdown.liquidityConditions, 5],
