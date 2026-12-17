@@ -13,7 +13,7 @@
     {
       "binding": "DB",
       "database_name": "zodice-ai-db",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "7346d5e9-e870-43d6-9c9a-65646f5f160f",
       "migrations_dir": "migrations"
     }
   ],
