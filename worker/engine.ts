@@ -137,6 +137,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastNewsFetchAt = 0;
   private lastNews429At = 0;
   private lastCandleHydrateAt = 0;
+  private lastAnalysisAt = 0;
 
   private initialized = false;
   private preferences: UserPreferences = WORKER_DEFAULT_PREFERENCES;
@@ -633,14 +634,14 @@ export class ZodiceEngine extends DurableObject<Env> {
           const close = row[0];
           const open = row[1] || close;
           const changePct = row[2] ?? (open > 0 ? ((close - open) / open) * 100 : 0);
-          const last = Number(close.toFixed(2));
-          // TradingView Scanner's `bid` field can lag behind streaming `close`; only use it if within $0.50 of live close
           const rawBid = row[3];
           const rawAsk = row[4];
-          const bidValid = typeof rawBid === 'number' && rawBid > 0 && Math.abs(rawBid - close) <= 0.5;
-          const bid = bidValid ? Number(rawBid.toFixed(2)) : last;
+          const bidValid = typeof rawBid === 'number' && rawBid > 0 && Math.abs(rawBid - close) <= 1.0;
+          const bid = bidValid ? Number(rawBid.toFixed(2)) : Number(close.toFixed(2));
           const askValid = typeof rawAsk === 'number' && rawAsk >= bid && Math.abs(rawAsk - bid) <= 1.2;
           const ask = askValid ? Number(rawAsk.toFixed(2)) : Number((bid + 0.30).toFixed(2));
+          // Keep `last` synchronized with `bid` when live bid is valid so header price and Bid/Ask never diverge
+          const last = bid;
           this.tvStatus.tvSymbol = tvSymbol;
           this.tvStatus.sourceName = `TradingView Scanner (${tvSymbol})`;
           const tick: TickData = {
@@ -846,17 +847,21 @@ export class ZodiceEngine extends DurableObject<Env> {
   public async alarm(): Promise<void> {
     await this.ensureInitialized();
     await this.pollMarketData();
-    await this.hydrateHistoricalCandles(false);
-    await this.refreshNews(false);
-    this.runAnalysisCycle(false);
-    // Persist candles periodically
-    for (const tf of ACTIVE_FIVE_TFS) {
-      if (this.candles[tf].length > 0) {
-        this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf]));
+    const now = Date.now();
+    if (now - this.lastAnalysisAt >= 15_000) {
+      this.lastAnalysisAt = now;
+      await this.hydrateHistoricalCandles(false);
+      await this.refreshNews(false);
+      this.runAnalysisCycle(false);
+      for (const tf of ACTIVE_FIVE_TFS) {
+        if (this.candles[tf].length > 0) {
+          this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf]));
+        }
       }
     }
-    // Schedule next poll in 15s (keeps Durable Object active & hibernated between ticks)
-    await this.ctx.storage.setAlarm(Date.now() + 15_000);
+    // 1s live price refresh while clients are connected; 15s idle background poll
+    const hasClients = this.ctx.getWebSockets().length > 0;
+    await this.ctx.storage.setAlarm(Date.now() + (hasClients ? 1_000 : 15_000));
   }
 
   public async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
@@ -876,6 +881,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
+      await this.ctx.storage.setAlarm(Date.now() + 1_000);
 
       // Immediately send overview + active 5-TF candles on connect
       server.send(JSON.stringify({ type: 'overview', payload: this.buildOverview(), ts: Date.now() }));
