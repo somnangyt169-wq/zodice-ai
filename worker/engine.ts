@@ -733,7 +733,10 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.apiRegistry.markFailure('tv_macro_scanner', err instanceof Error ? err.message : 'Macro error', 'DEGRADED');
     }
 
-    await this.multiNewsService.refresh(this.events, [], now);
+    const multiReport = await this.multiNewsService.refresh(this.events, [], now);
+    if (multiReport.available) {
+      this.apiRegistry.markSuccess('crypto_rss_multi', 110, 'REALTIME');
+    }
   }
 
   public async pollMarketData(): Promise<boolean> {

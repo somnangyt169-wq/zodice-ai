@@ -272,22 +272,24 @@ export class WorkerD1Database {
           e.timeUtc,
           e.timestamp,
           e.impact,
-          e.previous,
-          e.forecast,
-          e.actual,
-          e.releaseStatus,
-          e.surprise,
-          e.lifecycle,
-          e.usdInterpretation,
-          e.goldInterpretation,
-          e.preReleaseAnalysis,
-          e.postReleaseAnalysis,
-          e.sourceUrl,
-          e.retrievedAt,
+          e.previous ?? null,
+          e.forecast ?? null,
+          e.actual ?? null,
+          e.releaseStatus || 'UPCOMING',
+          e.surprise || 'UNKNOWN',
+          e.lifecycle || 'WATCHING',
+          e.usdInterpretation || '',
+          e.goldInterpretation || '',
+          e.preReleaseAnalysis || '',
+          e.postReleaseAnalysis || '',
+          e.sourceUrl || '',
+          e.retrievedAt || Date.now(),
           e.isManualEntry ? 1 : 0
         )
     );
-    await this.db.batch(stmts);
+    for (let i = 0; i < stmts.length; i += 50) {
+      await this.db.batch(stmts.slice(i, i + 50));
+    }
   }
 
   public async getEconomicEvents(limit = 100): Promise<EconomicEvent[]> {
