@@ -491,6 +491,7 @@ export interface ConfidenceBreakdown {
   momentumScore?: number;
   marketConditionScore?: number;
   qualityGrade?: SignalQualityGrade;
+  scoreReasons?: Record<string, string>;
 }
 
 export interface MarketScenario {

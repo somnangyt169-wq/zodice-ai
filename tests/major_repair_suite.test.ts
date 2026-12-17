@@ -145,4 +145,98 @@ describe('ZODICE AI Major Repair Verification Suite', () => {
       expect(ana.candleCount).toBe(59); // uses closed candles only (excludes forming bar)
     }
   });
+
+  it('always equals the exact sum of earned ConfidenceBreakdown components (never 0 when components are > 0)', () => {
+    const db = makeMockDb([]);
+    const prefs = db.getPreferences();
+    const indEngine = new IndicatorEngine();
+    const chartEngine = new ChartAnalyzerEngine();
+    const engine = new ZodiceIntelligenceEngine(db);
+
+    const d1Bars = makeCandles(60, 86400);
+    const h4Bars = makeCandles(60, 14400);
+    const h1Bars = makeCandles(60, 3600);
+    const m15Bars = makeCandles(60, 900);
+    const m5Bars = makeCandles(60, 300);
+
+    const indicators = {
+      D1: indEngine.compute('D1', d1Bars, prefs.indicators),
+      H4: indEngine.compute('H4', h4Bars, prefs.indicators),
+      H1: indEngine.compute('H1', h1Bars, prefs.indicators),
+      M30: null,
+      M15: indEngine.compute('M15', m15Bars, prefs.indicators),
+      M5: indEngine.compute('M5', m5Bars, prefs.indicators),
+      M1: null,
+    };
+    const analyses = {
+      D1: chartEngine.analyze('D1', d1Bars, indicators.D1),
+      H4: chartEngine.analyze('H4', h4Bars, indicators.H4),
+      H1: chartEngine.analyze('H1', h1Bars, indicators.H1),
+      M30: null,
+      M15: chartEngine.analyze('M15', m15Bars, indicators.M15),
+      M5: chartEngine.analyze('M5', m5Bars, indicators.M5),
+      M1: null,
+    };
+
+    const res = engine.evaluate({
+      tvStatus: {
+        symbol: 'XAUUSD',
+        state: 'CONNECTED',
+        feedStatus: 'LIVE',
+        sourceName: 'TradingView Scanner (OANDA:XAUUSD)',
+        tvSymbol: 'OANDA:XAUUSD',
+        lastTickTime: Date.now(),
+        lastCandleTime: { D1: null, H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
+        missingCandles: { D1: 0, H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
+        dataAgeMs: 0,
+        isStale: false,
+        reconnectAttempts: 0,
+        errorMessage: null,
+      },
+      tick: {
+        symbol: 'XAUUSD',
+        bid: 3681.36,
+        ask: 3681.66,
+        spread: 0.3,
+        spreadPoints: 30,
+        last: 3681.36,
+        time: Date.now(),
+        source: 'TRADINGVIEW',
+      },
+      symbolSpec: {
+        symbol: 'XAUUSD',
+        tickSize: 0.01,
+        tickValue: 1,
+        minLot: 0.01,
+        maxLot: 100,
+        lotStep: 0.01,
+        contractSize: 100,
+        digits: 2,
+        marketStatus: 'OPEN',
+        tradingSessions: ['LONDON'],
+      },
+      analyses,
+      indicators,
+      newsRisk: 'LOW',
+      newsConditions: 'None',
+      macroBias: 'NEUTRAL',
+      preferences: prefs,
+    });
+
+    const cb = res.summary.confidenceBreakdown;
+    const sum =
+      cb.timeframeAgreement +
+      (cb.m15SetupScore ?? cb.structureQuality) +
+      (cb.m5EntryScore ?? cb.entryConfirmation) +
+      cb.liquidityConditions +
+      (cb.momentumScore ?? 0) +
+      (cb.riskExecutionScore ?? cb.riskReward) +
+      (cb.marketConditionScore ?? cb.volatility) +
+      cb.dataQuality;
+
+    expect(cb.dataQuality).toBe(5);
+    expect(cb.timeframeAgreement).toBeGreaterThan(0);
+    expect(cb.total).toBe(Math.min(100, sum));
+    expect(cb.total).toBeGreaterThan(0);
+  });
 });

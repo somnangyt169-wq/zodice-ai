@@ -405,7 +405,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     try {
       const loadSeries = async (interval: string, range: string): Promise<Candle[]> => {
         const spot = await this.fetchYahooCandles('XAUUSD=X', interval, range);
-        if (spot.length >= 25) return spot;
+        if (spot.length >= 25) return this.alignCandlesToSpot(spot);
         const futures = await this.fetchYahooCandles('GC=F', interval, range);
         return this.alignCandlesToSpot(futures);
       };
@@ -633,15 +633,23 @@ export class ZodiceEngine extends DurableObject<Env> {
           const close = row[0];
           const open = row[1] || close;
           const changePct = row[2] ?? (open > 0 ? ((close - open) / open) * 100 : 0);
-          const bid = row[3] ? Number(row[3].toFixed(2)) : Number(close.toFixed(2));
-          const ask = row[4] ? Number(row[4].toFixed(2)) : Number((bid + 0.35).toFixed(2));
+          const last = Number(close.toFixed(2));
+          // TradingView Scanner's `bid` field can lag behind streaming `close`; only use it if within $0.50 of live close
+          const rawBid = row[3];
+          const rawAsk = row[4];
+          const bidValid = typeof rawBid === 'number' && rawBid > 0 && Math.abs(rawBid - close) <= 0.5;
+          const bid = bidValid ? Number(rawBid.toFixed(2)) : last;
+          const askValid = typeof rawAsk === 'number' && rawAsk >= bid && Math.abs(rawAsk - bid) <= 1.2;
+          const ask = askValid ? Number(rawAsk.toFixed(2)) : Number((bid + 0.30).toFixed(2));
+          this.tvStatus.tvSymbol = tvSymbol;
+          this.tvStatus.sourceName = `TradingView Scanner (${tvSymbol})`;
           const tick: TickData = {
             symbol: 'XAUUSD',
             bid,
-            ask: ask >= bid ? ask : bid + 0.35,
+            ask,
             spread: Number(Math.max(0.01, ask - bid).toFixed(2)),
             spreadPoints: Math.round(Math.max(0.01, ask - bid) * 100),
-            last: Number(close.toFixed(2)),
+            last,
             dailyOpen: Number(open.toFixed(2)),
             dailyChange: Number((close - open).toFixed(2)),
             dailyChangePercent: Number(changePct.toFixed(2)),

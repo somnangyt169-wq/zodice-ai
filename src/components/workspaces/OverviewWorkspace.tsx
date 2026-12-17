@@ -148,13 +148,14 @@ export const OverviewWorkspace: React.FC<Props> = ({
               {dict.common.goldMarket}
             </span>
             <span className="font-mono text-[11px] text-slate-300">
-              Data: <strong>{tvStatus.feedStatus}</strong> · Dir:{' '}
+              {tvStatus.tvSymbol} · <strong>{tvStatus.feedStatus}</strong>
+              {tick?.time ? ` (${new Date(tick.time).toLocaleTimeString()})` : ''} · Dir:{' '}
               <strong className="text-gold-bright">{overview.zodiceSummary?.marketDirection ?? 'NEUTRAL'}</strong>
             </span>
           </div>
           <div className="flex items-baseline justify-between">
             <div className="text-2xl font-black font-mono text-white tabular-nums">
-              {tick ? `$${tick.bid.toFixed(2)}` : '--.--'}
+              {tick ? `$${tick.last.toFixed(2)}` : '--.--'}
             </div>
             <span className={`rounded border px-2 py-0.5 text-xs font-bold ${badgeColor(latestSignal?.decision)}`}>
               {latestSignal?.tradeDecision ?? latestSignal?.decision ?? 'WAIT'}
@@ -263,7 +264,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
 
           <div className="mt-3 flex flex-wrap items-baseline gap-4">
             <div className="text-3xl font-bold tracking-tight text-white font-mono tabular-nums">
-              {tick ? tick.bid.toFixed(2) : '--.--'}
+              {tick ? tick.last.toFixed(2) : '--.--'}
             </div>
             {tick && tick.dailyChange !== undefined && (
               <div
@@ -285,7 +286,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
             <div>
               <div className="text-slate-500">BID</div>
               <div className="font-mono font-semibold text-slate-200 tabular-nums">
-                {tick ? tick.bid.toFixed(2) : 'N/A'}
+                {tick ? tick.last.toFixed(2) : 'N/A'}
               </div>
             </div>
             <div>

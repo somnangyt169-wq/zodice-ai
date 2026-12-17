@@ -933,14 +933,14 @@ export class ZodiceIntelligenceEngine {
       });
     }
 
-    // Step 5: Supreme 8-Factor Intelligence Score (15+20+25+20+5+5+5+5 = 100)
+    // Step 5: 8-Factor Intelligence Score (5-TF Align + 15M + 5M + Liq + Mom + R:R + Cond + Data)
     const confidenceBreakdown = this.computeInstitutionalConfidence({
+      d1: analyses.D1,
+      h4: analyses.H4,
       h1,
-      m30,
       m15,
       m5,
       h1Ind,
-      m30Ind: indicators.M30,
       m15Ind,
       m5Ind,
       rr1,
@@ -1003,10 +1003,7 @@ export class ZodiceIntelligenceEngine {
       riskWarnings.push('Upcoming High-Impact USD release within 2 hours.');
     }
 
-    // Enforce 5-TF (1H·30M·15M·5M·1M) confidence adjustment
-    if (h1Dir === candidateDecision && m1HasPrecisionTrigger) {
-      confidenceBreakdown.total = Math.min(98, confidenceBreakdown.total + 3);
-    }
+    // Keep confidenceBreakdown.total strictly equal to the component sum
 
     // Ultra Precision classification: PREMIUM BUY / PREMIUM SELL for >= 85 score
     if (ultraPrecision && confidenceBreakdown.total >= 85) {
@@ -1337,12 +1334,12 @@ export class ZodiceIntelligenceEngine {
   }
 
   private computeInstitutionalConfidence(params: {
+    d1?: TimeframeAnalysis | null;
+    h4?: TimeframeAnalysis | null;
     h1: TimeframeAnalysis;
-    m30?: TimeframeAnalysis | null;
     m15: TimeframeAnalysis;
     m5: TimeframeAnalysis;
     h1Ind: IndicatorSnapshot | null;
-    m30Ind: IndicatorSnapshot | null;
     m15Ind: IndicatorSnapshot | null;
     m5Ind: IndicatorSnapshot | null;
     rr1: number;
@@ -1355,92 +1352,121 @@ export class ZodiceIntelligenceEngine {
   }): ConfidenceBreakdown {
     const dir = params.isBuy ? 'BULLISH' : 'BEARISH';
 
-    // 1. 1H Direction = 15 pts
-    let h4DirectionScore = 8;
-    if (params.h1.trend === dir) h4DirectionScore += 3;
-    if (params.h1Ind?.emaAlignment === dir) h4DirectionScore += 2;
-    if (params.h1.structureBreaks.some((b) => b.direction === dir)) h4DirectionScore += 2;
-    h4DirectionScore = Math.min(15, h4DirectionScore);
+    // 1. 5-TF Alignment (D1, H4, H1, M15, M5) = up to 35 pts (7 pts per aligned TF, 3 pts if neutral)
+    const tfList: Array<[string, TimeframeAnalysis | null | undefined]> = [
+      ['D1', params.d1],
+      ['H4', params.h4],
+      ['H1', params.h1],
+      ['M15', params.m15],
+      ['M5', params.m5],
+    ];
+    let timeframeAgreement = 0;
+    const tfLost: string[] = [];
+    for (const [label, ana] of tfList) {
+      if (!ana) {
+        tfLost.push(`${label} missing`);
+      } else if (ana.trend === dir) {
+        timeframeAgreement += 7;
+      } else if (ana.trend === 'RANGING') {
+        timeframeAgreement += 3;
+        tfLost.push(`${label} ranging`);
+      } else {
+        tfLost.push(`${label} opposing`);
+      }
+    }
+    timeframeAgreement = Math.min(35, timeframeAgreement);
+    const h4DirectionScore = Math.round(timeframeAgreement * 0.43);
+    const h1StructureScore = timeframeAgreement - h4DirectionScore;
 
-    // 2. HTF + Setup Structure = 20 pts (uses 1H structure in 4-TF mode; 30M removed)
-    let h1StructureScore = 10;
-    const structRef = params.h1;
-    if (structRef.trend === dir) h1StructureScore += 4;
-    if (structRef.structureBreaks.some((b) => b.direction === dir)) h1StructureScore += 3;
-    if (structRef.fvgs.length > 0 || structRef.orderBlocks.length > 0) h1StructureScore += 3;
-    h1StructureScore = Math.min(20, h1StructureScore);
-
-    // 3. 15M Setup = 25 pts
-    let m15SetupScore = 12;
-    if (params.m15.orderBlocks.some((ob) => !ob.mitigated && ob.direction === dir)) m15SetupScore += 5;
-    if (params.m15.fvgs.some((f) => f.direction === dir)) m15SetupScore += 4;
+    // 2. 15M Setup = up to 25 pts
+    let m15SetupScore = 10;
+    const m15Lost: string[] = [];
+    if (params.m15.orderBlocks.some((ob) => !ob.mitigated && ob.direction === dir)) m15SetupScore += 6;
+    else m15Lost.push('no fresh OB');
+    if (params.m15.fvgs.some((f) => f.direction === dir)) m15SetupScore += 5;
+    else m15Lost.push('no FVG');
     if (params.m15.displacementDetected && params.m15.displacementDirection === dir) m15SetupScore += 4;
+    else m15Lost.push('no displacement');
     m15SetupScore = Math.min(25, m15SetupScore);
 
-    // 4. 5M Entry = 20 pts
-    let m5EntryScore = 10;
-    if (params.m5.structureBreaks.some((b) => b.direction === dir)) m5EntryScore += 4;
-    if (params.m5.patterns.some((p) => p.direction === dir)) m5EntryScore += 3;
+    // 3. 5M Entry = up to 20 pts
+    let m5EntryScore = 8;
+    const m5Lost: string[] = [];
+    if (params.m5.structureBreaks.some((b) => b.direction === dir)) m5EntryScore += 5;
+    else m5Lost.push('no 5M BOS/CHoCH');
+    if (params.m5.patterns.some((p) => p.direction === dir)) m5EntryScore += 4;
+    else m5Lost.push('no 5M pattern');
     if (params.m5.displacementDetected || params.m5Ind?.emaAlignment === dir) m5EntryScore += 3;
+    else m5Lost.push('no 5M momentum');
     m5EntryScore = Math.min(20, m5EntryScore);
 
-    // 5. Liquidity Evidence = 5 pts
-    let liquidityConditions = 2;
+    // 4. Liquidity Evidence = up to 5 pts
+    let liquidityConditions = 1;
     if (params.m15.liquidityLevels.some((l) => l.swept)) liquidityConditions += 2;
-    if (params.h1.liquidityLevels.some((l) => l.swept)) liquidityConditions += 1;
+    if (params.h1.liquidityLevels.some((l) => l.swept)) liquidityConditions += 2;
     liquidityConditions = Math.min(5, liquidityConditions);
 
-    // 6. Momentum Confirmation = 5 pts
-    let momentumScore = 2;
+    // 5. Momentum Confirmation = up to 5 pts
+    let momentumScore = 1;
     const m15MomMatch =
       (params.isBuy && (params.m15.momentum === 'BULLISH' || params.m15.momentum === 'STRONG_BULL')) ||
       (!params.isBuy && (params.m15.momentum === 'BEARISH' || params.m15.momentum === 'STRONG_BEAR'));
     if (m15MomMatch) momentumScore += 2;
-    if ((params.m15Ind?.adx?.adx ?? 18) >= 18) momentumScore += 1;
+    if ((params.m15Ind?.adx?.adx ?? 18) >= 18) momentumScore += 2;
     momentumScore = Math.min(5, momentumScore);
 
-    // 7. Risk/Reward = 5 pts
-    let riskExecutionScore = 2;
-    if (params.rr1 >= 2.0) riskExecutionScore += 3;
-    else if (params.rr1 >= 1.6) riskExecutionScore += 2;
-    else if (params.rr1 >= 1.5) riskExecutionScore += 1;
-    riskExecutionScore = Math.min(5, riskExecutionScore);
+    // 6. Risk/Reward = up to 5 pts
+    let riskExecutionScore = 1;
+    if (params.rr1 >= 2.0) riskExecutionScore = 5;
+    else if (params.rr1 >= 1.6) riskExecutionScore = 4;
+    else if (params.rr1 >= 1.5) riskExecutionScore = 3;
 
-    // 8. Market Conditions = 5 pts
+    // 7. Market Conditions = up to 5 pts
     let marketConditionScore = 1;
     if (params.spreadValid) marketConditionScore += 2;
-    if (params.dataFeedStatus === 'LIVE') marketConditionScore += 1;
     if (params.riskReport.approved && (params.m15.volatility === 'NORMAL' || params.m15.volatility === 'HIGH')) {
-      marketConditionScore += 1;
+      marketConditionScore += 2;
     }
     marketConditionScore = Math.min(5, marketConditionScore);
 
-    let total =
-      h4DirectionScore +
-      h1StructureScore +
-      m15SetupScore +
-      m5EntryScore +
-      liquidityConditions +
-      momentumScore +
-      riskExecutionScore +
-      marketConditionScore;
+    // 8. Data Quality = up to 5 pts
+    const dataQuality = params.dataFeedStatus === 'LIVE' ? 5 : params.dataFeedStatus === 'STALE' ? 2 : 0;
 
-    // Mandatory conflict overrides the score
-    if (params.hasConflict) {
-      total = Math.min(total, 55);
-    }
+    // Strict sum of earned component points (clamped 0..100)
+    const total = Math.min(
+      100,
+      timeframeAgreement +
+        m15SetupScore +
+        m5EntryScore +
+        liquidityConditions +
+        momentumScore +
+        riskExecutionScore +
+        marketConditionScore +
+        dataQuality
+    );
+
+    const scoreReasons: Record<string, string> = {
+      '5-TF Align': tfLost.length > 0 ? tfLost.join(', ') : 'All 5 TFs aligned',
+      '15M Setup': m15Lost.length > 0 ? m15Lost.join(', ') : 'OB + FVG + displacement',
+      '5M Entry': m5Lost.length > 0 ? m5Lost.join(', ') : '5M trigger confirmed',
+      Liquidity: liquidityConditions >= 5 ? 'H1 + M15 sweeps' : 'Partial sweep evidence',
+      Momentum: momentumScore >= 5 ? 'Momentum + ADX aligned' : 'Moderate momentum',
+      'R:R': params.rr1 >= 1.5 ? `Net 1:${params.rr1.toFixed(2)}` : 'Below 1:1.5R',
+      Conditions: params.spreadValid ? 'Spread & volatility OK' : 'Spread/volatility caution',
+      Data: dataQuality === 5 ? 'Live 5-TF feed' : `Feed ${params.dataFeedStatus}`,
+    };
 
     const qualityGrade = classifySignalQuality(total);
 
     return {
-      timeframeAgreement: h4DirectionScore + h1StructureScore,
+      timeframeAgreement,
       structureQuality: m15SetupScore,
       trendStrength: h4DirectionScore,
       entryConfirmation: m5EntryScore,
       liquidityConditions,
       volatility: marketConditionScore,
       riskReward: riskExecutionScore,
-      dataQuality: params.dataFeedStatus === 'LIVE' ? 5 : 2,
+      dataQuality,
       total,
       h4DirectionScore,
       h1StructureScore,
@@ -1450,6 +1476,7 @@ export class ZodiceIntelligenceEngine {
       momentumScore,
       marketConditionScore,
       qualityGrade,
+      scoreReasons,
     };
   }
 
@@ -1632,50 +1659,121 @@ export class ZodiceIntelligenceEngine {
   }): ZodiceEvaluationResult {
     const { tvStatus, tick, analyses, newsRisk, newsConditions, macroBias, preferences } =
       params.input;
-    const h1Mod = params.modules.H1;
-    const m30Mod = params.modules.M30;
     const m15Mod = params.modules.M15;
     const m5Mod = params.modules.M5;
-    const isLive4Tf = Boolean(tick && analyses.H1 && analyses.M30 && analyses.M15 && analyses.M5 && tvStatus.feedStatus === 'LIVE');
 
-    const h4DirectionScore = isLive4Tf ? (h1Mod.confirmationStatus === 'CONFIRMED' ? 12 : 5) : 0;
-    const h1StructureScore = isLive4Tf ? (m30Mod.confirmationStatus === 'CONFIRMED' ? 12 : 4) : 0;
-    const m15SetupScore = isLive4Tf ? (m15Mod.outputLabel !== 'NO SETUP' ? 14 : 4) : 0;
-    const m5EntryScore = isLive4Tf ? (m5Mod.outputLabel === 'BUY ENTRY' || m5Mod.outputLabel === 'SELL ENTRY' ? 10 : 2) : 0;
-    const liquidityConditions = isLive4Tf && analyses.M15?.liquidityLevels.some((l) => l.swept) ? 6 : isLive4Tf ? 2 : 0;
-    const momentumScore = isLive4Tf && analyses.M15?.momentum !== 'NEUTRAL' ? 3 : 0;
-    const marketConditionScore = isLive4Tf && tick && tick.spreadPoints <= preferences.maxSpreadPoints ? 4 : 0;
-    const partialTotal = isLive4Tf
-      ? Math.min(
-          59,
-          h4DirectionScore +
-            h1StructureScore +
-            m15SetupScore +
-            m5EntryScore +
-            liquidityConditions +
-            momentumScore +
-            marketConditionScore
-        )
+    // Evaluate all 5 canonical timeframes (D1, H4, H1, M15, M5) independently — never gate on deleted M30
+    const tfEntries: Array<[Timeframe, TimeframeAnalysis | null]> = [
+      ['D1', analyses.D1],
+      ['H4', analyses.H4],
+      ['H1', analyses.H1],
+      ['M15', analyses.M15],
+      ['M5', analyses.M5],
+    ];
+    const bullCount = tfEntries.filter(([, a]) => a?.trend === 'BULLISH').length;
+    const bearCount = tfEntries.filter(([, a]) => a?.trend === 'BEARISH').length;
+    const dominantDir: 'BULLISH' | 'BEARISH' = bullCount >= bearCount ? 'BULLISH' : 'BEARISH';
+
+    let timeframeAgreement = 0;
+    const tfLost: string[] = [];
+    for (const [tf, ana] of tfEntries) {
+      if (!ana) {
+        tfLost.push(`${tf} missing`);
+      } else if (ana.trend === dominantDir) {
+        timeframeAgreement += 7;
+      } else if (ana.trend === 'RANGING') {
+        timeframeAgreement += 3;
+        tfLost.push(`${tf} ranging`);
+      } else {
+        tfLost.push(`${tf} opposing`);
+      }
+    }
+    timeframeAgreement = Math.min(35, timeframeAgreement);
+    const h4DirectionScore = Math.round(timeframeAgreement * 0.43);
+    const h1StructureScore = timeframeAgreement - h4DirectionScore;
+
+    const m15SetupScore = analyses.M15
+      ? m15Mod.outputLabel !== 'NO SETUP'
+        ? 16
+        : analyses.M15.orderBlocks.length > 0 || analyses.M15.fvgs.length > 0
+          ? 8
+          : 4
       : 0;
+    const m5EntryScore = analyses.M5
+      ? m5Mod.outputLabel === 'BUY ENTRY' || m5Mod.outputLabel === 'SELL ENTRY'
+        ? 14
+        : analyses.M5.structureBreaks.length > 0
+          ? 6
+          : 3
+      : 0;
+    const liquidityConditions = analyses.M15?.liquidityLevels.some((l) => l.swept)
+      ? 5
+      : analyses.M15?.liquidityLevels.length
+        ? 2
+        : 0;
+    const momentumScore =
+      analyses.M15 && analyses.M15.momentum !== 'NEUTRAL'
+        ? 4
+        : analyses.M15
+          ? 1
+          : 0;
+    const riskExecutionScore = 0; // WAIT / no active R:R trade plan yet
+    const marketConditionScore = tick
+      ? tick.spreadPoints <= preferences.maxSpreadPoints
+        ? 4
+        : 1
+      : 0;
+    const hasCoreTfs = Boolean(analyses.H1 && analyses.M15 && analyses.M5);
+    const dataQuality =
+      hasCoreTfs && tvStatus.feedStatus === 'LIVE'
+        ? 5
+        : hasCoreTfs && tvStatus.feedStatus === 'STALE'
+          ? 2
+          : 0;
+
+    // Confidence MUST equal the exact sum of earned component points (0..100)
+    const partialTotal = Math.min(
+      100,
+      timeframeAgreement +
+        m15SetupScore +
+        m5EntryScore +
+        liquidityConditions +
+        momentumScore +
+        riskExecutionScore +
+        marketConditionScore +
+        dataQuality
+    );
+
+    const scoreReasons: Record<string, string> = {
+      '5-TF Align': tfLost.length > 0 ? tfLost.join(', ') : 'All 5 TFs aligned',
+      '15M Setup': !analyses.M15 ? 'M15 missing' : m15SetupScore >= 16 ? 'Setup zone detected' : 'Waiting for setup',
+      '5M Entry': !analyses.M5 ? 'M5 missing' : m5EntryScore >= 14 ? '5M trigger ready' : 'Waiting for 5M entry',
+      Liquidity: liquidityConditions >= 5 ? 'Sweep confirmed' : liquidityConditions > 0 ? 'Levels mapped, no sweep' : 'No data',
+      Momentum: momentumScore >= 4 ? 'Directional momentum' : 'Neutral momentum',
+      'R:R': 'No executable trade plan (WAIT)',
+      Conditions: !tick ? 'No live tick' : tick.spreadPoints <= preferences.maxSpreadPoints ? 'Spread OK' : 'Spread elevated',
+      Data: dataQuality === 5 ? 'Live 5-TF feed' : dataQuality === 2 ? 'Stale feed' : 'Missing H1/M15/M5 data',
+    };
 
     const emptyConf: ConfidenceBreakdown = {
-      timeframeAgreement: h4DirectionScore + h1StructureScore,
+      timeframeAgreement,
       structureQuality: m15SetupScore,
       trendStrength: h4DirectionScore,
       entryConfirmation: m5EntryScore,
       liquidityConditions,
       volatility: marketConditionScore,
-      riskReward: 0,
-      dataQuality: analyses.H1 && analyses.M15 && analyses.M5 && tvStatus.feedStatus === 'LIVE' ? 5 : 0,
+      riskReward: riskExecutionScore,
+      dataQuality,
       total: partialTotal,
       h4DirectionScore,
       h1StructureScore,
       m15SetupScore,
       m5EntryScore,
-      riskExecutionScore: 0,
+      riskExecutionScore,
       momentumScore,
       marketConditionScore,
       qualityGrade: 'NO TRADE',
+      scoreReasons,
     };
 
     const scenarios =

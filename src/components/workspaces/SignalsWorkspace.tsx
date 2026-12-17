@@ -178,11 +178,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 {(['1D', '4H', '1H', '15M', '5M'] as const).map((tfLabel, idx) => (
                   <span
                     key={tfLabel}
-                    className={`rounded px-2 py-0.5 border transition ${
-                      idx <= analyzeStepIdx
+                    className={`rounded px-2 py-0.5 border transition ${idx <= analyzeStepIdx
                         ? 'border-bull/50 bg-bull/15 text-bull-bright'
                         : 'border-borderSubtle bg-terminal text-slate-500'
-                    }`}
+                      }`}
                   >
                     {tfLabel} {idx <= analyzeStepIdx ? '✓' : '…'}
                   </span>
@@ -221,13 +220,12 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 {pdZone && (
                   <div className="flex items-center justify-between text-[10px] font-mono">
                     <span
-                      className={`rounded px-1.5 py-0.5 border ${
-                        pdZone === 'DISCOUNT'
+                      className={`rounded px-1.5 py-0.5 border ${pdZone === 'DISCOUNT'
                           ? 'border-bull/40 bg-bull/10 text-bull-bright'
                           : pdZone === 'PREMIUM'
                             ? 'border-bear/40 bg-bear/10 text-bear-bright'
                             : 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300'
-                      }`}
+                        }`}
                     >
                       {pdZone}
                     </span>
@@ -259,13 +257,12 @@ export const SignalsWorkspace: React.FC<Props> = ({
               <span className="rounded bg-terminal px-2.5 py-1 text-xs font-mono text-slate-300 border border-borderSubtle">
                 {dict.signals.status}: {latestSignal.status}
               </span>
-              <span className={`rounded bg-terminal px-2.5 py-1 text-xs font-mono border ${
-                liveFeedStatus === 'LIVE'
+              <span className={`rounded bg-terminal px-2.5 py-1 text-xs font-mono border ${liveFeedStatus === 'LIVE'
                   ? 'border-bull/40 text-bull-bright'
                   : liveFeedStatus === 'DELAYED'
                     ? 'border-yellow-500/40 text-yellow-300'
                     : 'border-bear/40 text-bear-bright'
-              }`}>
+                }`}>
                 TradingView: {liveFeedStatus}
               </span>
               <span className="rounded bg-terminal px-2.5 py-1 text-[11px] font-mono text-slate-400 border border-borderSubtle">
@@ -474,13 +471,12 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 ].map((c) => (
                   <div
                     key={c.id}
-                    className={`rounded border px-2.5 py-1.5 ${
-                      c.category === 'CONFIRMED'
+                    className={`rounded border px-2.5 py-1.5 ${c.category === 'CONFIRMED'
                         ? 'border-bull/40 bg-bull/10 text-bull-bright'
                         : c.category === 'WATCHLIST'
                           ? 'border-yellow-500/35 bg-yellow-500/10 text-yellow-200'
                           : 'border-borderSubtle bg-panel text-slate-400'
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center justify-between font-bold">
                       <span>{c.name}</span>
@@ -504,43 +500,51 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 ['R:R', latestSignal.confidenceBreakdown.riskExecutionScore ?? latestSignal.confidenceBreakdown.riskReward, 5],
                 ['Conditions', latestSignal.confidenceBreakdown.marketConditionScore ?? latestSignal.confidenceBreakdown.volatility, 5],
                 ['Data', latestSignal.confidenceBreakdown.dataQuality, 5],
-              ].map(([label, val, max]) => (
-                <div key={String(label)} className="rounded bg-terminal p-2 border border-borderSubtle/60">
-                  <div className="text-slate-500 font-sans">{label}</div>
-                  <div className="font-bold text-slate-200">
-                    {val}/{max}
+              ].map(([label, val, max]) => {
+                const reason = latestSignal.confidenceBreakdown?.scoreReasons?.[String(label)];
+                return (
+                  <div key={String(label)} className="rounded bg-terminal p-2 border border-borderSubtle/60">
+                    <div className="text-slate-500 font-sans">{label}</div>
+                    <div className="font-bold text-slate-200">
+                      {val}/{max}
+                    </div>
+                    {reason && (
+                      <div className="mt-0.5 text-[9px] text-slate-400 font-sans truncate" title={reason}>
+                        {reason}
+                      </div>
+                    )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           )}
 
           {(latestSignal.missingConfirmations.length > 0 ||
             latestSignal.conflictingFactors.length > 0 ||
             latestSignal.riskWarnings.length > 0) && (
-            <div className="grid grid-cols-1 gap-2 md:grid-cols-3 text-xs">
-              <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/60">
-                <div className="font-semibold text-slate-400 mb-1">Missing Confirmations</div>
-                <div className="text-slate-300">
-                  {latestSignal.missingConfirmations.join(', ') || 'None'}
+              <div className="grid grid-cols-1 gap-2 md:grid-cols-3 text-xs">
+                <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/60">
+                  <div className="font-semibold text-slate-400 mb-1">Missing Confirmations</div>
+                  <div className="text-slate-300">
+                    {latestSignal.missingConfirmations.join(', ') || 'None'}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/60">
+                  <div className="font-semibold text-slate-400 mb-1">Conflicting Factors</div>
+                  <div className="text-yellow-300">
+                    {latestSignal.conflictingFactors.join('; ') || 'None'}
+                  </div>
+                </div>
+                <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/60">
+                  <div className="font-semibold text-slate-400 mb-1 flex items-center gap-1">
+                    <ShieldAlert className="h-3.5 w-3.5 text-bear" /> Risk Warnings
+                  </div>
+                  <div className="text-bear-bright">
+                    {latestSignal.riskWarnings.join('; ') || 'None'}
+                  </div>
                 </div>
               </div>
-              <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/60">
-                <div className="font-semibold text-slate-400 mb-1">Conflicting Factors</div>
-                <div className="text-yellow-300">
-                  {latestSignal.conflictingFactors.join('; ') || 'None'}
-                </div>
-              </div>
-              <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/60">
-                <div className="font-semibold text-slate-400 mb-1 flex items-center gap-1">
-                  <ShieldAlert className="h-3.5 w-3.5 text-bear" /> Risk Warnings
-                </div>
-                <div className="text-bear-bright">
-                  {latestSignal.riskWarnings.join('; ') || 'None'}
-                </div>
-              </div>
-            </div>
-          )}
+            )}
         </div>
       )}
 
@@ -678,9 +682,8 @@ export const SignalsWorkspace: React.FC<Props> = ({
             <button
               key={lane}
               onClick={() => setLaneFilter(lane)}
-              className={`rounded-lg px-2.5 py-1 font-bold ${
-                laneFilter === lane ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
-              }`}
+              className={`rounded-lg px-2.5 py-1 font-bold ${laneFilter === lane ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
+                }`}
             >
               {lane === 'ALL' ? 'All lanes' : lane === 'DESK' ? 'Desk' : 'Terminal'}
             </button>
@@ -692,9 +695,8 @@ export const SignalsWorkspace: React.FC<Props> = ({
             <button
               key={p}
               onClick={() => setPeriodFilter(p)}
-              className={`rounded-lg px-2.5 py-1 font-bold ${
-                periodFilter === p ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
-              }`}
+              className={`rounded-lg px-2.5 py-1 font-bold ${periodFilter === p ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
+                }`}
             >
               {p === '30D' ? 'Last 30 days' : p === '90D' ? 'Last 90 days' : 'All time'}
             </button>
@@ -777,174 +779,173 @@ export const SignalsWorkspace: React.FC<Props> = ({
           })
           .slice(0, 12)
           .map((s) => {
-          const isBuy = s.decision === 'BUY';
-          const isSell = s.decision === 'SELL';
-          const isClosed =
-            s.status === 'TP1 HIT' ||
-            s.status === 'TP2 HIT' ||
-            s.status === 'TP3 HIT' ||
-            s.status === 'STOP LOSS HIT' ||
-            s.status === 'INVALIDATED' ||
-            s.status === 'EXPIRED' ||
-            s.status === 'CANCELLED';
-          const conviction =
-            s.confidenceScore >= 75
-              ? 'High conviction setup'
-              : s.confidenceScore >= 60
-                ? 'Moderate conviction setup'
-                : 'Waiting for alignment';
-          const expanded = expandedCardId === s.id;
+            const isBuy = s.decision === 'BUY';
+            const isSell = s.decision === 'SELL';
+            const isClosed =
+              s.status === 'TP1 HIT' ||
+              s.status === 'TP2 HIT' ||
+              s.status === 'TP3 HIT' ||
+              s.status === 'STOP LOSS HIT' ||
+              s.status === 'INVALIDATED' ||
+              s.status === 'EXPIRED' ||
+              s.status === 'CANCELLED';
+            const conviction =
+              s.confidenceScore >= 75
+                ? 'High conviction setup'
+                : s.confidenceScore >= 60
+                  ? 'Moderate conviction setup'
+                  : 'Waiting for alignment';
+            const expanded = expandedCardId === s.id;
 
-          return (
-            <div
-              key={s.id}
-              className="zodice-card-interactive p-4 space-y-3"
-            >
-              {/* Header */}
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-yellow-400 to-amber-600 shadow-sm border border-yellow-300/60">
-                    <svg viewBox="0 0 24 24" className="h-5 w-5 fill-white drop-shadow" aria-label="Gold">
-                      <path d="M5 17h14l-2-7H7l-2 7zm3.2-9h7.6l-1.1-3H9.3L8.2 8z" />
-                    </svg>
-                  </div>
-                  <div>
-                    <div className="text-sm font-extrabold text-white">XAUUSD</div>
-                    <div className="text-[11px] text-slate-400">Gold · 15m</div>
-                  </div>
-                </div>
-                <span className="text-[11px] font-bold tracking-wider text-slate-400">
-                  INTRADAY (15M)
-                </span>
-              </div>
-
-              {/* Centered Decision + DESK Pill */}
-              <div className="flex flex-col items-center gap-1.5 py-1">
-                <span
-                  className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-black ${
-                    isBuy
-                      ? 'border-bull/50 bg-bull/15 text-bull-bright'
-                      : isSell
-                        ? 'border-bear/50 bg-bear/15 text-bear-bright'
-                        : 'border-yellow-500/40 bg-yellow-500/15 text-yellow-300'
-                  }`}
-                >
-                  ● {s.decision}
-                </span>
-                <span className="rounded-full border border-bull/40 bg-terminal px-2.5 py-0.5 text-[10px] font-bold text-bull-bright">
-                  ZODICE DESK
-                </span>
-              </div>
-
-              {/* Entry / Target / Stop Rows */}
-              <div className="divide-y divide-borderSubtle/60 text-xs font-mono">
-                <div className="flex items-center justify-between py-2">
-                  <span className="font-sans text-slate-400">Entry</span>
-                  <span className="font-bold text-white">
-                    {s.entryPrice > 0 ? s.entryPrice.toFixed(2) : '--'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-2">
-                  <span className="font-sans text-slate-400">Target</span>
-                  <span className="font-bold text-bull-bright">
-                    {s.tp1 > 0 ? s.tp1.toFixed(2) : '--'}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between py-2">
-                  <span className="font-sans text-slate-400">Stop</span>
-                  <span className="font-bold text-bear-bright">
-                    {s.stopLoss > 0 ? s.stopLoss.toFixed(2) : '--'}
-                  </span>
-                </div>
-              </div>
-
-              {/* Conviction Dropdown */}
-              <button
-                onClick={() => setExpandedCardId(expanded ? null : s.id)}
-                className="inline-flex items-center gap-1.5 rounded-full border border-bull/40 bg-bull/10 px-3 py-1 text-[11px] font-semibold text-bull-bright"
+            return (
+              <div
+                key={s.id}
+                className="zodice-card-interactive p-4 space-y-3"
               >
-                ● {conviction}
-                {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-              </button>
-
-              {s.riskWarnings.length > 0 && (
-                <div className="flex flex-wrap gap-1">
-                  {s.riskWarnings.slice(0, expanded ? s.riskWarnings.length : 3).map((w, idx) => (
-                    <span
-                      key={idx}
-                      className="rounded border border-yellow-500/30 bg-yellow-500/10 px-2 py-0.5 text-[10px] text-yellow-200"
-                    >
-                      {w}
-                    </span>
-                  ))}
-                  {!expanded && s.riskWarnings.length > 3 && (
-                    <button
-                      onClick={() => setExpandedCardId(s.id)}
-                      className="rounded border border-borderSubtle bg-terminal px-2 py-0.5 text-[10px] text-slate-400 hover:text-white"
-                    >
-                      +{s.riskWarnings.length - 3} more
-                    </button>
-                  )}
-                </div>
-              )}
-
-              {expanded && (
-                <div className="rounded-lg bg-terminal p-2.5 text-[11px] text-slate-300 border border-borderSubtle space-y-1">
-                  <div>{s.explanation}</div>
-                  {s.riskWarnings.map((w, idx) => (
-                    <div key={idx} className="text-yellow-300">
-                      • {w}
+                {/* Header */}
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-2.5">
+                    <div className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-yellow-400 to-amber-600 shadow-sm border border-yellow-300/60">
+                      <svg viewBox="0 0 24 24" className="h-5 w-5 fill-white drop-shadow" aria-label="Gold">
+                        <path d="M5 17h14l-2-7H7l-2 7zm3.2-9h7.6l-1.1-3H9.3L8.2 8z" />
+                      </svg>
                     </div>
-                  ))}
-                </div>
-              )}
-
-              {/* Opened & Closed Timestamps */}
-              <div className="divide-y divide-borderSubtle/60 text-xs border-t border-borderSubtle/60">
-                <div className="flex items-center justify-between py-2">
-                  <span className="text-slate-400">Opened</span>
-                  <span className="font-mono text-slate-200">{formatDateTime(s.createdAt)}</span>
-                </div>
-                <div className="flex items-center justify-between py-2">
-                  <span className="text-slate-400">{isClosed ? 'Closed' : 'Expires'}</span>
-                  <span className="font-mono text-slate-200">
-                    {formatDateTime(isClosed ? s.updatedAt : s.expiresAt)}
+                    <div>
+                      <div className="text-sm font-extrabold text-white">XAUUSD</div>
+                      <div className="text-[11px] text-slate-400">Gold · 15m</div>
+                    </div>
+                  </div>
+                  <span className="text-[11px] font-bold tracking-wider text-slate-400">
+                    INTRADAY (15M)
                   </span>
                 </div>
-              </div>
 
-              {/* Bottom Tags + Right/Wrong Feedback */}
-              <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
-                <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 text-slate-300">
-                  {zodiceSummary?.marketRegime === 'FULL_ALIGNMENT' ? 'Trending' : 'Selective'}
-                </span>
-                <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 font-semibold text-white">
-                  Auto (AI picks best)
-                </span>
-                <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 text-slate-400">
-                  {s.invalidationReason || s.status}
-                </span>
-              </div>
-
-              {(isBuy || isSell) && (
-                <div className="flex gap-2 pt-1 border-t border-borderSubtle/60">
-                  <button
-                    onClick={() => void handleMarkOutcome(s, 'WIN')}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-bull/15 py-1.5 text-[11px] font-bold text-bull-bright hover:bg-bull/25"
+                {/* Centered Decision + DESK Pill */}
+                <div className="flex flex-col items-center gap-1.5 py-1">
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-black ${isBuy
+                        ? 'border-bull/50 bg-bull/15 text-bull-bright'
+                        : isSell
+                          ? 'border-bear/50 bg-bear/15 text-bear-bright'
+                          : 'border-yellow-500/40 bg-yellow-500/15 text-yellow-300'
+                      }`}
                   >
-                    <ThumbsUp className="h-3 w-3" /> Right
-                  </button>
-                  <button
-                    onClick={() => void handleMarkOutcome(s, 'LOSS')}
-                    className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-bear/15 py-1.5 text-[11px] font-bold text-bear-bright hover:bg-bear/25"
-                  >
-                    <ThumbsDown className="h-3 w-3" /> Wrong
-                  </button>
+                    ● {s.decision}
+                  </span>
+                  <span className="rounded-full border border-bull/40 bg-terminal px-2.5 py-0.5 text-[10px] font-bold text-bull-bright">
+                    ZODICE DESK
+                  </span>
                 </div>
-              )}
-            </div>
-          );
-        })}
+
+                {/* Entry / Target / Stop Rows */}
+                <div className="divide-y divide-borderSubtle/60 text-xs font-mono">
+                  <div className="flex items-center justify-between py-2">
+                    <span className="font-sans text-slate-400">Entry</span>
+                    <span className="font-bold text-white">
+                      {s.entryPrice > 0 ? s.entryPrice.toFixed(2) : '--'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <span className="font-sans text-slate-400">Target</span>
+                    <span className="font-bold text-bull-bright">
+                      {s.tp1 > 0 ? s.tp1.toFixed(2) : '--'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <span className="font-sans text-slate-400">Stop</span>
+                    <span className="font-bold text-bear-bright">
+                      {s.stopLoss > 0 ? s.stopLoss.toFixed(2) : '--'}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Conviction Dropdown */}
+                <button
+                  onClick={() => setExpandedCardId(expanded ? null : s.id)}
+                  className="inline-flex items-center gap-1.5 rounded-full border border-bull/40 bg-bull/10 px-3 py-1 text-[11px] font-semibold text-bull-bright"
+                >
+                  ● {conviction}
+                  {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                </button>
+
+                {s.riskWarnings.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {s.riskWarnings.slice(0, expanded ? s.riskWarnings.length : 3).map((w, idx) => (
+                      <span
+                        key={idx}
+                        className="rounded border border-yellow-500/30 bg-yellow-500/10 px-2 py-0.5 text-[10px] text-yellow-200"
+                      >
+                        {w}
+                      </span>
+                    ))}
+                    {!expanded && s.riskWarnings.length > 3 && (
+                      <button
+                        onClick={() => setExpandedCardId(s.id)}
+                        className="rounded border border-borderSubtle bg-terminal px-2 py-0.5 text-[10px] text-slate-400 hover:text-white"
+                      >
+                        +{s.riskWarnings.length - 3} more
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {expanded && (
+                  <div className="rounded-lg bg-terminal p-2.5 text-[11px] text-slate-300 border border-borderSubtle space-y-1">
+                    <div>{s.explanation}</div>
+                    {s.riskWarnings.map((w, idx) => (
+                      <div key={idx} className="text-yellow-300">
+                        • {w}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Opened & Closed Timestamps */}
+                <div className="divide-y divide-borderSubtle/60 text-xs border-t border-borderSubtle/60">
+                  <div className="flex items-center justify-between py-2">
+                    <span className="text-slate-400">Opened</span>
+                    <span className="font-mono text-slate-200">{formatDateTime(s.createdAt)}</span>
+                  </div>
+                  <div className="flex items-center justify-between py-2">
+                    <span className="text-slate-400">{isClosed ? 'Closed' : 'Expires'}</span>
+                    <span className="font-mono text-slate-200">
+                      {formatDateTime(isClosed ? s.updatedAt : s.expiresAt)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Bottom Tags + Right/Wrong Feedback */}
+                <div className="flex flex-wrap items-center gap-1.5 pt-1 text-[11px]">
+                  <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 text-slate-300">
+                    {zodiceSummary?.marketRegime === 'FULL_ALIGNMENT' ? 'Trending' : 'Selective'}
+                  </span>
+                  <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 font-semibold text-white">
+                    Auto (AI picks best)
+                  </span>
+                  <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 text-slate-400">
+                    {s.invalidationReason || s.status}
+                  </span>
+                </div>
+
+                {(isBuy || isSell) && (
+                  <div className="flex gap-2 pt-1 border-t border-borderSubtle/60">
+                    <button
+                      onClick={() => void handleMarkOutcome(s, 'WIN')}
+                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-bull/15 py-1.5 text-[11px] font-bold text-bull-bright hover:bg-bull/25"
+                    >
+                      <ThumbsUp className="h-3 w-3" /> Right
+                    </button>
+                    <button
+                      onClick={() => void handleMarkOutcome(s, 'LOSS')}
+                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-bear/15 py-1.5 text-[11px] font-bold text-bear-bright hover:bg-bear/25"
+                    >
+                      <ThumbsDown className="h-3 w-3" /> Wrong
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
       </div>
 
       {/* Historical Signal Ledger */}
