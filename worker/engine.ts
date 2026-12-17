@@ -138,6 +138,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastNews429At = 0;
   private lastCandleHydrateAt = 0;
   private lastAnalysisAt = 0;
+  private lastSuccessfulAnalysisAt: number | null = null;
 
   private initialized = false;
   private preferences: UserPreferences = WORKER_DEFAULT_PREFERENCES;
@@ -784,6 +785,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     };
 
     this.zodiceSummary = evaluation.summary;
+    this.lastSuccessfulAnalysisAt = Date.now();
 
     // Expire stale active signal if past expiresAt without resetting it
     if (
@@ -838,6 +840,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       signalPerformance,
       macro: this.macro,
       sessions,
+      lastSuccessfulAnalysisAt: this.lastSuccessfulAnalysisAt,
       newsRisk,
       upcomingEvents,
       goldIntelligence: this.lastGoldIntel,
