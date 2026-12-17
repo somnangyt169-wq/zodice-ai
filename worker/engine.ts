@@ -542,9 +542,9 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.apiRegistry.markFailure('tv_calendar', tvRes.error, 'DEGRADED');
       }
 
-      // 2. Secondary: ForexFactory public JSON (with 30-min 429 cooldown)
+      // 2. Secondary: ForexFactory public JSON (only if TradingView returned 0 events)
       const ffUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
-      if (now - this.lastNews429At >= 30 * 60_000) {
+      if (!gotFresh && now - this.lastNews429At >= 30 * 60_000) {
         try {
           const res = await fetch(ffUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
           if (res.status === 429) {
@@ -1076,12 +1076,11 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (url.pathname === '/internal/news/refresh' && request.method === 'POST') {
       const now = Date.now();
       const status = await this.refreshNews(true);
-      const liveEvents = this.events.map((e) => refreshEventStateAtClock(e, now));
       return Response.json({
         status,
         newsRisk: this.getNewsRisk(now),
-        events: liveEvents,
-        nextAutoPollMs: computeAdaptiveNewsPollIntervalMs(liveEvents, now),
+        events: this.events,
+        nextAutoPollMs: computeAdaptiveNewsPollIntervalMs(this.events, now),
       });
     }
     if (url.pathname === '/internal/analyze' && request.method === 'POST') {
