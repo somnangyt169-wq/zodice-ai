@@ -601,10 +601,12 @@ export default function App() {
                 className={
                   overview?.newsRisk === 'EXTREME' || overview?.newsRisk === 'HIGH'
                     ? 'text-bear-bright'
-                    : 'text-bull-bright'
+                    : overview?.newsRisk === 'UNKNOWN' || !overview?.newsRisk
+                      ? 'text-slate-400'
+                      : 'text-bull-bright'
                 }
               >
-                {overview?.newsRisk || 'LOW'}
+                {overview?.newsRisk || 'UNKNOWN'}
               </strong>
             </span>
             <span className="flex items-center gap-1.5 text-slate-300">

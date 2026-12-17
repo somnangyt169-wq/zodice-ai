@@ -20,7 +20,7 @@ const TF_TO_TV: Record<Timeframe, string> = {
 export const TradingViewChart: React.FC<TradingViewChartProps> = ({
   timeframe,
   symbol = 'OANDA:XAUUSD',
-  height = 650,
+  height = 300,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
 

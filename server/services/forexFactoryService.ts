@@ -184,7 +184,12 @@ export class ForexFactoryService extends EventEmitter {
       .filter((e) => e.currency === 'USD' && e.timestamp >= now - 3600 * 1000);
   }
 
-  public getNewsRisk(now = Date.now()): 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' {
+  public getNewsRisk(now = Date.now()): 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' | 'UNKNOWN' {
+    const status = this.getStatus(now);
+    const allEvents = this.db.getEconomicEvents(100);
+    if (!status.available || status.isStale || allEvents.length === 0) {
+      return 'UNKNOWN';
+    }
     const events = this.getUpcomingUsdEvents(now);
     for (const ev of events) {
       const minsUntil = (ev.timestamp - now) / 60000;

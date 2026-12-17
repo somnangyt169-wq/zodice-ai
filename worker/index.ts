@@ -320,18 +320,11 @@ export default {
 
       // ==================== NEWS, MACRO & SESSIONS ====================
       if (pathname === '/api/news' && request.method === 'GET') {
-        const events = await d1.getEconomicEvents(100);
-        return jsonResponse({
-          status: {
-            available: events.length > 0,
-            lastFetchAt: events[0]?.retrievedAt ?? null,
-            sourceUsed: 'https://www.forexfactory.com/calendar',
-            errorMessage: null,
-            isStale: events.length === 0,
-          },
-          newsRisk: 'LOW',
-          events,
-        });
+        return forwardToEngine(env, '/internal/news');
+      }
+
+      if (pathname === '/api/news/refresh' && request.method === 'POST') {
+        return forwardToEngine(env, '/internal/news/refresh', { method: 'POST' });
       }
 
       if (pathname === '/api/news/manual' && request.method === 'POST') {

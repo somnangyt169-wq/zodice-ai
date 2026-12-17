@@ -1098,7 +1098,11 @@ export class ZodiceIntelligenceEngine {
       livePrice: tick.bid,
       createdAt: now,
       updatedAt: now,
-      expiresAt: now + preferences.signalExpirationMinutes * 60 * 1000,
+      expiresAt:
+        now +
+        (entryType === 'MARKET'
+          ? 15 * 60 * 1000
+          : Math.min(preferences.signalExpirationMinutes || 60, 60) * 60 * 1000),
       entryType,
       entryZoneLow,
       entryZoneHigh,
@@ -1662,7 +1666,7 @@ export class ZodiceIntelligenceEngine {
       liquidityConditions,
       volatility: marketConditionScore,
       riskReward: 0,
-      dataQuality: tvStatus.feedStatus === 'LIVE' ? 5 : 0,
+      dataQuality: analyses.H1 && analyses.M15 && analyses.M5 && tvStatus.feedStatus === 'LIVE' ? 5 : 0,
       total: partialTotal,
       h4DirectionScore,
       h1StructureScore,

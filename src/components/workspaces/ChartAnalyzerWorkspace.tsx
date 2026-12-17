@@ -168,7 +168,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
           <TradingViewChart
             timeframe={tf}
             symbol="OANDA:XAUUSD"
-            height={expanded ? 800 : deskMode ? 720 : 650}
+            height={expanded ? 440 : deskMode ? 300 : 280}
           />
         ) : (
           <CandlestickChart
@@ -179,7 +179,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             signal={overview.latestSignal}
             sessions={overview.sessions}
             overlays={overlays}
-            height={expanded ? 740 : deskMode ? 580 : 460}
+            height={expanded ? 440 : deskMode ? 300 : 280}
           />
         )}
       </div>

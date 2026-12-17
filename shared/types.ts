@@ -948,7 +948,7 @@ export interface ZodiceDecisionSummary {
   entryQualityPassed: boolean;
   rejectionReasons: string[];
   confidenceBreakdown: ConfidenceBreakdown;
-  newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME';
+  newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' | 'UNKNOWN';
   dataFeedStatus: DataFeedStatus;
   explanation: string;
   strategyRouterReport?: StrategyRouterReport;
@@ -1420,7 +1420,7 @@ export interface SystemOverviewPayload {
   macro: MacroAssessment;
   sessions: MarketSessionsState;
   lastSuccessfulAnalysisAt: number | null;
-  newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME';
+  newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' | 'UNKNOWN';
   marketValidation?: MarketDataValidationResult | null;
   goldIntelligence?: GoldIntelligenceReport | null;
   multiSourceNews?: MultiSourceNewsReport | null;

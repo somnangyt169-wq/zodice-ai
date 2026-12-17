@@ -68,7 +68,19 @@ export const NewsWorkspace: React.FC<Props> = ({
           <div>
             <h2 className="text-sm font-bold text-white">{dict.nav['news-signals']}</h2>
             <p className="text-xs text-slate-400">
-              {status.sourceUsed} | {dict.newsRiskLabel}: <strong className="text-gold">{newsRisk}</strong> · {status.available ? dict.common.live : dict.v3.newsUnavailable}
+              {status.sourceUsed} | {dict.newsRiskLabel}:{' '}
+              <strong
+                className={
+                  newsRisk === 'EXTREME' || newsRisk === 'HIGH'
+                    ? 'text-bear-bright'
+                    : newsRisk === 'UNKNOWN'
+                      ? 'text-slate-400'
+                      : 'text-gold'
+                }
+              >
+                {newsRisk}
+              </strong>{' '}
+              · {status.available ? dict.common.live : dict.v3.newsUnavailable}
             </p>
           </div>
         </div>

@@ -275,6 +275,7 @@ export class PlatformOrchestrator extends EventEmitter {
     const events = this.forexFactory.getEvents();
     this.macro = this.macroService.evaluateMacro(events);
     const newsRisk = this.forexFactory.getNewsRisk();
+    const engineNewsRisk = newsRisk === 'UNKNOWN' ? 'LOW' : newsRisk;
     const prefs = this.db.getPreferences();
 
     const upcomingUsd = this.forexFactory.getUpcomingUsdEvents();
@@ -323,7 +324,7 @@ export class PlatformOrchestrator extends EventEmitter {
       symbolSpec: this.xauFeed.getSymbolSpec(),
       analyses: syncedAnalyses,
       indicators: syncedIndicators,
-      newsRisk,
+      newsRisk: engineNewsRisk,
       newsConditions,
       macroBias: this.macro.classification,
       preferences: prefs,
@@ -409,7 +410,7 @@ export class PlatformOrchestrator extends EventEmitter {
         symbolSpec: this.xauFeed.getSymbolSpec(),
         analyses: syncedAnalyses,
         indicators: syncedIndicators,
-        newsRisk,
+        newsRisk: engineNewsRisk,
         newsConditions,
         macroBias: this.macro.classification,
         preferences: prefs,

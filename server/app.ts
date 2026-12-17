@@ -306,7 +306,7 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     const router = routeStrategies({
       market: 'XAUUSD',
       dataQuality: ov.tvStatus.feedStatus,
-      newsRisk: ov.newsRisk,
+      newsRisk: ov.newsRisk === 'UNKNOWN' ? 'LOW' : ov.newsRisk,
       analyses: ov.analysis,
       indicators: ov.indicators,
       livePrice: ov.tick?.bid ?? 0,
@@ -430,7 +430,7 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
         zodiceSummary: overview.zodiceSummary,
         events: orchestrator.forexFactory.getEvents(50),
         macro: overview.macro,
-        newsRisk: overview.newsRisk,
+        newsRisk: overview.newsRisk === 'UNKNOWN' ? 'LOW' : overview.newsRisk,
       },
       prefs
     );

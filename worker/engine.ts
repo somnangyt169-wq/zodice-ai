@@ -36,6 +36,7 @@ import { routeStrategies } from '../server/engines/strategyRouter.js';
 import { buildMarketScannerPayload } from '../server/intelligence/marketScanner.js';
 import { SessionService } from '../server/services/sessionService.js';
 import { ApiProviderRegistry } from '../server/services/apiRegistry.js';
+import { ForexFactoryService, type ForexFactoryStatus } from '../server/services/forexFactoryService.js';
 import {
   MultiSourceNewsService,
   evaluateNewsBlackout,
@@ -82,9 +83,11 @@ function getXauusdMarketState(now = new Date()): { status: 'OPEN' | 'CLOSED'; no
  */
 function createSyncDbShim(state: {
   signals: SignalRecord[];
+  events: EconomicEvent[];
   learning: LearningOutcomeRow[];
   preferences: UserPreferences;
   onSaveSignal: (s: SignalRecord) => void;
+  onSaveEvents: (events: EconomicEvent[]) => void;
   onLog: (level: string, service: string, msg: string) => void;
 }): AppDatabase {
   return {
@@ -99,6 +102,11 @@ function createSyncDbShim(state: {
     saveSignal: (sig: SignalRecord) => {
       state.signals = [sig, ...state.signals.filter((s) => s.id !== sig.id)].slice(0, 250);
       state.onSaveSignal(sig);
+    },
+    getEconomicEvents: (limit = 100) => state.events.slice(0, limit),
+    saveEconomicEvents: (events: EconomicEvent[]) => {
+      state.events = events;
+      state.onSaveEvents(events);
     },
     getPreferences: () => state.preferences,
     log: (level: string, service: string, msg: string) => state.onLog(level, service, msg),
@@ -119,6 +127,15 @@ export class ZodiceEngine extends DurableObject<Env> {
   private readonly goldIntelEngine = new GoldIntelligenceEngine();
   private readonly apiRegistry = new ApiProviderRegistry();
   private readonly multiNewsService: MultiSourceNewsService;
+  private newsStatus: ForexFactoryStatus = {
+    available: false,
+    lastFetchAt: null,
+    sourceUsed: 'https://nfs.faireconomy.media/ff_calendar_thisweek.json',
+    errorMessage: null,
+    isStale: true,
+  };
+  private lastNewsFetchAt = 0;
+  private lastCandleHydrateAt = 0;
 
   private initialized = false;
   private preferences: UserPreferences = WORKER_DEFAULT_PREFERENCES;
@@ -174,11 +191,16 @@ export class ZodiceEngine extends DurableObject<Env> {
 
     const shim = createSyncDbShim({
       signals: this.signals,
+      events: this.events,
       learning: this.learning,
       preferences: this.preferences,
       onSaveSignal: (s) => {
         this.signals = [s, ...this.signals.filter((x) => x.id !== s.id)].slice(0, 250);
         this.ctx.waitUntil(this.d1.saveSignal(s));
+      },
+      onSaveEvents: (events) => {
+        this.events = events;
+        this.ctx.waitUntil(this.d1.saveEconomicEvents(events));
       },
       onLog: (level, service, msg) => {
         this.ctx.waitUntil(this.d1.log(level, service, msg));
@@ -231,8 +253,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       if (!currentAlarm) {
         await this.ctx.storage.setAlarm(Date.now() + 3000);
       }
-      // Run immediate initial market poll
+      // Run immediate initial market poll, historical candle hydration & news refresh
       await this.pollMarketData();
+      await this.hydrateHistoricalCandles();
+      await this.refreshNews();
+      this.runAnalysisCycle(false);
     } catch (err) {
       console.error('ZodiceEngine D1 init error:', err);
     }
@@ -290,6 +315,234 @@ export class ZodiceEngine extends DurableObject<Env> {
       }
       this.tvStatus.lastCandleTime[tf] = barTime * 1000;
     }
+  }
+
+  private async fetchYahooCandles(symbol: string, interval: string, range: string): Promise<Candle[]> {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}`;
+    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+    if (!res.ok) return [];
+    const json = (await res.json()) as {
+      chart?: {
+        result?: Array<{
+          timestamp?: number[];
+          indicators?: {
+            quote?: Array<{
+              open?: Array<number | null>;
+              high?: Array<number | null>;
+              low?: Array<number | null>;
+              close?: Array<number | null>;
+              volume?: Array<number | null>;
+            }>;
+          };
+        }>;
+      };
+    };
+    const r = json.chart?.result?.[0];
+    const ts = r?.timestamp || [];
+    const q = r?.indicators?.quote?.[0];
+    if (!q || ts.length === 0) return [];
+    const out: Candle[] = [];
+    for (let i = 0; i < ts.length; i++) {
+      const o = q.open?.[i];
+      const h = q.high?.[i];
+      const l = q.low?.[i];
+      const c = q.close?.[i];
+      if (o == null || h == null || l == null || c == null) continue;
+      if (!Number.isFinite(o) || !Number.isFinite(h) || !Number.isFinite(l) || !Number.isFinite(c)) continue;
+      out.push({
+        time: ts[i],
+        open: Number(o.toFixed(2)),
+        high: Number(h.toFixed(2)),
+        low: Number(l.toFixed(2)),
+        close: Number(c.toFixed(2)),
+        volume: Math.max(1, Math.round(q.volume?.[i] ?? 100)),
+        isComplete: i < ts.length - 1,
+      });
+    }
+    return out;
+  }
+
+  private bucketCandles(source: Candle[], tfSec: number): Candle[] {
+    const map = new Map<number, Candle>();
+    for (const c of source) {
+      const t = Math.floor(c.time / tfSec) * tfSec;
+      const ex = map.get(t);
+      if (!ex) {
+        map.set(t, { ...c, time: t });
+      } else {
+        ex.high = Number(Math.max(ex.high, c.high).toFixed(2));
+        ex.low = Number(Math.min(ex.low, c.low).toFixed(2));
+        ex.close = c.close;
+        ex.volume += c.volume;
+        ex.isComplete = ex.isComplete && c.isComplete;
+      }
+    }
+    return Array.from(map.values()).sort((a, b) => a.time - b.time);
+  }
+
+  private alignCandlesToSpot(bars: Candle[]): Candle[] {
+    if (!this.tick || bars.length === 0) return bars;
+    const lastClose = bars[bars.length - 1].close;
+    const offset = this.tick.last - lastClose;
+    if (!Number.isFinite(offset) || Math.abs(offset) < 0.05 || Math.abs(offset) > 150) return bars;
+    return bars.map((c) => ({
+      ...c,
+      open: Number((c.open + offset).toFixed(2)),
+      high: Number((c.high + offset).toFixed(2)),
+      low: Number((c.low + offset).toFixed(2)),
+      close: Number((c.close + offset).toFixed(2)),
+    }));
+  }
+
+  public async hydrateHistoricalCandles(force = false): Promise<boolean> {
+    const now = Date.now();
+    const needsAny = ACTIVE_FIVE_TFS.some((tf) => this.candles[tf].length < 40);
+    if (!force && !needsAny && now - this.lastCandleHydrateAt < 15 * 60_000) {
+      return false;
+    }
+    this.lastCandleHydrateAt = now;
+    try {
+      const loadSeries = async (interval: string, range: string): Promise<Candle[]> => {
+        const spot = await this.fetchYahooCandles('XAUUSD=X', interval, range);
+        if (spot.length >= 25) return spot;
+        const futures = await this.fetchYahooCandles('GC=F', interval, range);
+        return this.alignCandlesToSpot(futures);
+      };
+
+      const [d1, h1, m5] = await Promise.all([
+        loadSeries('1d', '6mo'),
+        loadSeries('1h', '1mo'),
+        loadSeries('5m', '5d'),
+      ]);
+
+      const h4 = h1.length > 0 ? this.bucketCandles(h1, TF_SECONDS.H4) : [];
+      const m15 = m5.length > 0 ? this.bucketCandles(m5, TF_SECONDS.M15) : [];
+
+      const next: Partial<Record<Timeframe, Candle[]>> = {
+        D1: d1.slice(-300),
+        H4: h4.slice(-300),
+        H1: h1.slice(-300),
+        M15: m15.slice(-300),
+        M5: m5.slice(-300),
+      };
+
+      let updated = false;
+      for (const tf of ACTIVE_FIVE_TFS) {
+        const bars = next[tf];
+        if (bars && bars.length >= 25) {
+          this.candles[tf] = bars;
+          this.tvStatus.lastCandleTime[tf] = bars[bars.length - 1].time * 1000;
+          this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf]));
+          this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
+          updated = true;
+        }
+      }
+      if (updated) {
+        this.apiRegistry.markSuccess('tv_market', 180, 'REALTIME');
+      }
+      return updated;
+    } catch (err) {
+      console.error('hydrateHistoricalCandles error:', err);
+      return false;
+    }
+  }
+
+  public async refreshNews(force = false): Promise<ForexFactoryStatus> {
+    const now = Date.now();
+    if (!force && this.events.length > 0 && now - this.lastNewsFetchAt < 15 * 60_000) {
+      return this.getNewsStatus(now);
+    }
+    this.lastNewsFetchAt = now;
+    const feedUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
+    try {
+      const res = await fetch(feedUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (!res.ok) {
+        this.newsStatus = {
+          available: this.events.length > 0,
+          lastFetchAt: this.newsStatus.lastFetchAt,
+          sourceUsed: feedUrl,
+          errorMessage: `ForexFactory HTTP ${res.status}`,
+          isStale: true,
+        };
+        return this.getNewsStatus(now);
+      }
+      const items = (await res.json()) as Array<{
+        title?: string;
+        country?: string;
+        date?: string;
+        impact?: string;
+        forecast?: string;
+        previous?: string;
+        actual?: string;
+      }>;
+      if (!Array.isArray(items)) {
+        this.newsStatus = {
+          available: this.events.length > 0,
+          lastFetchAt: this.newsStatus.lastFetchAt,
+          sourceUsed: feedUrl,
+          errorMessage: 'Invalid ForexFactory JSON payload',
+          isStale: true,
+        };
+        return this.getNewsStatus(now);
+      }
+
+      const ffShim = new ForexFactoryService({
+        getEconomicEvents: () => this.events,
+        saveEconomicEvents: (ev: EconomicEvent[]) => {
+          this.events = ev;
+        },
+      } as unknown as AppDatabase);
+
+      const parsed = ffShim.parseFeedJson(items, feedUrl, now);
+      this.events = parsed;
+      await this.d1.saveEconomicEvents(parsed);
+      this.newsStatus = {
+        available: true,
+        lastFetchAt: now,
+        sourceUsed: feedUrl,
+        errorMessage: null,
+        isStale: false,
+      };
+      this.apiRegistry.markSuccess('forex_factory', 150, 'REALTIME');
+      return this.getNewsStatus(now);
+    } catch (err) {
+      this.newsStatus = {
+        available: this.events.length > 0,
+        lastFetchAt: this.newsStatus.lastFetchAt,
+        sourceUsed: feedUrl,
+        errorMessage: err instanceof Error ? err.message : 'ForexFactory fetch failed',
+        isStale: true,
+      };
+      this.apiRegistry.markFailure('forex_factory', this.newsStatus.errorMessage || 'Fetch error', 'DEGRADED');
+      return this.getNewsStatus(now);
+    }
+  }
+
+  public getNewsStatus(now = Date.now()): ForexFactoryStatus {
+    const stale = !this.newsStatus.lastFetchAt || now - this.newsStatus.lastFetchAt > 45 * 60_000;
+    return {
+      ...this.newsStatus,
+      available: this.events.length > 0 && !stale ? true : this.newsStatus.available,
+      isStale: stale || this.newsStatus.isStale,
+    };
+  }
+
+  public getNewsRisk(now = Date.now()): 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' | 'UNKNOWN' {
+    const status = this.getNewsStatus(now);
+    if (!status.available || this.events.length === 0) return 'UNKNOWN';
+    const upcomingUsd = this.events.filter(
+      (e) => e.currency === 'USD' && e.timestamp >= now - 30 * 60_000 && e.timestamp <= now + 4 * 3600_000
+    );
+    if (upcomingUsd.some((e) => e.impact === 'HIGH' && Math.abs(e.timestamp - now) <= 15 * 60_000)) {
+      return 'EXTREME';
+    }
+    if (upcomingUsd.some((e) => e.impact === 'HIGH' && Math.abs(e.timestamp - now) <= 45 * 60_000)) {
+      return 'HIGH';
+    }
+    if (upcomingUsd.some((e) => e.impact === 'HIGH' || (e.impact === 'MEDIUM' && Math.abs(e.timestamp - now) <= 30 * 60_000))) {
+      return 'MEDIUM';
+    }
+    return 'LOW';
   }
 
   public async pollMarketData(): Promise<boolean> {
@@ -404,11 +657,9 @@ export class ZodiceEngine extends DurableObject<Env> {
     const newsConditions = nextEvent
       ? `${nextEvent.impact} USD: ${nextEvent.title} (${nextEvent.timeUtc} UTC)`
       : 'No immediate USD high-impact events';
-    const newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' = upcomingUsd.some(
-      (e) => e.impact === 'HIGH' && Math.abs(e.timestamp - nowMs) <= 30 * 60_000
-    )
-      ? 'HIGH'
-      : 'LOW';
+    const newsRiskFull = this.getNewsRisk(nowMs);
+    const newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' =
+      newsRiskFull === 'UNKNOWN' ? 'LOW' : newsRiskFull;
     const xauBlackout: NewsBlackoutAssessment = evaluateNewsBlackout('XAUUSD', this.events, this.preferences, nowMs);
 
     const evaluation = this.zodiceEngine.evaluate({
@@ -456,22 +707,44 @@ export class ZodiceEngine extends DurableObject<Env> {
 
     this.zodiceSummary = evaluation.summary;
 
+    // Expire stale active signal if past expiresAt without resetting it
+    if (
+      this.latestSignal &&
+      (this.latestSignal.status === 'CONFIRMED' || this.latestSignal.status === 'WATCHING') &&
+      nowMs >= this.latestSignal.expiresAt
+    ) {
+      this.latestSignal = { ...this.latestSignal, status: 'EXPIRED', updatedAt: nowMs };
+      this.signals = [this.latestSignal, ...this.signals.filter((s) => s.id !== this.latestSignal!.id)].slice(0, 250);
+      this.ctx.waitUntil(this.d1.saveSignal(this.latestSignal));
+    }
+
+    const hasActiveTradePlan =
+      this.latestSignal &&
+      (this.latestSignal.decision === 'BUY' || this.latestSignal.decision === 'SELL') &&
+      (this.latestSignal.status === 'CONFIRMED' || this.latestSignal.status === 'LIVE') &&
+      nowMs < this.latestSignal.expiresAt;
+
     const candidate = evaluation.signal;
-    if (forceSignalSave || candidate.decision === 'BUY' || candidate.decision === 'SELL' || !this.latestSignal) {
+    if (
+      (forceSignalSave && !hasActiveTradePlan) ||
+      (!hasActiveTradePlan && (candidate.decision === 'BUY' || candidate.decision === 'SELL')) ||
+      !this.latestSignal ||
+      this.latestSignal.status === 'EXPIRED'
+    ) {
       this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
       this.latestSignal = candidate;
       this.ctx.waitUntil(this.d1.saveSignal(candidate));
       this.broadcast('signal_update', candidate);
     }
 
-    const overview = this.buildOverview(sessions, newsRisk, upcomingUsd);
+    const overview = this.buildOverview(sessions, newsRiskFull, upcomingUsd);
     this.broadcast('overview', overview);
     return overview;
   }
 
   private buildOverview(
     sessions = this.sessionService.computeSessions(this.candles.H1),
-    newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' = 'LOW',
+    newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' | 'UNKNOWN' = this.getNewsRisk(),
     upcomingEvents: EconomicEvent[] = []
   ) {
     const signalPerformance = this.performanceEngine.computeSignalPerformance(this.signals);
@@ -496,6 +769,8 @@ export class ZodiceEngine extends DurableObject<Env> {
   public async alarm(): Promise<void> {
     await this.ensureInitialized();
     await this.pollMarketData();
+    await this.hydrateHistoricalCandles(false);
+    await this.refreshNews(false);
     this.runAnalysisCycle(false);
     // Persist candles periodically
     for (const tf of ACTIVE_FIVE_TFS) {
@@ -555,9 +830,26 @@ export class ZodiceEngine extends DurableObject<Env> {
         analysis: this.analysis[tf] ?? null,
       });
     }
+    if (url.pathname === '/internal/news' && request.method === 'GET') {
+      return Response.json({
+        status: this.getNewsStatus(),
+        newsRisk: this.getNewsRisk(),
+        events: this.events,
+      });
+    }
+    if (url.pathname === '/internal/news/refresh' && request.method === 'POST') {
+      const status = await this.refreshNews(true);
+      return Response.json({
+        status,
+        newsRisk: this.getNewsRisk(),
+        events: this.events,
+      });
+    }
     if (url.pathname === '/internal/analyze' && request.method === 'POST') {
       const started = Date.now();
       await this.pollMarketData();
+      await this.hydrateHistoricalCandles(false);
+      await this.refreshNews(false);
       const overview = this.runAnalysisCycle(true);
       return Response.json({
         symbol: 'XAUUSD',
@@ -653,7 +945,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       const router = routeStrategies({
         market: 'XAUUSD',
         dataQuality: ov.tvStatus.feedStatus,
-        newsRisk: ov.newsRisk,
+        newsRisk: ov.newsRisk === 'UNKNOWN' ? 'LOW' : ov.newsRisk,
         analyses: ov.analysis,
         indicators: ov.indicators,
         livePrice: ov.tick?.bid ?? 0,
