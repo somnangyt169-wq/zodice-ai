@@ -209,8 +209,10 @@ export default function App() {
 
   const loadAll = useCallback(async () => {
     try {
+      const ov = await api.getOverview();
+      setOverview(ov);
+
       const [
-        ov,
         scanRes,
         h1,
         m30,
@@ -222,8 +224,7 @@ export default function App() {
         altRes,
         resRes,
         setRes,
-      ] = await Promise.all([
-        api.getOverview(),
+      ] = await Promise.allSettled([
         api.getMarketScanner(),
         api.getCandles('H1'),
         api.getCandles('M30'),
@@ -236,31 +237,38 @@ export default function App() {
         api.getResearch(),
         api.getSettings(),
       ]);
-      setOverview(ov);
-      setScanner(scanRes);
+
+      if (scanRes.status === 'fulfilled') setScanner(scanRes.value);
       setCandlesByTf({
         H4: [],
-        H1: h1.candles,
-        M30: m30.candles,
-        M15: m15.candles,
-        M5: m5.candles,
+        H1: h1.status === 'fulfilled' ? h1.value.candles : [],
+        M30: m30.status === 'fulfilled' ? m30.value.candles : [],
+        M15: m15.status === 'fulfilled' ? m15.value.candles : [],
+        M5: m5.status === 'fulfilled' ? m5.value.candles : [],
         M1: [],
       });
-      setSignals(sigRes.signals);
-      setEvents(newsRes.events);
-      setNewsStatus(newsRes.status);
-      setTrades(trRes.trades);
-      setTradeStats(trRes.stats);
-      setAlerts(altRes.alerts);
-      setResearchItems(resRes.items);
-      setPreferences(setRes.preferences);
-      if (setRes.preferences?.language) {
-        const dbLang = normalizeLanguage(setRes.preferences.language);
-        setLanguage(dbLang);
-        if (typeof window !== 'undefined') window.localStorage.setItem('zodice_lang', dbLang);
+      if (sigRes.status === 'fulfilled') setSignals(sigRes.value.signals);
+      if (newsRes.status === 'fulfilled') {
+        setEvents(newsRes.value.events);
+        setNewsStatus(newsRes.value.status);
+      }
+      if (trRes.status === 'fulfilled') {
+        setTrades(trRes.value.trades);
+        setTradeStats(trRes.value.stats);
+      }
+      if (altRes.status === 'fulfilled') setAlerts(altRes.value.alerts);
+      if (resRes.status === 'fulfilled') setResearchItems(resRes.value.items);
+      if (setRes.status === 'fulfilled') {
+        setPreferences(setRes.value.preferences);
+        if (setRes.value.preferences?.language) {
+          const dbLang = normalizeLanguage(setRes.value.preferences.language);
+          setLanguage(dbLang);
+          if (typeof window !== 'undefined') window.localStorage.setItem('zodice_lang', dbLang);
+        }
       }
     } catch (err) {
       console.error('Failed to load initial workspace data:', err);
+      window.setTimeout(() => void loadAll(), 5000);
     }
   }, []);
 
@@ -270,8 +278,9 @@ export default function App() {
 
   // Incremental WebSocket updates (never refreshes the whole dashboard)
   useEffect(() => {
+    const envWs = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = `${proto}//${window.location.host}/ws`;
+    const wsUrl = envWs || `${proto}//${window.location.host}/ws`;
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
 

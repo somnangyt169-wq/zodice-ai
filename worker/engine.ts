@@ -1,0 +1,736 @@
+import { DurableObject } from 'cloudflare:workers';
+import type { DurableObjectState } from '@cloudflare/workers-types';
+import type {
+  AlertRecord,
+  Candle,
+  EconomicEvent,
+  GoldIntelligenceReport,
+  IndicatorSnapshot,
+  MacroAssessment,
+  MarketScannerPayload,
+  MarketSessionsState,
+  MarketSymbol,
+  NewsBlackoutAssessment,
+  ResearchItem,
+  SignalRecord,
+  SymbolSpec,
+  TickData,
+  Timeframe,
+  TimeframeAnalysis,
+  TradeRecord,
+  TradeSource,
+  TradeStats,
+  TradingViewStatus,
+  UserPreferences,
+  V3IntelligenceBundle,
+  ZodiceDecisionSummary,
+} from '../shared/types.js';
+import type { AppDatabase } from '../server/db/database.js';
+import { IndicatorEngine } from '../server/engines/indicatorEngine.js';
+import { ChartAnalyzerEngine } from '../server/engines/chartAnalyzerEngine.js';
+import { PerformanceEngine } from '../server/engines/performanceEngine.js';
+import { BacktestEngine } from '../server/engines/backtestEngine.js';
+import { ZodiceIntelligenceEngine } from '../server/engines/zodiceIntelligence.js';
+import { GoldIntelligenceEngine } from '../server/engines/gold/goldIntelligenceEngine.js';
+import { routeStrategies } from '../server/engines/strategyRouter.js';
+import { buildMarketScannerPayload } from '../server/intelligence/marketScanner.js';
+import { SessionService } from '../server/services/sessionService.js';
+import { ApiProviderRegistry } from '../server/services/apiRegistry.js';
+import {
+  MultiSourceNewsService,
+  evaluateNewsBlackout,
+} from '../server/services/multiSourceNewsService.js';
+import { WORKER_DEFAULT_PREFERENCES, WorkerD1Database, type LearningOutcomeRow } from './db.js';
+import type { Env } from './types.js';
+
+const ACTIVE_FOUR_TFS: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
+const TF_SECONDS: Record<Timeframe, number> = {
+  H4: 14400,
+  H1: 3600,
+  M30: 1800,
+  M15: 900,
+  M5: 300,
+  M1: 60,
+};
+
+const DEFAULT_XAUUSD_SPEC: SymbolSpec = {
+  symbol: 'XAUUSD',
+  tickSize: 0.01,
+  tickValue: 1.0,
+  minLot: 0.01,
+  maxLot: 100.0,
+  lotStep: 0.01,
+  contractSize: 100,
+  digits: 2,
+  marketStatus: 'UNKNOWN',
+  tradingSessions: ['ASIAN', 'LONDON', 'NEW YORK'],
+};
+
+function getXauusdMarketState(now = new Date()): { status: 'OPEN' | 'CLOSED'; note: string } {
+  const day = now.getUTCDay();
+  const mins = now.getUTCHours() * 60 + now.getUTCMinutes();
+  if (day === 6) return { status: 'CLOSED', note: 'Weekend market close' };
+  if (day === 5 && mins >= 22 * 60) return { status: 'CLOSED', note: 'Friday NY close' };
+  if (day === 0 && mins < 22 * 60) return { status: 'CLOSED', note: 'Weekend market close' };
+  return { status: 'OPEN', note: 'Market open' };
+}
+
+/**
+ * Synchronous in-memory AppDatabase adapter so pure ZODICE engines run inside
+ * Cloudflare Durable Objects while persisting asynchronously to D1.
+ */
+function createSyncDbShim(state: {
+  signals: SignalRecord[];
+  learning: LearningOutcomeRow[];
+  preferences: UserPreferences;
+  onSaveSignal: (s: SignalRecord) => void;
+  onLog: (level: string, service: string, msg: string) => void;
+}): AppDatabase {
+  return {
+    getSignals: (limit = 50, symbol?: MarketSymbol) =>
+      state.signals.filter((s) => !symbol || s.symbol === symbol).slice(0, limit),
+    getActiveSignals: (symbol?: MarketSymbol) =>
+      state.signals.filter(
+        (s) =>
+          (!symbol || s.symbol === symbol) &&
+          (s.status === 'WATCHING' || s.status === 'CONFIRMED' || s.status === 'LIVE')
+      ),
+    saveSignal: (sig: SignalRecord) => {
+      state.signals = [sig, ...state.signals.filter((s) => s.id !== sig.id)].slice(0, 250);
+      state.onSaveSignal(sig);
+    },
+    getPreferences: () => state.preferences,
+    log: (level: string, service: string, msg: string) => state.onLog(level, service, msg),
+    getLearningOutcomes: (limit = 100) => state.learning.slice(0, limit),
+    recordLearningOutcome: (entry: LearningOutcomeRow) => {
+      state.learning = [entry, ...state.learning].slice(0, 100);
+    },
+  } as unknown as AppDatabase;
+}
+
+export class ZodiceEngine extends DurableObject<Env> {
+  private readonly d1: WorkerD1Database;
+  private readonly indicatorEngine = new IndicatorEngine();
+  private readonly chartAnalyzer = new ChartAnalyzerEngine();
+  private readonly performanceEngine = new PerformanceEngine();
+  private readonly backtestEngine = new BacktestEngine();
+  private readonly sessionService = new SessionService();
+  private readonly goldIntelEngine = new GoldIntelligenceEngine();
+  private readonly apiRegistry = new ApiProviderRegistry();
+  private readonly multiNewsService: MultiSourceNewsService;
+
+  private initialized = false;
+  private preferences: UserPreferences = WORKER_DEFAULT_PREFERENCES;
+  private signals: SignalRecord[] = [];
+  private events: EconomicEvent[] = [];
+  private trades: TradeRecord[] = [];
+  private alerts: AlertRecord[] = [];
+  private researchItems: ResearchItem[] = [];
+  private learning: LearningOutcomeRow[] = [];
+  private logs: { id: number; level: string; service: string; message: string; timestamp: number }[] = [];
+
+  private tick: TickData | null = null;
+  private tvStatus: TradingViewStatus = {
+    symbol: 'XAUUSD',
+    state: 'CONNECTING',
+    feedStatus: 'DISCONNECTED',
+    sourceName: 'TradingView Scanner (OANDA:XAUUSD)',
+    tvSymbol: 'OANDA:XAUUSD',
+    lastTickTime: null,
+    lastCandleTime: { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
+    missingCandles: { H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
+    dataAgeMs: null,
+    isStale: true,
+    reconnectAttempts: 0,
+    errorMessage: 'Connecting to live XAUUSD market feed...',
+  };
+  private candles: Record<Timeframe, Candle[]> = { H4: [], H1: [], M30: [], M15: [], M5: [], M1: [] };
+  private indicators: Record<Timeframe, IndicatorSnapshot | null> = { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null };
+  private analysis: Record<Timeframe, TimeframeAnalysis | null> = { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null };
+  private zodiceSummary: ZodiceDecisionSummary | null = null;
+  private latestSignal: SignalRecord | null = null;
+  private lastGoldIntel: GoldIntelligenceReport | null = null;
+  private macro: MacroAssessment = {
+    classification: 'NEUTRAL',
+    score: 0,
+    summary: 'Live macro assessment initializing...',
+    factors: [],
+    updatedAt: Date.now(),
+  };
+
+  private readonly zodiceEngine: ZodiceIntelligenceEngine;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx as never, env);
+    this.d1 = new WorkerD1Database(env.DB);
+    this.multiNewsService = new MultiSourceNewsService(this.apiRegistry);
+
+    // Hydrate Worker Secrets into apiRegistry env-safe lookup
+    if (env.GOLD_API_KEY) this.apiRegistry.configureProvider({ id: 'gold_api', apiKey: env.GOLD_API_KEY, enabled: true });
+    if (env.FINNHUB_API_KEY) this.apiRegistry.configureProvider({ id: 'finnhub_news', apiKey: env.FINNHUB_API_KEY, enabled: true });
+    if (env.FRED_API_KEY) this.apiRegistry.configureProvider({ id: 'fred_macro', apiKey: env.FRED_API_KEY, enabled: true });
+    if (env.AI_REASONING_API_KEY) this.apiRegistry.configureProvider({ id: 'ai_reasoning', apiKey: env.AI_REASONING_API_KEY, enabled: true });
+
+    const shim = createSyncDbShim({
+      signals: this.signals,
+      learning: this.learning,
+      preferences: this.preferences,
+      onSaveSignal: (s) => {
+        this.signals = [s, ...this.signals.filter((x) => x.id !== s.id)].slice(0, 250);
+        this.ctx.waitUntil(this.d1.saveSignal(s));
+      },
+      onLog: (level, service, msg) => {
+        this.ctx.waitUntil(this.d1.log(level, service, msg));
+      },
+    });
+    this.zodiceEngine = new ZodiceIntelligenceEngine(shim);
+  }
+
+  private async ensureInitialized(): Promise<void> {
+    if (this.initialized) return;
+    this.initialized = true;
+    try {
+      const [prefs, sigs, evs, trs, alts, resItems, learn, logs, h1c, m30c, m15c, m5c, latestMacro] =
+        await Promise.all([
+          this.d1.getPreferences(),
+          this.d1.getSignals(250, 'XAUUSD'),
+          this.d1.getEconomicEvents(100),
+          this.d1.getTrades(undefined, 'XAUUSD'),
+          this.d1.getAlerts(100),
+          this.d1.getResearchItems(100),
+          this.d1.getLearningOutcomes(100),
+          this.d1.getLogs(50),
+          this.d1.getCachedCandles('H1', 250),
+          this.d1.getCachedCandles('M30', 250),
+          this.d1.getCachedCandles('M15', 250),
+          this.d1.getCachedCandles('M5', 250),
+          this.d1.getLatestMacro(),
+        ]);
+
+      this.preferences = prefs;
+      this.signals = sigs;
+      this.latestSignal = sigs[0] ?? null;
+      this.events = evs;
+      this.trades = trs;
+      this.alerts = alts;
+      this.researchItems = resItems;
+      this.learning = learn;
+      this.logs = logs;
+      this.candles.H1 = h1c;
+      this.candles.M30 = m30c;
+      this.candles.M15 = m15c;
+      this.candles.M5 = m5c;
+      if (latestMacro) this.macro = latestMacro;
+      this.tvStatus.tvSymbol = prefs.tradingViewXauSymbol || 'OANDA:XAUUSD';
+
+      // Schedule background alarm if none active
+      const currentAlarm = await this.ctx.storage.getAlarm();
+      if (!currentAlarm) {
+        await this.ctx.storage.setAlarm(Date.now() + 3000);
+      }
+      // Run immediate initial market poll
+      await this.pollMarketData();
+    } catch (err) {
+      console.error('ZodiceEngine D1 init error:', err);
+    }
+  }
+
+  private broadcast(type: string, payload: unknown): void {
+    const msg = JSON.stringify({ type, payload, ts: Date.now() });
+    for (const ws of this.ctx.getWebSockets()) {
+      try {
+        ws.send(msg);
+      } catch {
+        // ignore closed sockets
+      }
+    }
+  }
+
+  private ingestTick(tick: TickData): void {
+    this.tick = tick;
+    const now = Date.now();
+    this.tvStatus = {
+      ...this.tvStatus,
+      state: 'CONNECTED',
+      feedStatus: 'LIVE',
+      lastTickTime: now,
+      dataAgeMs: 0,
+      isStale: false,
+      reconnectAttempts: 0,
+      errorMessage: null,
+    };
+
+    // Update live forming candle across active 4 TFs
+    const secNow = Math.floor(tick.time / 1000);
+    for (const tf of ACTIVE_FOUR_TFS) {
+      const tfSec = TF_SECONDS[tf];
+      const barTime = Math.floor(secNow / tfSec) * tfSec;
+      const list = this.candles[tf];
+      const last = list[list.length - 1];
+      if (!last || last.time < barTime) {
+        if (last) last.isComplete = true;
+        list.push({
+          time: barTime,
+          open: tick.last,
+          high: tick.last,
+          low: tick.last,
+          close: tick.last,
+          volume: 1,
+          isComplete: false,
+        });
+        if (list.length > 300) list.shift();
+      } else if (last.time === barTime) {
+        last.high = Math.max(last.high, tick.last);
+        last.low = Math.min(last.low, tick.last);
+        last.close = tick.last;
+        last.volume += 1;
+      }
+      this.tvStatus.lastCandleTime[tf] = barTime * 1000;
+    }
+  }
+
+  public async pollMarketData(): Promise<boolean> {
+    const tvSymbol = this.preferences.tradingViewXauSymbol || 'OANDA:XAUUSD';
+    // 1. Primary: TradingView Scanner CFD endpoint
+    try {
+      const res = await fetch('https://scanner.tradingview.com/cfd/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbols: { tickers: [tvSymbol] },
+          columns: ['close', 'open', 'change', 'bid', 'ask'],
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
+        const row = json.data?.[0]?.d;
+        if (row && row[0]) {
+          const close = row[0];
+          const open = row[1] || close;
+          const changePct = row[2] ?? (open > 0 ? ((close - open) / open) * 100 : 0);
+          const bid = row[3] ? Number(row[3].toFixed(2)) : Number(close.toFixed(2));
+          const ask = row[4] ? Number(row[4].toFixed(2)) : Number((bid + 0.35).toFixed(2));
+          const tick: TickData = {
+            symbol: 'XAUUSD',
+            bid,
+            ask: ask >= bid ? ask : bid + 0.35,
+            spread: Number(Math.max(0.01, ask - bid).toFixed(2)),
+            spreadPoints: Math.round(Math.max(0.01, ask - bid) * 100),
+            last: Number(close.toFixed(2)),
+            dailyOpen: Number(open.toFixed(2)),
+            dailyChange: Number((close - open).toFixed(2)),
+            dailyChangePercent: Number(changePct.toFixed(2)),
+            time: Date.now(),
+            source: 'TRADINGVIEW',
+          };
+          this.ingestTick(tick);
+          this.apiRegistry.markSuccess('tv_market', 120, 'REALTIME');
+          this.broadcast('tick', tick);
+          this.broadcast('tv_status', this.tvStatus);
+          return true;
+        }
+      }
+    } catch (err) {
+      this.apiRegistry.markFailure('tv_market', err instanceof Error ? err.message : 'TV Scanner failed', 'DEGRADED');
+    }
+
+    // 2. Optional TwelveData fallback if user set TWELVEDATA_API_KEY secret
+    if (this.env.TWELVEDATA_API_KEY) {
+      try {
+        const tdRes = await fetch(
+          `https://api.twelvedata.com/price?symbol=XAU/USD&apikey=${encodeURIComponent(this.env.TWELVEDATA_API_KEY)}`
+        );
+        if (tdRes.ok) {
+          const tdJson = (await tdRes.json()) as { price?: string };
+          const p = tdJson.price ? Number.parseFloat(tdJson.price) : NaN;
+          if (Number.isFinite(p) && p > 0) {
+            const tick: TickData = {
+              symbol: 'XAUUSD',
+              bid: Number(p.toFixed(2)),
+              ask: Number((p + 0.35).toFixed(2)),
+              spread: 0.35,
+              spreadPoints: 35,
+              last: Number(p.toFixed(2)),
+              time: Date.now(),
+              source: 'TRADINGVIEW',
+            };
+            this.ingestTick(tick);
+            this.broadcast('tick', tick);
+            this.broadcast('tv_status', this.tvStatus);
+            return true;
+          }
+        }
+      } catch {
+        // fallback failed
+      }
+    }
+
+    // Mark stale if older than 20s
+    if (this.tvStatus.lastTickTime && Date.now() - this.tvStatus.lastTickTime > 20_000) {
+      this.tvStatus = {
+        ...this.tvStatus,
+        state: 'STALE DATA',
+        feedStatus: 'STALE',
+        isStale: true,
+        dataAgeMs: Date.now() - this.tvStatus.lastTickTime,
+      };
+      this.broadcast('tv_status', this.tvStatus);
+    }
+    return false;
+  }
+
+  public runAnalysisCycle(forceSignalSave = false): SystemOverviewPayloadLike {
+    for (const tf of ACTIVE_FOUR_TFS) {
+      const list = this.candles[tf];
+      if (list.length >= 25) {
+        const ind = this.indicatorEngine.compute(tf, list, this.preferences.indicators);
+        this.indicators[tf] = ind;
+        this.analysis[tf] = this.chartAnalyzer.analyze(tf, list, ind);
+      }
+    }
+
+    const sessions: MarketSessionsState = this.sessionService.computeSessions(this.candles.H1);
+    const nowMs = Date.now();
+    const upcomingUsd = this.events.filter(
+      (e) => e.currency === 'USD' && e.timestamp >= nowMs - 30 * 60_000 && e.timestamp <= nowMs + 4 * 3600_000
+    );
+    const nextEvent =
+      upcomingUsd.find((e) => e.impact === 'HIGH') ??
+      upcomingUsd.find((e) => e.impact === 'MEDIUM') ??
+      upcomingUsd[0];
+    const newsConditions = nextEvent
+      ? `${nextEvent.impact} USD: ${nextEvent.title} (${nextEvent.timeUtc} UTC)`
+      : 'No immediate USD high-impact events';
+    const newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' = upcomingUsd.some(
+      (e) => e.impact === 'HIGH' && Math.abs(e.timestamp - nowMs) <= 30 * 60_000
+    )
+      ? 'HIGH'
+      : 'LOW';
+    const xauBlackout: NewsBlackoutAssessment = evaluateNewsBlackout('XAUUSD', this.events, this.preferences, nowMs);
+
+    const evaluation = this.zodiceEngine.evaluate({
+      tvStatus: this.tvStatus,
+      tick: this.tick,
+      symbolSpec: { ...DEFAULT_XAUUSD_SPEC, marketStatus: getXauusdMarketState().status },
+      analyses: this.analysis,
+      indicators: this.indicators,
+      newsRisk,
+      newsConditions,
+      macroBias: this.macro.classification,
+      preferences: this.preferences,
+      newsBlackout: xauBlackout,
+      goldIntelligence: this.lastGoldIntel,
+      aiReasoningConfigured: Boolean(this.apiRegistry.getApiKey('AI_REASONING_API_KEY')),
+    });
+
+    // Daily Signal Counter
+    const tzOffsetMs = this.preferences.timezone === 'GMT+7' ? 7 * 3600_000 : 0;
+    const todayStr = new Date(nowMs + tzOffsetMs).toISOString().slice(0, 10);
+    const todayValid = this.signals.filter(
+      (s) =>
+        (s.decision === 'BUY' || s.decision === 'SELL') &&
+        s.status !== 'CANCELLED' &&
+        s.status !== 'EXPIRED' &&
+        new Date(s.createdAt + tzOffsetMs).toISOString().slice(0, 10) === todayStr
+    );
+    evaluation.summary.dailySignalCounter = {
+      date: todayStr,
+      targetPerDay: 3,
+      signalsGenerated: todayValid.length,
+      buySignals: todayValid.filter((s) => s.decision === 'BUY').length,
+      sellSignals: todayValid.filter((s) => s.decision === 'SELL').length,
+      pendingLimitSignals: todayValid.filter((s) => s.status === 'CONFIRMED' && s.entryType === 'LIMIT').length,
+      confirmedEntries: todayValid.filter((s) => ['LIVE', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'STOP LOSS HIT'].includes(s.status)).length,
+      executedTrades: todayValid.filter((s) => ['LIVE', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'STOP LOSS HIT'].includes(s.status)).length,
+      wins: todayValid.filter((s) => s.status === 'TP1 HIT' || s.status === 'TP2 HIT' || s.status === 'TP3 HIT').length,
+      losses: todayValid.filter((s) => s.status === 'STOP LOSS HIT').length,
+      targetReached: todayValid.length >= 3,
+      statusNote:
+        todayValid.length >= 3
+          ? `Daily target reached (${todayValid.length}/3 valid XAUUSD signals today).`
+          : `${todayValid.length}/3 valid signals today — ACTIVE scanning London/NY.`,
+    };
+
+    this.zodiceSummary = evaluation.summary;
+
+    const candidate = evaluation.signal;
+    if (forceSignalSave || candidate.decision === 'BUY' || candidate.decision === 'SELL' || !this.latestSignal) {
+      this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
+      this.latestSignal = candidate;
+      this.ctx.waitUntil(this.d1.saveSignal(candidate));
+      this.broadcast('signal_update', candidate);
+    }
+
+    const overview = this.buildOverview(sessions, newsRisk, upcomingUsd);
+    this.broadcast('overview', overview);
+    return overview;
+  }
+
+  private buildOverview(
+    sessions = this.sessionService.computeSessions(this.candles.H1),
+    newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' = 'LOW',
+    upcomingEvents: EconomicEvent[] = []
+  ) {
+    const signalPerformance = this.performanceEngine.computeSignalPerformance(this.signals);
+    return {
+      timestamp: Date.now(),
+      tvStatus: this.tvStatus,
+      tick: this.tick,
+      symbolSpec: { ...DEFAULT_XAUUSD_SPEC, marketStatus: getXauusdMarketState().status },
+      analysis: this.analysis,
+      indicators: this.indicators,
+      latestSignal: this.latestSignal,
+      zodiceSummary: this.zodiceSummary,
+      signalPerformance,
+      macro: this.macro,
+      sessions,
+      newsRisk,
+      upcomingEvents,
+      goldIntelligence: this.lastGoldIntel,
+    };
+  }
+
+  public async alarm(): Promise<void> {
+    await this.ensureInitialized();
+    await this.pollMarketData();
+    this.runAnalysisCycle(false);
+    // Persist candles periodically
+    for (const tf of ACTIVE_FOUR_TFS) {
+      if (this.candles[tf].length > 0) {
+        this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf]));
+      }
+    }
+    // Schedule next poll in 15s (keeps Durable Object active & hibernated between ticks)
+    await this.ctx.storage.setAlarm(Date.now() + 15_000);
+  }
+
+  public async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
+    // Client keepalive / ping support
+  }
+
+  public async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
+    ws.close(code, reason);
+  }
+
+  public async fetch(request: Request): Promise<Response> {
+    await this.ensureInitialized();
+    const url = new URL(request.url);
+
+    // WebSocket Upgrade (/ws) using WebSocket Hibernation
+    if (url.pathname === '/ws' && request.headers.get('Upgrade') === 'websocket') {
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server);
+
+      // Immediately send overview + active 4-TF candles on connect
+      server.send(JSON.stringify({ type: 'overview', payload: this.buildOverview(), ts: Date.now() }));
+      for (const tf of ACTIVE_FOUR_TFS) {
+        if (this.candles[tf].length > 0) {
+          server.send(
+            JSON.stringify({
+              type: 'candles',
+              payload: { timeframe: tf, candles: this.candles[tf] },
+              ts: Date.now(),
+            })
+          );
+        }
+      }
+      return new Response(null, { status: 101, webSocket: client });
+    }
+
+    // Internal RPC routes called by worker/index.ts
+    if (url.pathname === '/internal/overview') {
+      return Response.json(this.buildOverview());
+    }
+    if (url.pathname === '/internal/candles') {
+      const tf = (url.searchParams.get('tf') || 'M15').toUpperCase() as Timeframe;
+      return Response.json({
+        timeframe: tf,
+        symbol: 'XAUUSD',
+        candles: this.candles[tf] || [],
+        indicators: this.indicators[tf] ?? null,
+        analysis: this.analysis[tf] ?? null,
+      });
+    }
+    if (url.pathname === '/internal/analyze' && request.method === 'POST') {
+      const started = Date.now();
+      await this.pollMarketData();
+      const overview = this.runAnalysisCycle(true);
+      return Response.json({
+        symbol: 'XAUUSD',
+        analyzedAt: Date.now(),
+        analysisDurationMs: Date.now() - started,
+        signal: overview.latestSignal,
+        zodiceSummary: overview.zodiceSummary,
+        signalPerformance: overview.signalPerformance,
+        overview,
+      });
+    }
+    if (url.pathname === '/internal/ingest' && request.method === 'POST') {
+      const body = (await request.json()) as {
+        tick?: TickData;
+        candles?: Partial<Record<Timeframe, Candle[]>>;
+      };
+      if (body.candles) {
+        for (const tf of ACTIVE_FOUR_TFS) {
+          const arr = body.candles[tf];
+          if (arr && arr.length > 0) {
+            this.candles[tf] = arr.slice(-300);
+            await this.d1.saveCandles(tf, this.candles[tf]);
+            this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
+          }
+        }
+      }
+      if (body.tick) {
+        this.ingestTick(body.tick);
+        this.broadcast('tick', body.tick);
+      }
+      const overview = this.runAnalysisCycle(false);
+      return Response.json({ ok: true, status: this.tvStatus, overview });
+    }
+    if (url.pathname === '/internal/replay' && request.method === 'POST') {
+      const nowSec = Math.floor(Date.now() / 300000) * 300;
+      const m5: Candle[] = [];
+      for (let i = 0; i < 360; i++) {
+        const base = 2610 + i * 0.14 + Math.sin(i / 4) * 5.5;
+        const prev = 2610 + (i - 1) * 0.14 + Math.sin((i - 1) / 4) * 5.5;
+        const open = Number(prev.toFixed(2));
+        const close = Number(base.toFixed(2));
+        const wick = (i % 3) * 0.45 + 0.65;
+        m5.push({
+          time: nowSec - (360 - i) * 300,
+          open,
+          high: Number((Math.max(open, close) + wick).toFixed(2)),
+          low: Number((Math.min(open, close) - wick).toFixed(2)),
+          close,
+          volume: 120 + (i % 25) * 12,
+          isComplete: true,
+        });
+      }
+      const bucket = (sec: number) => {
+        const map = new Map<number, Candle>();
+        for (const c of m5) {
+          const bt = Math.floor(c.time / sec) * sec;
+          const ex = map.get(bt);
+          if (!ex) map.set(bt, { ...c, time: bt });
+          else {
+            ex.high = Math.max(ex.high, c.high);
+            ex.low = Math.min(ex.low, c.low);
+            ex.close = c.close;
+            ex.volume += c.volume;
+          }
+        }
+        return Array.from(map.values()).sort((a, b) => a.time - b.time);
+      };
+      this.candles.H1 = bucket(3600);
+      this.candles.M30 = bucket(1800);
+      this.candles.M15 = bucket(900);
+      this.candles.M5 = m5;
+      const last = m5[m5.length - 1];
+      this.ingestTick({
+        symbol: 'XAUUSD',
+        bid: last.close,
+        ask: Number((last.close + 0.25).toFixed(2)),
+        spread: 0.25,
+        spreadPoints: 25,
+        last: last.close,
+        time: Date.now(),
+        source: 'TRADINGVIEW',
+      });
+      const overview = this.runAnalysisCycle(true);
+      return Response.json({ ok: true, mode: 'HISTORICAL_REPLAY', overview });
+    }
+    if (url.pathname === '/internal/scanner') {
+      return Response.json(buildMarketScannerPayload(this.buildOverview() as never));
+    }
+    if (url.pathname === '/internal/strategies') {
+      const ov = this.buildOverview();
+      const strategyPerformance = this.performanceEngine.computeStrategyPerformance(this.signals);
+      const router = routeStrategies({
+        market: 'XAUUSD',
+        dataQuality: ov.tvStatus.feedStatus,
+        newsRisk: ov.newsRisk,
+        analyses: ov.analysis,
+        indicators: ov.indicators,
+        livePrice: ov.tick?.bid ?? 0,
+      });
+      return Response.json({ market: 'XAUUSD', router, strategyPerformance });
+    }
+    if (url.pathname === '/internal/providers/configure' && request.method === 'POST') {
+      const body = (await request.json()) as {
+        id: string;
+        name?: string;
+        category?: 'MARKET_DATA' | 'FINANCIAL_NEWS' | 'ECONOMIC_CALENDAR' | 'MACRO_DATA';
+        endpointUrl?: string;
+        apiKey?: string;
+        enabled?: boolean;
+      };
+      const provider = this.apiRegistry.configureProvider(body);
+      return Response.json({ ok: true, provider, bundle: this.getV3Bundle() });
+    }
+    if (url.pathname === '/internal/providers/test' && request.method === 'POST') {
+      const { id } = (await request.json()) as { id: string };
+      const res = await this.apiRegistry.testProvider(id);
+      return Response.json({ ...res, bundle: this.getV3Bundle() });
+    }
+    if (url.pathname === '/internal/providers') {
+      return Response.json({
+        providers: this.apiRegistry.getAllStatuses(),
+        xauValidation: null,
+        btcValidation: null,
+      });
+    }
+    if (url.pathname === '/internal/v3') {
+      return Response.json(this.getV3Bundle());
+    }
+    if (url.pathname === '/internal/settings' && request.method === 'PUT') {
+      const body = (await request.json()) as Partial<UserPreferences>;
+      this.preferences = { ...this.preferences, ...body };
+      await this.d1.savePreferences(this.preferences);
+      this.runAnalysisCycle(false);
+      return Response.json({ ok: true, preferences: this.preferences });
+    }
+    if (url.pathname === '/internal/backtest' && request.method === 'POST') {
+      const body = (await request.json()) as {
+        candles?: Candle[];
+        spreadPrice?: number;
+        commissionPerLot?: number;
+        slippagePrice?: number;
+        lotSize?: number;
+      };
+      const m5Candles = body?.candles?.length ? body.candles : this.candles.M5;
+      if (!m5Candles || m5Candles.length < 250) {
+        return Response.json(
+          { error: 'At least 250 M5 candles are required to run a genuine XAUUSD backtest.' },
+          { status: 400 }
+        );
+      }
+      const report = this.backtestEngine.run(m5Candles, {
+        spreadPrice: body.spreadPrice,
+        commissionPerLot: body.commissionPerLot,
+        slippagePrice: body.slippagePrice,
+        lotSize: body.lotSize,
+        preferences: this.preferences,
+      });
+      await this.d1.saveBacktestRun('XAUUSD', report);
+      return Response.json(report);
+    }
+
+    return new Response('Not Found', { status: 404 });
+  }
+
+  private getV3Bundle(): V3IntelligenceBundle {
+    return {
+      updatedAt: Date.now(),
+      providers: this.apiRegistry.getAllStatuses(),
+      xauValidation: null,
+      btcValidation: null,
+      multiSourceNews: this.multiNewsService.getLatestReport(),
+      goldIntelligence: this.lastGoldIntel,
+      btcIntelligence: null,
+      lossReplays: [],
+    };
+  }
+}
+
+type SystemOverviewPayloadLike = ReturnType<ZodiceEngine['buildOverview']>;
