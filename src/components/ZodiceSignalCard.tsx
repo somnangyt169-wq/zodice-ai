@@ -226,7 +226,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
               : 'zodice-card'
         }`}
       >
-        {/* Top Row: Decision + Symbol + Clickable 1H/30M/15M/5M + Live Price */}
+        {/* Top Row: Decision + Symbol + Clickable 1D/4H/1H/15M/5M + Live Price */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className={`rounded-lg border px-3 py-1 text-sm font-black tracking-wide ${decisionStyle}`}>

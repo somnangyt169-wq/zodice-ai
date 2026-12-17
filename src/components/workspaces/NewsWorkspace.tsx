@@ -81,6 +81,7 @@ export const NewsWorkspace: React.FC<Props> = ({
                 {newsRisk}
               </strong>{' '}
               · {status.available ? dict.common.live : dict.v3.newsUnavailable}
+              {status.lastFetchAt ? ` · Updated ${new Date(status.lastFetchAt).toLocaleTimeString()}` : ''}
             </p>
           </div>
         </div>
@@ -199,6 +200,7 @@ export const NewsWorkspace: React.FC<Props> = ({
           <thead className="border-b border-borderSubtle text-slate-500">
             <tr>
               <th className="py-2 pr-3">Date / UTC</th>
+              <th className="py-2 pr-3">Countdown</th>
               <th className="py-2 pr-3">Impact</th>
               <th className="py-2 pr-3">Event</th>
               <th className="py-2 pr-3">Stage</th>
@@ -211,16 +213,29 @@ export const NewsWorkspace: React.FC<Props> = ({
           <tbody className="divide-y divide-borderSubtle/50">
             {events.length === 0 ? (
               <tr>
-                <td colSpan={8} className="py-6 text-center text-slate-500">
-                  No USD economic events stored yet.
+                <td colSpan={9} className="py-6 text-center text-slate-400">
+                  No USD economic events stored yet. {status.errorMessage ? `(${status.errorMessage})` : 'Click Refresh Calendar, configure FINNHUB_API_KEY, or add a MANUAL event.'}
                 </td>
               </tr>
             ) : (
-              events.map((ev) => (
+              [...events]
+                .sort((a, b) => a.timestamp - b.timestamp)
+                .map((ev) => {
+                  const diffMin = Math.round((ev.timestamp - Date.now()) / 60000);
+                  const countdown =
+                    diffMin > 0
+                      ? diffMin >= 60
+                        ? `in ${Math.floor(diffMin / 60)}h ${diffMin % 60}m`
+                        : `in ${diffMin}m`
+                      : diffMin === 0
+                        ? 'NOW'
+                        : `${Math.abs(diffMin)}m ago`;
+                  return (
                 <tr key={ev.id} className="hover:bg-panelHover">
                   <td className="py-2 pr-3 font-mono text-slate-400">
                     {ev.date} {ev.timeUtc}
                   </td>
+                  <td className="py-2 pr-3 font-mono text-cyan-300">{countdown}</td>
                   <td className="py-2 pr-3">
                     <span
                       className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
@@ -234,7 +249,14 @@ export const NewsWorkspace: React.FC<Props> = ({
                       {ev.impact}
                     </span>
                   </td>
-                  <td className="py-2 pr-3 font-semibold text-slate-200">{ev.title}</td>
+                  <td className="py-2 pr-3 font-semibold text-slate-200">
+                    {ev.title}
+                    {ev.isManualEntry && (
+                      <span className="ml-1.5 rounded bg-indigo-500/20 px-1.5 py-0.5 text-[9px] font-bold text-indigo-300">
+                        MANUAL
+                      </span>
+                    )}
+                  </td>
                   <td className="py-2 pr-3 font-mono text-gold">{ev.lifecycle}</td>
                   <td className="py-2 pr-3 font-mono">{ev.previous ?? '--'}</td>
                   <td className="py-2 pr-3 font-mono">{ev.forecast ?? '--'}</td>
@@ -253,7 +275,8 @@ export const NewsWorkspace: React.FC<Props> = ({
                   </td>
                   <td className="py-2 font-mono text-slate-300">{ev.surprise}</td>
                 </tr>
-              ))
+                  );
+                })
             )}
           </tbody>
         </table>

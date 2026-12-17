@@ -91,7 +91,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.font = '14px Inter, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
-        `No ${timeframe} TradingView candles available yet. Waiting for TradingView stream (${timeframe}) or click Load Historical Replay.`,
+        `No ${timeframe} XAUUSD candles loaded yet — waiting for live market data feed.`,
         width / 2,
         height / 2
       );
@@ -132,8 +132,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
     const priceToY = (p: number) =>
       padTop + ((maxP - p) / (maxP - minP)) * chartH;
+    const slotCount = Math.max(40, visible.length);
     const idxToX = (localIdx: number) =>
-      ((localIdx + 0.5) / visible.length) * chartW;
+      ((localIdx + 0.5) / slotCount) * chartW;
 
     // Grid lines
     ctx.strokeStyle = '#151926';
@@ -242,7 +243,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     // Volume histogram at bottom (TradingView style)
     const maxVol = Math.max(1, ...visible.map((c) => c.volume || 0));
     const volMaxH = chartH * 0.14;
-    const candleW = Math.max(2, (chartW / visible.length) * 0.65);
+    const candleW = Math.min(14, Math.max(2, (chartW / slotCount) * 0.65));
     visible.forEach((c, i) => {
       const x = idxToX(i);
       const isBull = c.close >= c.open;

@@ -135,6 +135,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     isStale: true,
   };
   private lastNewsFetchAt = 0;
+  private lastNews429At = 0;
   private lastCandleHydrateAt = 0;
 
   private initialized = false;
@@ -452,18 +453,86 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (!force && this.events.length > 0 && now - this.lastNewsFetchAt < 15 * 60_000) {
       return this.getNewsStatus(now);
     }
+    if (!force && this.lastNews429At > 0 && now - this.lastNews429At < 30 * 60_000) {
+      return this.getNewsStatus(now);
+    }
     this.lastNewsFetchAt = now;
     const feedUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
     try {
       const res = await fetch(feedUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+      if (res.status === 429) {
+        this.lastNews429At = now;
+      }
       if (!res.ok) {
+        // Optional Finnhub Economic Calendar fallback if API key is configured
+        if (this.env.FINNHUB_API_KEY) {
+          try {
+            const from = new Date(now - 24 * 3600_000).toISOString().slice(0, 10);
+            const to = new Date(now + 7 * 24 * 3600_000).toISOString().slice(0, 10);
+            const fhRes = await fetch(
+              `https://finnhub.io/api/v1/calendar/economic?from=${from}&to=${to}&token=${encodeURIComponent(this.env.FINNHUB_API_KEY)}`
+            );
+            if (fhRes.ok) {
+              const fhJson = (await fhRes.json()) as {
+                economicCalendar?: Array<{
+                  event?: string;
+                  country?: string;
+                  time?: string;
+                  impact?: string;
+                  estimate?: number | string | null;
+                  prev?: number | string | null;
+                  actual?: number | string | null;
+                }>;
+              };
+              const mapped = (fhJson.economicCalendar || [])
+                .filter((e) => (e.country || '').toUpperCase() === 'US' && e.event)
+                .map((e) => ({
+                  title: e.event,
+                  country: 'USD',
+                  date: e.time ? new Date(e.time.replace(' ', 'T') + 'Z').toISOString() : new Date(now).toISOString(),
+                  impact: String(e.impact || 'LOW').toUpperCase(),
+                  forecast: e.estimate != null ? String(e.estimate) : '',
+                  previous: e.prev != null ? String(e.prev) : '',
+                  actual: e.actual != null ? String(e.actual) : '',
+                }));
+              if (mapped.length > 0) {
+                const ffShim = new ForexFactoryService({
+                  getEconomicEvents: () => this.events,
+                  saveEconomicEvents: (ev: EconomicEvent[]) => {
+                    this.events = ev;
+                  },
+                } as unknown as AppDatabase);
+                const parsed = ffShim.parseFeedJson(mapped, 'https://finnhub.io/api/v1/calendar/economic', now);
+                if (parsed.length > 0) {
+                  this.events = parsed;
+                  await this.d1.saveEconomicEvents(parsed);
+                  this.newsStatus = {
+                    available: true,
+                    lastFetchAt: now,
+                    sourceUsed: 'Finnhub Economic Calendar (USD)',
+                    errorMessage: null,
+                    isStale: false,
+                  };
+                  this.apiRegistry.markSuccess('finnhub_news', 150, 'REALTIME');
+                  return this.getNewsStatus(now);
+                }
+              }
+            }
+          } catch {
+            // fall through to honest provider error
+          }
+        }
         this.newsStatus = {
           available: this.events.length > 0,
           lastFetchAt: this.newsStatus.lastFetchAt,
           sourceUsed: feedUrl,
-          errorMessage: `ForexFactory HTTP ${res.status}`,
+          errorMessage:
+            res.status === 429
+              ? 'ForexFactory rate-limited (HTTP 429) on Worker IP. Configure FINNHUB_API_KEY or retry later.'
+              : `ForexFactory HTTP ${res.status}`,
           isStale: true,
         };
+        this.apiRegistry.markFailure('forex_factory', this.newsStatus.errorMessage || `HTTP ${res.status}`, 'DEGRADED');
         return this.getNewsStatus(now);
       }
       const items = (await res.json()) as Array<{

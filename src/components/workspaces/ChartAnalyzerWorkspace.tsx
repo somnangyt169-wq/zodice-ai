@@ -24,6 +24,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
 }) => {
   const [tf, setTf] = useState<Timeframe>('M15');
   const [expanded, setExpanded] = useState(false);
+  const [showAdvancedOverlays, setShowAdvancedOverlays] = useState(false);
   const [chartMode, setChartMode] = useState<'ZODICE_SMC' | 'TRADINGVIEW'>(
     'ZODICE_SMC'
   );
@@ -132,18 +133,11 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
           {(
             [
               ['orderBlocks', 'OBs'],
-              ['fvg', 'FVG'],
+              ['fvg', 'FVG / IFVG'],
               ['liquidity', 'Liquidity'],
-              ['srZones', 'S/R'],
               ['structureLabels', 'BOS/CHoCH'],
-              ['swings', 'HH/HL/LH/LL'],
+              ['swings', 'Swing H/L'],
               ['tradePlan', 'Trade Plan'],
-              ['sessionLevels', 'Sessions'],
-              ['ema20', 'EMA20'],
-              ['ema50', 'EMA50'],
-              ['ema200', 'EMA200'],
-              ['bollinger', 'BB'],
-              ['vwap', 'VWAP'],
             ] as [keyof ChartOverlaysState, string][]
           ).map(([key, label]) => (
             <button
@@ -159,6 +153,38 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
               {label}
             </button>
           ))}
+          <button
+            onClick={() => setShowAdvancedOverlays((v) => !v)}
+            className="inline-flex items-center gap-1 rounded border border-borderSubtle bg-terminal px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white transition"
+          >
+            <Layers className="h-3 w-3" />
+            {showAdvancedOverlays ? 'Hide Advanced' : 'Advanced Overlays'}
+          </button>
+          {showAdvancedOverlays &&
+            (
+              [
+                ['srZones', 'S/R'],
+                ['sessionLevels', 'Sessions'],
+                ['ema20', 'EMA20'],
+                ['ema50', 'EMA50'],
+                ['ema200', 'EMA200'],
+                ['bollinger', 'BB'],
+                ['vwap', 'VWAP'],
+              ] as [keyof ChartOverlaysState, string][]
+            ).map(([key, label]) => (
+              <button
+                key={key}
+                onClick={() => toggleOverlay(key)}
+                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border transition ${
+                  overlays[key]
+                    ? 'border-gold/50 bg-gold/15 text-gold-bright'
+                    : 'border-borderSubtle bg-terminal text-slate-500'
+                }`}
+              >
+                {overlays[key] ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                {label}
+              </button>
+            ))}
         </div>
       </div>
 

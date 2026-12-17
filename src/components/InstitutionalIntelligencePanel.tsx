@@ -123,13 +123,13 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/70">
             <div className="text-slate-500 uppercase">Best Available Setup</div>
             <div className="mt-0.5 font-semibold text-slate-200">
-              {zodiceSummary?.bestAvailableSetup ?? latestSignal?.bestAvailableSetup ?? 'Scanning 15M/30M setups...'}
+              {zodiceSummary?.bestAvailableSetup ?? latestSignal?.bestAvailableSetup ?? 'Scanning 15M/1H setups...'}
             </div>
           </div>
           <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/70">
             <div className="text-slate-500 uppercase">Next Required Confirmation</div>
             <div className="mt-0.5 font-semibold text-gold-bright">
-              {zodiceSummary?.nextRequiredConfirmation ?? latestSignal?.nextRequiredConfirmation ?? '4H/1H/30M/15M/5M sync'}
+              {zodiceSummary?.nextRequiredConfirmation ?? latestSignal?.nextRequiredConfirmation ?? '1D/4H/1H/15M/5M sync'}
             </div>
           </div>
           <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/70">
@@ -150,7 +150,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
         )}
       </div>
 
-      {/* 4H · 1H · 30M · 15M · 5M · 1M Individual Cards */}
+      {/* 1D · 4H · 1H · 15M · 5M Individual Cards */}
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {TF_CARD_META.map(({ tf, title, subtitle }) => {
           const mod = modules?.[tf];
@@ -487,7 +487,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
             <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
               <div className="text-[10px] text-slate-500">ATR ANALYSIS</div>
               <div className="text-slate-200">
-                5M:{smartExit.atrSummary.m5Atr} · 15M:{smartExit.atrSummary.m15Atr} · 30M:{smartExit.atrSummary.m30Atr} · 1H:{smartExit.atrSummary.h1Atr}
+                5M:{smartExit.atrSummary.m5Atr} · 15M:{smartExit.atrSummary.m15Atr} · 1H:{smartExit.atrSummary.h1Atr}
               </div>
             </div>
             <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
@@ -654,10 +654,11 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2 text-xs">
             {(report?.aiReasoning ?? [
               `1. Decision: ${tradeDecision}`,
-              `2. 1H Macro: ${analysis.H1?.summary ?? 'Pending'}`,
-              `3. 30M Structure: ${analysis.M30?.summary ?? 'Pending'}`,
-              `4. 15M Setup: ${analysis.M15?.summary ?? 'Pending'}`,
-              `5. 5M Entry: ${analysis.M5?.summary ?? 'Pending'}`,
+              `2. D1 Macro: ${analysis.D1?.summary ?? 'Pending'}`,
+              `3. H4 Swing: ${analysis.H4?.summary ?? 'Pending'}`,
+              `4. H1 Direction: ${analysis.H1?.summary ?? 'Pending'}`,
+              `5. M15 Setup: ${analysis.M15?.summary ?? 'Pending'}`,
+              `6. M5 Entry: ${analysis.M5?.summary ?? 'Pending'}`,
             ]).map((line, i) => (
               <div
                 key={i}

@@ -123,21 +123,13 @@ const ApiManagementWorkspace = lazy(() =>
 
 const NAV_ITEMS: { id: WorkspaceId; label: string; icon: React.FC<{ className?: string }> }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-  { id: 'xauusd-intelligence', label: 'XAUUSD AI', icon: Coins },
-  { id: 'chart-analyzer', label: 'TradingView Charts', icon: ChartIcon },
-  { id: 'mtf-analysis', label: '5-TF Top-Down SMC (1D→5M)', icon: Layers },
+  { id: 'mtf-analysis', label: 'Market Analysis', icon: ChartIcon },
   { id: 'live-signals', label: 'Live Signals', icon: Zap },
+  { id: 'news-signals', label: 'News & Macro', icon: Newspaper },
+  { id: 'my-trades', label: 'Performance & History', icon: BookOpen },
   { id: 'strategy-center', label: 'Strategy Center', icon: Cpu },
-  { id: 'market-scanner', label: 'Market Intelligence', icon: Radar },
-  { id: 'news-signals', label: 'News Radar', icon: Newspaper },
-  { id: 'my-trades', label: 'Trading History', icon: BookOpen },
-  { id: 'daily-report', label: 'Daily Performance', icon: Calendar },
-  { id: 'weekly-report', label: '7-Day Performance', icon: CalendarDays },
-  { id: 'performance-tracker', label: 'Strategy Performance', icon: BarChart3 },
-  { id: 'ai-workspace', label: 'AI Workspace', icon: Sparkles },
-  { id: 'terminal', label: 'Feed Terminal', icon: Terminal },
   { id: 'alerts', label: 'Alerts', icon: Bell },
-  { id: 'api-management', label: 'API & Validation', icon: KeyRound },
+  { id: 'api-management', label: 'System Diagnostics', icon: KeyRound },
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
@@ -643,6 +635,91 @@ export default function App() {
             <LanguageProvider language={language} setLanguage={handleSetLanguage}>
               <div key={activeTab} className="zodice-page-enter">
                 <Suspense fallback={<GalaxyLoader compact message={i18n.loadingWorkspace} />}>
+                {/* Sub-tabs for consolidated Market Analysis */}
+                {(activeTab === 'mtf-analysis' || activeTab === 'chart-analyzer' || activeTab === 'smc-analysis' || activeTab === 'desk-chart' || activeTab === 'indicators' || activeTab === 'ai-workspace') && (
+                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                    {([
+                      ['mtf-analysis', 'SMC Chart & Top-Down'],
+                      ['chart-analyzer', 'Full Chart Analyzer'],
+                      ['indicators', 'Structure & Indicators'],
+                      ['ai-workspace', 'AI Reasoning'],
+                    ] as [WorkspaceId, string][]).map(([id, label]) => (
+                      <button
+                        key={id}
+                        onClick={() => setActiveTab(id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Sub-tabs for consolidated News & Macro */}
+                {(activeTab === 'news-signals' || activeTab === 'macro-radar' || activeTab === 'market-sessions' || activeTab === 'market-scanner') && (
+                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                    {([
+                      ['news-signals', 'News Radar & Calendar'],
+                      ['macro-radar', 'Macro Intelligence'],
+                      ['market-sessions', 'Sessions'],
+                      ['market-scanner', 'Market Intelligence'],
+                    ] as [WorkspaceId, string][]).map(([id, label]) => (
+                      <button
+                        key={id}
+                        onClick={() => setActiveTab(id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Sub-tabs for consolidated Performance & History */}
+                {(activeTab === 'my-trades' || activeTab === 'daily-report' || activeTab === 'weekly-report' || activeTab === 'performance-tracker') && (
+                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                    {([
+                      ['my-trades', 'Trading History'],
+                      ['daily-report', 'Daily Performance'],
+                      ['weekly-report', '7-Day Performance'],
+                      ['performance-tracker', 'Strategy Performance'],
+                    ] as [WorkspaceId, string][]).map(([id, label]) => (
+                      <button
+                        key={id}
+                        onClick={() => setActiveTab(id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* Sub-tabs for consolidated System Diagnostics */}
+                {(activeTab === 'api-management' || activeTab === 'terminal') && (
+                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                    {([
+                      ['api-management', 'API & Validation Status'],
+                      ['terminal', 'Feed & WebSocket Terminal'],
+                    ] as [WorkspaceId, string][]).map(([id, label]) => (
+                      <button
+                        key={id}
+                        onClick={() => setActiveTab(id)}
+                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
+                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        }`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 {(activeTab === 'overview' || activeTab === 'xauusd-intelligence') && (
                   <OverviewWorkspace
                     overview={overview}

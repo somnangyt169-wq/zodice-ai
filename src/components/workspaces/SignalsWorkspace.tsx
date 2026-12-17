@@ -407,6 +407,52 @@ export const SignalsWorkspace: React.FC<Props> = ({
             </div>
           )}
 
+          {/* Signal Lifecycle & Expiration Countdown */}
+          {latestSignal && (
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-5 rounded-lg bg-terminal/80 p-2.5 border border-borderSubtle/70 text-[11px] font-mono">
+              <div>
+                <div className="text-[10px] text-slate-500">CREATED</div>
+                <div className="text-slate-200">{formatDateTime(latestSignal.createdAt)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">VALID UNTIL</div>
+                <div className="text-slate-200">{formatDateTime(latestSignal.expiresAt)}</div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">REMAINING</div>
+                <div className={latestSignal.expiresAt > Date.now() ? 'text-cyan-300 font-bold' : 'text-bear-bright font-bold'}>
+                  {latestSignal.expiresAt > Date.now()
+                    ? `${Math.max(1, Math.ceil((latestSignal.expiresAt - Date.now()) / 60000))}m left`
+                    : 'EXPIRED'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">INVALIDATION</div>
+                <div className="text-gold-bright">
+                  {latestSignal.invalidationLevel > 0
+                    ? `$${latestSignal.invalidationLevel.toFixed(2)}`
+                    : latestSignal.stopLoss > 0
+                      ? `$${latestSignal.stopLoss.toFixed(2)}`
+                      : 'Structure-based'}
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] text-slate-500">STATUS / REASON</div>
+                <div
+                  className="text-slate-300 truncate"
+                  title={latestSignal.invalidationReason || latestSignal.rejectionReasons?.[0] || latestSignal.status}
+                >
+                  {latestSignal.status}
+                  {latestSignal.invalidationReason
+                    ? ` · ${latestSignal.invalidationReason}`
+                    : latestSignal.rejectionReasons?.[0]
+                      ? ` · ${latestSignal.rejectionReasons[0]}`
+                      : ''}
+                </div>
+              </div>
+            </div>
+          )}
+
           {/* 12-Model Setup Scanner: Confirmed / Watchlist Candidates / Rejected */}
           {zodiceSummary?.setupScanner && zodiceSummary.setupScanner.totalDetected > 0 && (
             <div className="rounded-lg bg-terminal/75 p-3 border border-borderSubtle/70 space-y-2 text-[11px]">
