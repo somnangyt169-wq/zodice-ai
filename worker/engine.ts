@@ -486,7 +486,17 @@ export class ZodiceEngine extends DurableObject<Env> {
         sourceUsed = 'TradingView Economic Calendar (US)';
         providerErr = null;
         this.apiRegistry.markSuccess('tv_calendar', 140, 'REALTIME');
-        const normWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ' ').trim().split(/\s+/).filter((w) => w.length >= 3);
+        const normWords = (s: string) =>
+          s
+            .toLowerCase()
+            .replace(/\bm\/m\b/g, 'mom')
+            .replace(/\by\/y\b/g, 'yoy')
+            .replace(/\bq\/q\b/g, 'qoq')
+            .replace(/unemployment claims/g, 'initial jobless claims')
+            .replace(/[^a-z0-9]/g, ' ')
+            .trim()
+            .split(/\s+/)
+            .filter((w) => w.length >= 3);
         for (const incoming of tvRes.events) {
           // Match by exact ID OR by overlapping title words within +-45 minutes (merges TV actuals into existing FF events)
           let matchKey = mergedMap.has(incoming.id) ? incoming.id : null;
@@ -624,7 +634,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       const finalEvents = Array.from(mergedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
       this.events = finalEvents;
       if (gotFresh && finalEvents.length > 0) {
-        await this.d1.saveEconomicEvents(finalEvents.slice(0, 200));
+        try {
+          await this.d1.saveEconomicEvents(finalEvents.slice(0, 150));
+        } catch (dbErr) {
+          console.error('saveEconomicEvents D1 error:', dbErr);
+        }
         this.newsStatus = {
           available: true,
           lastFetchAt: now,
