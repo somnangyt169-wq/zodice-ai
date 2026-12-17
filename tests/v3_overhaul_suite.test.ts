@@ -57,15 +57,15 @@ describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suit
 
     // Caching avoids repeated network fetches
     let calls = 0;
-    const first = await registry.fetchWithCache('binance_spot', 'test_cache_key', async () => {
+    const first = await registry.fetchWithCache('tv_macro_scanner', 'test_cache_key', async () => {
       calls += 1;
-      return { price: 95000 };
+      return { price: 3680 };
     }, 5000);
-    const second = await registry.fetchWithCache('binance_spot', 'test_cache_key', async () => {
+    const second = await registry.fetchWithCache('tv_macro_scanner', 'test_cache_key', async () => {
       calls += 1;
-      return { price: 95100 };
+      return { price: 3690 };
     }, 5000);
-    expect(first.ok && first.data.price).toBe(95000);
+    expect(first.ok && first.data.price).toBe(3680);
     expect(second.ok && second.cached).toBe(true);
     expect(calls).toBe(1);
 
@@ -75,15 +75,15 @@ describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suit
     expect(registry.getAllStatuses().find((s) => s.id === 'finnhub_news')?.status).toBe('UNCONFIGURED');
 
     // Public provider rate-limit 429 error classification and recovery
-    const rateLimited = await registry.fetchWithCache('binance_futures', 'test_429', async () => {
+    const rateLimited = await registry.fetchWithCache('tv_calendar', 'test_429', async () => {
       throw new Error('HTTP 429 Too Many Requests');
     });
     expect(rateLimited.ok).toBe(false);
-    expect(registry.getAllStatuses().find((s) => s.id === 'binance_futures')?.status).toBe('RATE_LIMITED');
+    expect(registry.getAllStatuses().find((s) => s.id === 'tv_calendar')?.status).toBe('RATE_LIMITED');
 
-    const recovered = await registry.fetchWithCache('binance_futures', 'test_recover', async () => ({ ok: true }));
+    const recovered = await registry.fetchWithCache('tv_calendar', 'test_recover', async () => ({ ok: true }));
     expect(recovered.ok).toBe(true);
-    expect(registry.getAllStatuses().find((s) => s.id === 'binance_futures')?.status).toBe('CONNECTED');
+    expect(registry.getAllStatuses().find((s) => s.id === 'tv_calendar')?.status).toBe('CONNECTED');
 
     delete process.env.GOLD_API_KEY;
   });

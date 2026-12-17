@@ -275,9 +275,10 @@ export async function fetchTradingViewCalendarEvents(
     const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&countries=US`;
     const res = await fetch(url, {
       headers: {
+        Accept: 'application/json',
         Origin: 'https://www.tradingview.com',
         Referer: 'https://www.tradingview.com/',
-        'User-Agent': 'Mozilla/5.0',
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
       },
     });
     if (!res.ok) {

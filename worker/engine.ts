@@ -144,6 +144,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastNews429At = 0;
   private newsRefreshPromise: Promise<ForexFactoryStatus> | null = null;
   private lastCandleHydrateAt = 0;
+  private lastMacroFetchAt = 0;
   private lastAnalysisAt = 0;
   private lastSuccessfulAnalysisAt: number | null = null;
 
@@ -263,10 +264,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       if (!currentAlarm) {
         await this.ctx.storage.setAlarm(Date.now() + 3000);
       }
-      // Run immediate initial market poll, historical candle hydration & news refresh
+      // Run immediate initial market poll, historical candle hydration, news & macro providers
       await this.pollMarketData();
       await this.hydrateHistoricalCandles();
       await this.refreshNews();
+      await this.refreshMacroAndProviders(true);
       this.runAnalysisCycle(false);
     } catch (err) {
       console.error('ZodiceEngine D1 init error:', err);
@@ -483,14 +485,32 @@ export class ZodiceEngine extends DurableObject<Env> {
         gotFresh = true;
         sourceUsed = 'TradingView Economic Calendar (US)';
         providerErr = null;
+        this.apiRegistry.markSuccess('tv_calendar', 140, 'REALTIME');
+        const normWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, ' ').trim().split(/\s+/).filter((w) => w.length >= 3);
         for (const incoming of tvRes.events) {
-          const prev = mergedMap.get(incoming.id);
-          if (prev) {
+          // Match by exact ID OR by overlapping title words within +-45 minutes (merges TV actuals into existing FF events)
+          let matchKey = mergedMap.has(incoming.id) ? incoming.id : null;
+          if (!matchKey) {
+            const inWords = normWords(incoming.title);
+            let bestScore = 0;
+            for (const [k, existing] of mergedMap.entries()) {
+              if (Math.abs(existing.timestamp - incoming.timestamp) > 45 * 60_000) continue;
+              const exWords = normWords(existing.title);
+              const overlap = inWords.filter((w) => exWords.includes(w)).length;
+              if (overlap > bestScore) {
+                bestScore = overlap;
+                matchKey = k;
+              }
+            }
+          }
+          if (matchKey) {
+            const prev = mergedMap.get(matchKey)!;
             const prevChanged = prev.previous && incoming.previous && prev.previous !== incoming.previous;
-            mergedMap.set(incoming.id, {
+            mergedMap.set(matchKey, {
+              ...prev,
               ...incoming,
+              id: prev.id,
               previousRevision: prevChanged ? prev.previous : prev.previousRevision ?? null,
-              // Preserve already verified actual if incoming temporarily omits it
               actual: incoming.actual ?? (prev.actualStatus === 'VERIFIED' ? prev.actual : null),
               actualStatus:
                 incoming.actualStatus === 'VERIFIED'
@@ -503,7 +523,8 @@ export class ZodiceEngine extends DurableObject<Env> {
             mergedMap.set(incoming.id, incoming);
           }
         }
-        this.apiRegistry.markSuccess('tv_market', 160, 'REALTIME');
+      } else if (tvRes.error) {
+        this.apiRegistry.markFailure('tv_calendar', tvRes.error, 'DEGRADED');
       }
 
       // 2. Secondary: ForexFactory public JSON (with 30-min 429 cooldown)
@@ -538,7 +559,7 @@ export class ZodiceEngine extends DurableObject<Env> {
                     mergedMap.set(ev.id, refreshEventStateAtClock(ev, now));
                   }
                 }
-                this.apiRegistry.markSuccess('forex_factory', 150, 'REALTIME');
+                this.apiRegistry.markSuccess('forexfactory_calendar', 150, 'REALTIME');
               }
             }
           }
@@ -619,7 +640,7 @@ export class ZodiceEngine extends DurableObject<Env> {
           errorMessage: providerErr || 'News providers temporarily unavailable',
           isStale: true,
         };
-        this.apiRegistry.markFailure('forex_factory', this.newsStatus.errorMessage || 'Unavailable', 'DEGRADED');
+        this.apiRegistry.markFailure('forexfactory_calendar', this.newsStatus.errorMessage || 'Unavailable', 'DEGRADED');
       }
       return this.getNewsStatus(now);
     };
@@ -655,6 +676,64 @@ export class ZodiceEngine extends DurableObject<Env> {
       return 'MEDIUM';
     }
     return 'LOW';
+  }
+
+  public async refreshMacroAndProviders(force = false): Promise<void> {
+    const now = Date.now();
+    if (!force && now - this.lastMacroFetchAt < 120_000) return;
+    this.lastMacroFetchAt = now;
+    const t0 = Date.now();
+    try {
+      const res = await fetch('https://scanner.tradingview.com/cfd/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          symbols: { tickers: ['TVC:DXY', 'TVC:US10Y', 'OANDA:XAGUSD'] },
+          columns: ['close', 'open', 'change'],
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as { data?: Array<{ s?: string; d?: number[] }> };
+        const rows = json.data ?? [];
+        if (rows.length > 0) {
+          this.apiRegistry.markSuccess('tv_macro_scanner', Date.now() - t0, 'REALTIME');
+          const dxy = rows.find((r) => r.s === 'TVC:DXY')?.d;
+          const us10y = rows.find((r) => r.s === 'TVC:US10Y')?.d;
+          const factors = this.macro.factors.map((f) => {
+            if (f.category === 'DXY' && dxy && dxy[0]) {
+              const chg = Number((dxy[2] ?? 0).toFixed(2));
+              return {
+                ...f,
+                value: `${dxy[0].toFixed(3)} (${chg >= 0 ? '+' : ''}${chg}%)`,
+                bias: (chg <= -0.15 ? 'BULLISH GOLD' : chg >= 0.15 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
+                source: 'TradingView (TVC:DXY)',
+                updatedAt: now,
+                isConnectedSource: true,
+              };
+            }
+            if (f.category === 'TREASURY_YIELDS' && us10y && us10y[0]) {
+              const chg = Number((us10y[2] ?? 0).toFixed(2));
+              return {
+                ...f,
+                value: `${us10y[0].toFixed(3)}% (${chg >= 0 ? '+' : ''}${chg}%)`,
+                bias: (chg <= -0.4 ? 'BULLISH GOLD' : chg >= 0.4 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
+                source: 'TradingView (TVC:US10Y)',
+                updatedAt: now,
+                isConnectedSource: true,
+              };
+            }
+            return f;
+          });
+          this.macro = { ...this.macro, factors, updatedAt: now };
+        }
+      } else {
+        this.apiRegistry.markFailure('tv_macro_scanner', `HTTP ${res.status}`, 'DEGRADED');
+      }
+    } catch (err) {
+      this.apiRegistry.markFailure('tv_macro_scanner', err instanceof Error ? err.message : 'Macro error', 'DEGRADED');
+    }
+
+    await this.multiNewsService.refresh(this.events, [], now);
   }
 
   public async pollMarketData(): Promise<boolean> {
@@ -896,6 +975,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.lastAnalysisAt = now;
       await this.hydrateHistoricalCandles(false);
       await this.refreshNews(false);
+      await this.refreshMacroAndProviders(false);
       this.runAnalysisCycle(false);
       for (const tf of ACTIVE_FIVE_TFS) {
         if (this.candles[tf].length > 0) {
@@ -1114,6 +1194,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       });
     }
     if (url.pathname === '/internal/v3') {
+      await this.refreshMacroAndProviders(false);
       return Response.json(this.getV3Bundle());
     }
     if (url.pathname === '/internal/settings' && request.method === 'PUT') {
