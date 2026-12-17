@@ -276,7 +276,11 @@ export default function App() {
   useEffect(() => {
     const envWs = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const wsUrl = envWs || `${proto}//${window.location.host}/ws`;
+    const wsUrl =
+      envWs ||
+      (window.location.hostname.endsWith('.pages.dev')
+        ? 'wss://zodice-ai.somnangyt169.workers.dev/ws'
+        : `${proto}//${window.location.host}/ws`);
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
 

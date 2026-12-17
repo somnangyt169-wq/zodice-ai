@@ -31,8 +31,10 @@ import type {
   ZodiceDecisionSummary,
 } from '../../shared/types';
 
+const WORKER_API_URL = 'https://zodice-ai.somnangyt169.workers.dev';
 const API_BASE =
-  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_URL?.replace(/\/+$/, '') || '';
+  (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_URL?.replace(/\/+$/, '') ||
+  (typeof window !== 'undefined' && window.location.hostname.endsWith('.pages.dev') ? WORKER_API_URL : '');
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
