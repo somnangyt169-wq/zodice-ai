@@ -69,6 +69,7 @@ export class TradingViewMarketService extends EventEmitter {
   private lastTick: TickData | null = null;
   private symbolSpec: SymbolSpec;
   private candles: Record<Timeframe, Candle[]> = {
+    D1: [],
     H4: [],
     H1: [],
     M30: [],
@@ -78,6 +79,7 @@ export class TradingViewMarketService extends EventEmitter {
   };
   private lastTickTime: number | null = null;
   private lastCandleTime: Record<Timeframe, number | null> = {
+    D1: null,
     H4: null,
     H1: null,
     M30: null,
@@ -86,6 +88,7 @@ export class TradingViewMarketService extends EventEmitter {
     M1: null,
   };
   private missingCandles: Record<Timeframe, number> = {
+    D1: 0,
     H4: 0,
     H1: 0,
     M30: 0,
@@ -249,6 +252,7 @@ export class TradingViewMarketService extends EventEmitter {
 
   public getIntervalMapping(): Record<Timeframe, { tvResolution: string; seconds: number; description: string }> {
     return {
+      D1: { tvResolution: TV_RESOLUTION_BY_TF.D1, seconds: 86400, description: '1 Day' },
       H4: { tvResolution: TV_RESOLUTION_BY_TF.H4, seconds: 14400, description: '4 Hours' },
       H1: { tvResolution: TV_RESOLUTION_BY_TF.H1, seconds: 3600, description: '1 Hour' },
       M30: { tvResolution: TV_RESOLUTION_BY_TF.M30, seconds: 1800, description: '30 Minutes' },
@@ -362,6 +366,7 @@ export class TradingViewMarketService extends EventEmitter {
 
     if (payload.candles) {
       const tfSec: Record<Timeframe, number> = {
+        D1: 86400,
         H4: 14400,
         H1: 3600,
         M30: 1800,
@@ -412,8 +417,10 @@ export class TradingViewMarketService extends EventEmitter {
     const tfRaw = String(body.timeframe || '').trim();
     const tfUp = tfRaw.toUpperCase();
     const tf: Timeframe | null =
-      tfUp === '240' || tfUp === '4H' || tfUp === 'H4'
-        ? 'H4'
+      tfUp === '1D' || tfUp === 'D1' || tfUp === '1DAY'
+        ? 'D1'
+        : tfUp === '240' || tfUp === '4H' || tfUp === 'H4'
+          ? 'H4'
         : tfUp === '60' || tfUp === '1H' || tfUp === 'H1'
           ? 'H1'
           : tfUp === '30' || tfUp === '30M' || tfUp === 'M30'

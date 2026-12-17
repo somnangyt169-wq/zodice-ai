@@ -58,6 +58,7 @@ export class PlatformOrchestrator extends EventEmitter {
   private lastGoldIntel: GoldIntelligenceReport | null = null;
 
   private indicators: Record<Timeframe, IndicatorSnapshot | null> = {
+    D1: null,
     H4: null,
     H1: null,
     M30: null,
@@ -66,6 +67,7 @@ export class PlatformOrchestrator extends EventEmitter {
     M1: null,
   };
   private analysis: Record<Timeframe, TimeframeAnalysis | null> = {
+    D1: null,
     H4: null,
     H1: null,
     M30: null,
@@ -263,8 +265,8 @@ export class PlatformOrchestrator extends EventEmitter {
     // Capture an atomic synchronized 6-TF + Tick snapshot so all 6 engines evaluate the same market state
     const tvStatus = this.xauFeed.getStatus();
     const tick = this.xauFeed.getTick();
-    // Reuse cached indicator/analysis for unchanged candles to keep Analyze Now instant (4-TF: 1H, 30M, 15M, 5M)
-    for (const tf of ['H1', 'M30', 'M15', 'M5'] as Timeframe[]) {
+    // Reuse cached indicator/analysis for unchanged candles to keep Analyze Now instant (5-TF: 1D, 4H, 1H, 15M, 5M)
+    for (const tf of ['D1', 'H4', 'H1', 'M15', 'M5'] as Timeframe[]) {
       this.computeTimeframe(tf, false);
     }
     const syncedAnalyses = { ...this.analysis };

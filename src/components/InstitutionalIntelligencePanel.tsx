@@ -16,10 +16,11 @@ interface Props {
 }
 
 const TF_CARD_META: { tf: Timeframe; title: string; subtitle: string }[] = [
-  { tf: 'H1', title: '1H — INSTITUTIONAL DIRECTION', subtitle: 'Major Direction & Dealing Range' },
-  { tf: 'M30', title: '30M — MARKET STRUCTURE', subtitle: 'Internal/External Structure & BOS/CHoCH' },
-  { tf: 'M15', title: '15M — SETUP INTELLIGENCE', subtitle: 'OB / FVG / IFVG & P/D Zone' },
-  { tf: 'M5', title: '5M — PRECISION ENTRY', subtitle: 'Entry Trigger & Structural SL/TP' },
+  { tf: 'D1', title: '1D — DAILY MACRO TREND', subtitle: 'Daily Bias, PDH/PDL & Swings' },
+  { tf: 'H4', title: '4H — SWING STRUCTURE', subtitle: 'Dealing Range, EQ & BSL/SSL' },
+  { tf: 'H1', title: '1H — PRIMARY SMC ANALYSIS', subtitle: 'BOS/CHoCH, OB & FVG/IFVG' },
+  { tf: 'M15', title: '15M — SETUP INTELLIGENCE', subtitle: '8 Setup Models & Invalidation' },
+  { tf: 'M5', title: '5M — PRECISION ENTRY', subtitle: 'Entry Trigger & SL/TP Validation' },
 ];
 
 export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) => {
@@ -79,7 +80,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           <div className="flex items-center gap-2">
             <Layers className="h-4 w-4 text-gold" />
             <span className="text-xs font-black tracking-wider text-gold uppercase">
-              Four-Timeframe SMC Hierarchy (1H · 30M · 15M · 5M)
+              Five-Timeframe Top-Down SMC Hierarchy (1D → 4H → 1H → 15M → 5M)
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
@@ -231,7 +232,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
         <div className="zodice-card p-4 lg:col-span-2 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gold">
-              <Layers className="h-4 w-4" /> Supreme 4-TF SMC Intelligence
+              <Layers className="h-4 w-4" /> Supreme 5-TF SMC Intelligence
             </span>
             <div className="flex items-center gap-2">
               <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 text-[10px] font-mono text-slate-300">
@@ -274,7 +275,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
               </div>
             </div>
             <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/70">
-              <div className="text-slate-500">4-TF ALIGNMENT</div>
+              <div className="text-slate-500">5-TF ALIGNMENT</div>
               <div className="mt-0.5 font-bold text-slate-100 truncate">
                 {zodiceSummary?.alignmentStatus ?? zodiceSummary?.marketRegime ?? 'PENDING'}
               </div>

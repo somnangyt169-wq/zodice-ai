@@ -15,6 +15,7 @@ interface Props {
 const AUTO_ANALYZE_INTERVAL_SEC = 30;
 
 const TF_LABELS: Record<Timeframe, string> = {
+  D1: '1D',
   H4: '4H',
   H1: '1H',
   M30: '30M',
@@ -24,8 +25,9 @@ const TF_LABELS: Record<Timeframe, string> = {
 };
 
 const TF_ROLES: Record<Timeframe, string> = {
-  H4: 'MACRO TREND · HTF 4H',
-  H1: 'MAIN DIRECTION · 1H',
+  D1: 'DAILY MACRO · 1D',
+  H4: 'SWING STRUCTURE · 4H',
+  H1: 'PRIMARY SMC · 1H',
   M30: 'STRUCTURE CONFIRM · 30M',
   M15: 'SETUP TRIGGER · 15M',
   M5: 'ENTRY CONFIRMATION · 5M',
@@ -194,11 +196,11 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             className="w-full zodice-btn-gold py-3 px-4 text-xs uppercase tracking-wider"
           >
             <Zap className={`h-4 w-4 ${analyzing ? 'animate-pulse' : ''}`} />
-            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1H · 30M · 15M · 5M)
+            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1D · 4H · 1H · 15M · 5M)
           </button>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/20 bg-terminal/85 px-3.5 py-2 text-[11px]">
             <span className="text-slate-400">
-              <strong className="text-cyan-300">ZODICE SMC ENGINE</strong> · Scans 1H / 30M / 15M / 5M TradingView feeds · Strict 1:2 / 1:3 R:R.
+              <strong className="text-cyan-300">ZODICE SMC ENGINE</strong> · Scans 1D → 4H → 1H → 15M → 5M TradingView feeds · Min 1:1.5 R:R.
             </span>
             <button
               onClick={() => setAutoAnalyze((v) => !v)}
@@ -249,7 +251,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             )}
             <span className="text-base font-extrabold text-white tracking-wide">XAUUSD</span>
             <div className="flex items-center gap-1 rounded-lg bg-terminal p-1 border border-borderSubtle">
-              {(['H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((tf) => {
+              {(['D1', 'H4', 'H1', 'M15', 'M5'] as Timeframe[]).map((tf) => {
                 const active = selectedTf === tf;
                 return (
                   <button
@@ -360,7 +362,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                       : 'border-bull/40 bg-bull/10 text-bull-bright';
             return (
               <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${regimeBadgeClass}`}>
-                ZODICE SMC 1H·30M·15M·5M · {displayRegime}
+                ZODICE SMC 1D·4H·1H·15M·5M · {displayRegime}
               </span>
             );
           })()}

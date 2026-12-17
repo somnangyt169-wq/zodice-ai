@@ -43,8 +43,9 @@ import {
 import { WORKER_DEFAULT_PREFERENCES, WorkerD1Database, type LearningOutcomeRow } from './db.js';
 import type { Env } from './types.js';
 
-const ACTIVE_FOUR_TFS: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
+const ACTIVE_FIVE_TFS: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
 const TF_SECONDS: Record<Timeframe, number> = {
+  D1: 86400,
   H4: 14400,
   H1: 3600,
   M30: 1800,
@@ -137,16 +138,16 @@ export class ZodiceEngine extends DurableObject<Env> {
     sourceName: 'TradingView Scanner (OANDA:XAUUSD)',
     tvSymbol: 'OANDA:XAUUSD',
     lastTickTime: null,
-    lastCandleTime: { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
-    missingCandles: { H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
+    lastCandleTime: { D1: null, H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
+    missingCandles: { D1: 0, H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
     dataAgeMs: null,
     isStale: true,
     reconnectAttempts: 0,
     errorMessage: 'Connecting to live XAUUSD market feed...',
   };
-  private candles: Record<Timeframe, Candle[]> = { H4: [], H1: [], M30: [], M15: [], M5: [], M1: [] };
-  private indicators: Record<Timeframe, IndicatorSnapshot | null> = { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null };
-  private analysis: Record<Timeframe, TimeframeAnalysis | null> = { H4: null, H1: null, M30: null, M15: null, M5: null, M1: null };
+  private candles: Record<Timeframe, Candle[]> = { D1: [], H4: [], H1: [], M30: [], M15: [], M5: [], M1: [] };
+  private indicators: Record<Timeframe, IndicatorSnapshot | null> = { D1: null, H4: null, H1: null, M30: null, M15: null, M5: null, M1: null };
+  private analysis: Record<Timeframe, TimeframeAnalysis | null> = { D1: null, H4: null, H1: null, M30: null, M15: null, M5: null, M1: null };
   private zodiceSummary: ZodiceDecisionSummary | null = null;
   private latestSignal: SignalRecord | null = null;
   private lastGoldIntel: GoldIntelligenceReport | null = null;
@@ -190,7 +191,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (this.initialized) return;
     this.initialized = true;
     try {
-      const [prefs, sigs, evs, trs, alts, resItems, learn, logs, h1c, m30c, m15c, m5c, latestMacro] =
+      const [prefs, sigs, evs, trs, alts, resItems, learn, logs, d1c, h4c, h1c, m15c, m5c, latestMacro] =
         await Promise.all([
           this.d1.getPreferences(),
           this.d1.getSignals(250, 'XAUUSD'),
@@ -200,8 +201,9 @@ export class ZodiceEngine extends DurableObject<Env> {
           this.d1.getResearchItems(100),
           this.d1.getLearningOutcomes(100),
           this.d1.getLogs(50),
+          this.d1.getCachedCandles('D1', 250),
+          this.d1.getCachedCandles('H4', 250),
           this.d1.getCachedCandles('H1', 250),
-          this.d1.getCachedCandles('M30', 250),
           this.d1.getCachedCandles('M15', 250),
           this.d1.getCachedCandles('M5', 250),
           this.d1.getLatestMacro(),
@@ -216,8 +218,9 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.researchItems = resItems;
       this.learning = learn;
       this.logs = logs;
+      this.candles.D1 = d1c;
+      this.candles.H4 = h4c;
       this.candles.H1 = h1c;
-      this.candles.M30 = m30c;
       this.candles.M15 = m15c;
       this.candles.M5 = m5c;
       if (latestMacro) this.macro = latestMacro;
@@ -260,9 +263,9 @@ export class ZodiceEngine extends DurableObject<Env> {
       errorMessage: null,
     };
 
-    // Update live forming candle across active 4 TFs
+    // Update live forming candle across active 5 TFs
     const secNow = Math.floor(tick.time / 1000);
-    for (const tf of ACTIVE_FOUR_TFS) {
+    for (const tf of ACTIVE_FIVE_TFS) {
       const tfSec = TF_SECONDS[tf];
       const barTime = Math.floor(secNow / tfSec) * tfSec;
       const list = this.candles[tf];
@@ -380,7 +383,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   }
 
   public runAnalysisCycle(forceSignalSave = false): SystemOverviewPayloadLike {
-    for (const tf of ACTIVE_FOUR_TFS) {
+    for (const tf of ACTIVE_FIVE_TFS) {
       const list = this.candles[tf];
       if (list.length >= 25) {
         const ind = this.indicatorEngine.compute(tf, list, this.preferences.indicators);
@@ -495,7 +498,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     await this.pollMarketData();
     this.runAnalysisCycle(false);
     // Persist candles periodically
-    for (const tf of ACTIVE_FOUR_TFS) {
+    for (const tf of ACTIVE_FIVE_TFS) {
       if (this.candles[tf].length > 0) {
         this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf]));
       }
@@ -522,9 +525,9 @@ export class ZodiceEngine extends DurableObject<Env> {
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
 
-      // Immediately send overview + active 4-TF candles on connect
+      // Immediately send overview + active 5-TF candles on connect
       server.send(JSON.stringify({ type: 'overview', payload: this.buildOverview(), ts: Date.now() }));
-      for (const tf of ACTIVE_FOUR_TFS) {
+      for (const tf of ACTIVE_FIVE_TFS) {
         if (this.candles[tf].length > 0) {
           server.send(
             JSON.stringify({
@@ -572,7 +575,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         candles?: Partial<Record<Timeframe, Candle[]>>;
       };
       if (body.candles) {
-        for (const tf of ACTIVE_FOUR_TFS) {
+        for (const tf of ACTIVE_FIVE_TFS) {
           const arr = body.candles[tf];
           if (arr && arr.length > 0) {
             this.candles[tf] = arr.slice(-300);
@@ -622,8 +625,9 @@ export class ZodiceEngine extends DurableObject<Env> {
         }
         return Array.from(map.values()).sort((a, b) => a.time - b.time);
       };
+      this.candles.D1 = bucket(86400);
+      this.candles.H4 = bucket(14400);
       this.candles.H1 = bucket(3600);
-      this.candles.M30 = bucket(1800);
       this.candles.M15 = bucket(900);
       this.candles.M5 = m5;
       const last = m5[m5.length - 1];

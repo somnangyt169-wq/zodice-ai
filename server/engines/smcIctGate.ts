@@ -10,7 +10,7 @@ import type {
 import { analyzeSmcModule } from './smcEngine.js';
 import { analyzeIctModule } from './ictEngine.js';
 
-const THREE_TFS: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
+const THREE_TFS: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
 
 /**
  * Core SMC + ICT Confluence Gate (1H / 15M / 5M).

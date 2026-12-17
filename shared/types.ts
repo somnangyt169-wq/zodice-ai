@@ -2,15 +2,15 @@ export type MarketSymbol = 'XAUUSD';
 
 export type AppLanguage = 'en' | 'km';
 
-export type Timeframe = 'H4' | 'H1' | 'M30' | 'M15' | 'M5' | 'M1';
+export type Timeframe = 'D1' | 'H4' | 'H1' | 'M30' | 'M15' | 'M5' | 'M1';
 
-export const ALL_TIMEFRAMES: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
+export const ALL_TIMEFRAMES: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
 
-export const ACTIVE_THREE_TIMEFRAMES: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
+export const ACTIVE_THREE_TIMEFRAMES: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
 
-export const ACTIVE_FIVE_TIMEFRAMES: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
+export const ACTIVE_FIVE_TIMEFRAMES: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
 
-export const ACTIVE_FOUR_TIMEFRAMES: Timeframe[] = ['H1', 'M30', 'M15', 'M5'];
+export const ACTIVE_FOUR_TIMEFRAMES: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
 
 export interface SmcDetectionItem {
   key: string;
@@ -88,6 +88,7 @@ export interface SmcIctReport {
 }
 
 export const TV_RESOLUTION_BY_TF: Record<Timeframe, string> = {
+  D1: '1D',
   H4: '240',
   H1: '60',
   M30: '30',

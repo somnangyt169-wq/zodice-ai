@@ -141,6 +141,7 @@ export class BacktestEngine {
       if (sliceH1.length < 18 || sliceM30.length < 18 || sliceM15.length < 20) continue;
 
       const indMap = {
+        D1: null,
         H4: sliceH4.length >= 15 ? indEngine.compute('H4', sliceH4, prefs.indicators) : null,
         H1: indEngine.compute('H1', sliceH1, prefs.indicators),
         M30: indEngine.compute('M30', sliceM30, prefs.indicators),
@@ -150,6 +151,7 @@ export class BacktestEngine {
       };
 
       const anaMap = {
+        D1: null,
         H4: sliceH4.length >= 15 ? chartEngine.analyze('H4', sliceH4, indMap.H4) : null,
         H1: chartEngine.analyze('H1', sliceH1, indMap.H1),
         M30: chartEngine.analyze('M30', sliceM30, indMap.M30),
@@ -166,6 +168,7 @@ export class BacktestEngine {
         feedStatus: 'LIVE',
         lastTickTime: bar.time * 1000,
         lastCandleTime: {
+          D1: bar.time * 1000,
           H4: bar.time * 1000,
           H1: bar.time * 1000,
           M30: bar.time * 1000,
@@ -173,7 +176,7 @@ export class BacktestEngine {
           M5: bar.time * 1000,
           M1: bar.time * 1000,
         },
-        missingCandles: { H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
+        missingCandles: { D1: 0, H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
         reconnectAttempts: 0,
         errorMessage: null,
         isStale: false,

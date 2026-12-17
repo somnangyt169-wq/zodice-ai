@@ -26,7 +26,7 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   tradingViewXauSymbol: 'OANDA:XAUUSD',
   tradingViewBtcSymbol: 'BINANCE:BTCUSDT',
   maxSpreadPoints: 55,
-  minRiskReward: 2.0,
+  minRiskReward: 1.5,
   signalExpirationMinutes: 120,
   telegramEnabled: false,
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',

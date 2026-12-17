@@ -10,7 +10,7 @@
     "xauusd-intelligence": "XAUUSD AI",
     "market-scanner": "Market Intelligence",
     "live-signals": "Live Signals",
-    "mtf-analysis": "4-Timeframe SMC (1H/30M/15M/5M)",
+    "mtf-analysis": "5-TF Top-Down SMC (1D→5M)",
     "smc-analysis": "Smart Money SMC",
     "strategy-center": "Strategy Center",
     "news-signals": "News Radar",
@@ -80,7 +80,8 @@
     "sourceTradingViewOnly": "TradingView ONLY Data Source"
   },
   "timeframes": {
-    "H4": { "title": "4H", "role": "Macro Trend" },
+    "D1": { "title": "1D", "role": "Daily Macro Trend" },
+    "H4": { "title": "4H", "role": "Swing Structure" },
     "H1": { "title": "1H", "role": "Main Direction" },
     "M30": { "title": "30M", "role": "Market Structure" },
     "M15": { "title": "15M", "role": "Setup Analysis" },

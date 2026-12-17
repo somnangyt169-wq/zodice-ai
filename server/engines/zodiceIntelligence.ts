@@ -810,11 +810,11 @@ export class ZodiceIntelligenceEngine {
     riskReport.netRr1 = netRr1;
     riskWarnings.push(...riskReport.warnings);
 
-    const effectiveMinRr = Math.max(2.0, preferences.minRiskReward || 2.0);
+    const effectiveMinRr = Math.max(1.5, preferences.minRiskReward || 1.5);
     if (!riskReport.approved || !smartExitReport.validationPassed || netRr1 < effectiveMinRr) {
       if (!smartExitReport.validationPassed || netRr1 < effectiveMinRr) {
         rejectionReasons.push(
-          `Net R:R (${netRr1}R after $${(smartExitReport.totalExecutionCostUnits ?? tick.spread).toFixed(2)} cost, gross ${rr1}R) below strict minimum (1:${effectiveMinRr}).`
+          `Net R:R (${netRr1}R after $${(smartExitReport.totalExecutionCostUnits ?? tick.spread).toFixed(2)} cost, gross ${rr1}R) below minimum (1:${effectiveMinRr}).`
         );
       }
       rejectionReasons.push(...riskReport.blockReasons);
@@ -1119,8 +1119,8 @@ export class ZodiceIntelligenceEngine {
       confidenceScore: confidenceBreakdown.total,
       evidenceScore: confidenceBreakdown.total,
       confidenceBreakdown,
-      fourTfConfirmation: { H4: h4Dir, H1: h1Dir, M30: m30Dir, M15: m15Dir, M5: m5Dir, M1: m1Dir },
-      sixTfConfirmation: { H4: h4Dir, H1: h1Dir, M30: m30Dir, M15: m15Dir, M5: m5Dir, M1: m1Dir },
+      fourTfConfirmation: { D1: evaluatedTfs.d1Dir, H4: h4Dir, H1: h1Dir, M30: m30Dir, M15: m15Dir, M5: m5Dir, M1: m1Dir },
+      sixTfConfirmation: { D1: evaluatedTfs.d1Dir, H4: h4Dir, H1: h1Dir, M30: m30Dir, M15: m15Dir, M5: m5Dir, M1: m1Dir },
       supportingTimeframes,
       entryQualityPassed: true,
       rejectionReasons: [],
@@ -1214,7 +1214,7 @@ export class ZodiceIntelligenceEngine {
       tradeDecision,
       marketDirection: candidateDecision === 'BUY' ? 'BULLISH' : candidateDecision === 'SELL' ? 'BEARISH' : 'NEUTRAL',
       hybridEngineStatus: {
-        coreEngine: 'ACTIVE (1H · 30M · 15M · 5M SMC Only)',
+        coreEngine: 'ACTIVE (1D → 4H → 1H → 15M → 5M SMC)',
         aiReasoning: input.aiReasoningConfigured ? 'Connected' : 'Disabled',
         newsIntelligence: input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
         signalValidation: 'Passed',
@@ -1225,7 +1225,8 @@ export class ZodiceIntelligenceEngine {
       alignmentScorePct,
       qualityGrade,
       timeframeStates: {
-        H4: { role: 'Macro Trend', trend: h4?.trend ?? 'UNKNOWN', bias: h4Dir, timeframeState: modules.H4.timeframeState, summary: h4?.summary ?? '4H Unavailable' },
+        D1: { role: 'Daily Macro Trend', trend: analyses.D1?.trend ?? 'UNKNOWN', bias: evaluatedTfs.d1Dir, timeframeState: modules.D1.timeframeState, summary: analyses.D1?.summary ?? '1D Unavailable' },
+        H4: { role: 'Swing Structure', trend: h4?.trend ?? 'UNKNOWN', bias: h4Dir, timeframeState: modules.H4.timeframeState, summary: h4?.summary ?? '4H Unavailable' },
         H1: { role: 'Primary Direction', trend: h1.trend, bias: h1Dir, timeframeState: modules.H1.timeframeState, summary: h1.summary },
         M30: { role: 'Removed', trend: m30?.trend ?? 'UNKNOWN', bias: m30Dir, timeframeState: modules.M30.timeframeState, summary: m30?.summary ?? '4-TF Mode (1H/15M/5M/1M)' },
         M15: { role: 'Setup Detection', trend: m15.trend, bias: m15Dir, timeframeState: modules.M15.timeframeState, summary: m15.summary },
@@ -1788,6 +1789,7 @@ export class ZodiceIntelligenceEngine {
       evidenceScore: emptyConf.total,
       confidenceBreakdown: emptyConf,
       fourTfConfirmation: {
+        D1: params.modules.D1.direction,
         H4: params.modules.H4.direction,
         H1: params.modules.H1.direction,
         M30: params.modules.M30.direction,
@@ -1796,6 +1798,7 @@ export class ZodiceIntelligenceEngine {
         M1: params.modules.M1.direction,
       },
       sixTfConfirmation: {
+        D1: params.modules.D1.direction,
         H4: params.modules.H4.direction,
         H1: params.modules.H1.direction,
         M30: params.modules.M30.direction,
@@ -1945,7 +1948,7 @@ export class ZodiceIntelligenceEngine {
         coreEngine:
           waitAnalysisMode === 'DATA UNAVAILABLE'
             ? 'PAUSED (DATA UNAVAILABLE)'
-            : 'ACTIVE (1H · 30M · 15M · 5M SMC Only)',
+            : 'ACTIVE (1D → 4H → 1H → 15M → 5M SMC)',
         aiReasoning: params.input.aiReasoningConfigured ? 'Connected' : 'Disabled',
         newsIntelligence: params.input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
         signalValidation: params.tradeDecision === 'NO TRADE' ? 'Rejected' : 'Waiting',
@@ -1961,8 +1964,15 @@ export class ZodiceIntelligenceEngine {
       alignmentScorePct,
       qualityGrade: 'NO TRADE',
       timeframeStates: {
+        D1: {
+          role: 'Daily Macro Trend',
+          trend: analyses.D1?.trend ?? 'UNKNOWN',
+          bias: params.modules.D1.direction,
+          timeframeState: params.modules.D1.timeframeState,
+          summary: analyses.D1?.summary ?? 'Unavailable',
+        },
         H4: {
-          role: 'Macro Trend',
+          role: 'Swing Structure',
           trend: analyses.H4?.trend ?? 'UNKNOWN',
           bias: params.modules.H4.direction,
           timeframeState: params.modules.H4.timeframeState,

@@ -12,6 +12,7 @@ import type {
 import { ACTIVE_FIVE_TIMEFRAMES } from '../../shared/types.js';
 
 export interface EvaluatedTimeframeModules {
+  d1Dir: SignalDecision;
   h4Dir: SignalDecision;
   h1Dir: SignalDecision;
   m30Dir: SignalDecision;
@@ -29,6 +30,7 @@ export interface EvaluatedTimeframeModules {
 }
 
 const TF_DISPLAY_LABEL: Record<Timeframe, string> = {
+  D1: '1D',
   H4: '4H',
   H1: '1H',
   M30: '30M',
@@ -156,12 +158,49 @@ export class TimeframeModulesEngine {
     spreadPoints = 25,
     maxSpreadPoints = 55
   ): EvaluatedTimeframeModules {
+    const d1 = analyses.D1;
     const h4 = analyses.H4;
     const h1 = analyses.H1;
     const m30 = analyses.M30;
     const m15 = analyses.M15;
     const m5 = analyses.M5;
     const m1 = analyses.M1;
+
+    // 0. 1D — DAILY MACRO TREND ENGINE (Soft Macro Bias Filter)
+    const d1Dir = dirOf(d1);
+    const d1Label = !d1
+      ? 'WAIT'
+      : d1.trend === 'RANGING'
+        ? 'RANGING'
+        : d1Dir === 'BUY'
+          ? 'UPTREND'
+          : d1Dir === 'SELL'
+            ? 'DOWNTREND'
+            : 'WAIT';
+    const d1SR = extractSupportResistance(d1);
+    const d1Ev = collectEvidence(d1, indicators.D1);
+    const d1Module: TimeframeModuleOutput = {
+      timeframe: 'D1',
+      role: 'MACRO TREND',
+      outputLabel: d1Label,
+      timeframeState: classifyTfState(d1, indicators.D1, d1Dir),
+      direction: d1Dir,
+      trendStrength: strengthLabel(indicators.D1, d1),
+      marketStructure: structLabel(d1),
+      currentPrice: d1?.lastCandleClose ?? livePrice,
+      confirmationStatus: d1 && d1Label !== 'WAIT' ? 'CONFIRMED' : d1 ? 'PENDING' : 'UNAVAILABLE',
+      dataFreshness: d1?.dataFreshness ?? 'UNAVAILABLE',
+      lastCandleUpdate: d1?.lastCandleTime ?? null,
+      supportLevel: d1SR.supportLevel,
+      resistanceLevel: d1SR.resistanceLevel,
+      bullishEvidence: d1Ev.bullishEvidence,
+      bearishEvidence: d1Ev.bearishEvidence,
+      evidence: d1Dir === 'BUY' ? d1Ev.bullishEvidence : d1Dir === 'SELL' ? d1Ev.bearishEvidence : [],
+      confidence: d1 ? (d1.trendIntelligence?.strengthScore ?? (d1Dir === 'WAIT' ? 45 : 78)) : 0,
+      details: d1
+        ? `1D Macro ${d1Label} · PDH/PDL & Major Swings · Liq: ${d1.liquidityIntelligence?.condition ?? 'N/A'}`
+        : '1D daily macro candles pending (soft macro bias)',
+    };
 
     // 1. 4H — MACRO TREND INTELLIGENCE (strategic context, never automatic entry)
     const h4Dir = dirOf(h4);
@@ -477,6 +516,7 @@ export class TimeframeModulesEngine {
     };
 
     return {
+      d1Dir,
       h4Dir,
       h1Dir,
       m30Dir,
@@ -491,6 +531,7 @@ export class TimeframeModulesEngine {
       m1HasPrecisionTrigger,
       m1ExecutionRisk,
       modules: {
+        D1: d1Module,
         H4: h4Module,
         H1: h1Module,
         M30: m30Module,

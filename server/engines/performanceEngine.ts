@@ -363,6 +363,7 @@ export class PerformanceEngine {
           : 0,
       latestClosed,
       byTimeframe: {
+        D1: { total: resolved.length, wins: wins.length, accuracy: winRate },
         H4: { total: resolved.length, wins: wins.length, accuracy: winRate },
         H1: { total: resolved.length, wins: wins.length, accuracy: winRate },
         M30: { total: resolved.length, wins: wins.length, accuracy: winRate },
@@ -383,8 +384,9 @@ export class PerformanceEngine {
     marketFilter: 'ALL' | MarketSymbol = 'ALL'
   ): TimeframePerformanceReport {
     const tfLabels: Record<Timeframe, string> = {
-      H4: '4H Macro',
-      H1: '1H Direction',
+      D1: '1D Daily Macro',
+      H4: '4H Swing Structure',
+      H1: '1H Primary SMC',
       M30: '30M Structure',
       M15: '15M Setup',
       M5: '5M Entry',

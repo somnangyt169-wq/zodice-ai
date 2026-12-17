@@ -123,6 +123,7 @@ export class ChartAnalyzerEngine {
         M30: 0.0075,
         H1: 0.0095,
         H4: 0.015,
+        D1: 0.024,
       };
       const highByTf: Record<Timeframe, number> = {
         M1: 0.001,
@@ -131,6 +132,7 @@ export class ChartAnalyzerEngine {
         M30: 0.0038,
         H1: 0.005,
         H4: 0.0085,
+        D1: 0.014,
       };
       const lowByTf: Record<Timeframe, number> = {
         M1: 0.00025,
@@ -139,6 +141,7 @@ export class ChartAnalyzerEngine {
         M30: 0.0009,
         H1: 0.0012,
         H4: 0.002,
+        D1: 0.0035,
       };
       if (atrRatio > extremeByTf[timeframe]) volatility = 'EXTREME';
       else if (atrRatio > highByTf[timeframe]) volatility = 'HIGH';

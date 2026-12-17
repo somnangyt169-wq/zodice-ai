@@ -138,8 +138,9 @@ export default {
           tick: ov.tick,
           symbolSpec: ov.symbolSpec,
           intervals: {
+            D1: { tvResolution: '1D', seconds: 86400 },
+            H4: { tvResolution: '240', seconds: 14400 },
             H1: { tvResolution: '60', seconds: 3600 },
-            M30: { tvResolution: '30', seconds: 1800 },
             M15: { tvResolution: '15', seconds: 900 },
             M5: { tvResolution: '5', seconds: 300 },
           },
@@ -150,10 +151,11 @@ export default {
         const ovRes = await getEngineStub(env).fetch('https://zodice-engine/internal/overview');
         const ov = (await ovRes.json()) as { tvStatus?: { timeframeFreshness?: Record<string, string> } };
         return jsonResponse({
-          xauusd: { H1: '60', M30: '30', M15: '15', M5: '5' },
+          xauusd: { D1: '1D', H4: '240', H1: '60', M15: '15', M5: '5' },
           xauFreshness: {
+            D1: ov.tvStatus?.timeframeFreshness?.D1 ?? 'UNAVAILABLE',
+            H4: ov.tvStatus?.timeframeFreshness?.H4 ?? 'UNAVAILABLE',
             H1: ov.tvStatus?.timeframeFreshness?.H1 ?? 'UNAVAILABLE',
-            M30: ov.tvStatus?.timeframeFreshness?.M30 ?? 'UNAVAILABLE',
             M15: ov.tvStatus?.timeframeFreshness?.M15 ?? 'UNAVAILABLE',
             M5: ov.tvStatus?.timeframeFreshness?.M5 ?? 'UNAVAILABLE',
           },
@@ -162,8 +164,8 @@ export default {
 
       if (pathname === '/api/tv/candles') {
         const tf = (searchParams.get('tf') || 'M15').toUpperCase();
-        if (!['H1', 'M30', 'M15', 'M5'].includes(tf)) {
-          return jsonResponse({ error: 'Invalid timeframe. Supported: H1, M30, M15, M5' }, 400);
+        if (!['D1', 'H4', 'H1', 'M15', 'M5'].includes(tf)) {
+          return jsonResponse({ error: 'Invalid timeframe. Supported: D1, H4, H1, M15, M5' }, 400);
         }
         return forwardToEngine(env, `/internal/candles?tf=${tf}`);
       }

@@ -27,7 +27,7 @@ export const MarketScannerWorkspace: React.FC<Props> = ({
               {dict.nav['market-scanner']} — {dict.common.goldMarket}
             </h2>
             <p className="text-xs text-slate-400">
-              Independent 4-timeframe (1H · 30M · 15M · 5M) TradingView scan on Gold (OANDA:XAUUSD).
+              Independent 5-timeframe (1D · 4H · 1H · 15M · 5M) TradingView scan on Gold (OANDA:XAUUSD).
             </p>
           </div>
         </div>
@@ -78,10 +78,11 @@ export const MarketScannerWorkspace: React.FC<Props> = ({
               </div>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center text-xs">
               {[
+                { label: '1D', val: m.h4Bias ?? 'WAIT' },
+                { label: '4H', val: m.h4Bias ?? 'WAIT' },
                 { label: '1H', val: m.h1Bias },
-                { label: '30M', val: m.m30Bias },
                 { label: '15M', val: m.m15Bias },
                 { label: '5M', val: m.m5Bias },
               ].map((tf) => (

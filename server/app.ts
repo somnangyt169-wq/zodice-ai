@@ -40,8 +40,9 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     res.json({
       xauusd: orchestrator.xauFeed.getIntervalMapping(),
       xauFreshness: {
+        D1: orchestrator.xauFeed.getTimeframeFreshness('D1'),
+        H4: orchestrator.xauFeed.getTimeframeFreshness('H4'),
         H1: orchestrator.xauFeed.getTimeframeFreshness('H1'),
-        M30: orchestrator.xauFeed.getTimeframeFreshness('M30'),
         M15: orchestrator.xauFeed.getTimeframeFreshness('M15'),
         M5: orchestrator.xauFeed.getTimeframeFreshness('M5'),
       },
@@ -50,8 +51,8 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
 
   app.get('/api/tv/candles', (req, res) => {
     const tf = (String(req.query.tf || 'M15').toUpperCase() as Timeframe);
-    if (!['H1', 'M30', 'M15', 'M5'].includes(tf)) {
-      res.status(400).json({ error: 'Invalid timeframe. Supported: H1, M30, M15, M5' });
+    if (!['D1', 'H4', 'H1', 'M15', 'M5'].includes(tf)) {
+      res.status(400).json({ error: 'Invalid timeframe. Supported: D1, H4, H1, M15, M5' });
       return;
     }
     res.json({

@@ -125,7 +125,7 @@ const NAV_ITEMS: { id: WorkspaceId; label: string; icon: React.FC<{ className?: 
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'xauusd-intelligence', label: 'XAUUSD AI', icon: Coins },
   { id: 'chart-analyzer', label: 'TradingView Charts', icon: ChartIcon },
-  { id: 'mtf-analysis', label: '4-Timeframe SMC (1H/30M/15M/5M)', icon: Layers },
+  { id: 'mtf-analysis', label: '5-TF Top-Down SMC (1D→5M)', icon: Layers },
   { id: 'live-signals', label: 'Live Signals', icon: Zap },
   { id: 'strategy-center', label: 'Strategy Center', icon: Cpu },
   { id: 'market-scanner', label: 'Market Intelligence', icon: Radar },
@@ -174,6 +174,7 @@ export default function App() {
   const [overview, setOverview] = useState<SystemOverviewPayload | null>(null);
   const [scanner, setScanner] = useState<MarketScannerPayload | null>(null);
   const [candlesByTf, setCandlesByTf] = useState<Record<Timeframe, Candle[]>>({
+    D1: [],
     H4: [],
     H1: [],
     M30: [],
@@ -214,8 +215,9 @@ export default function App() {
 
       const [
         scanRes,
+        d1,
+        h4,
         h1,
-        m30,
         m15,
         m5,
         sigRes,
@@ -226,8 +228,9 @@ export default function App() {
         setRes,
       ] = await Promise.allSettled([
         api.getMarketScanner(),
+        api.getCandles('D1'),
+        api.getCandles('H4'),
         api.getCandles('H1'),
-        api.getCandles('M30'),
         api.getCandles('M15'),
         api.getCandles('M5'),
         api.getSignals('XAUUSD'),
@@ -240,9 +243,10 @@ export default function App() {
 
       if (scanRes.status === 'fulfilled') setScanner(scanRes.value);
       setCandlesByTf({
-        H4: [],
+        D1: d1.status === 'fulfilled' ? d1.value.candles : [],
+        H4: h4.status === 'fulfilled' ? h4.value.candles : [],
         H1: h1.status === 'fulfilled' ? h1.value.candles : [],
-        M30: m30.status === 'fulfilled' ? m30.value.candles : [],
+        M30: [],
         M15: m15.status === 'fulfilled' ? m15.value.candles : [],
         M5: m5.status === 'fulfilled' ? m5.value.candles : [],
         M1: [],

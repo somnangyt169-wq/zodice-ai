@@ -8,6 +8,7 @@ interface TradingViewChartProps {
 }
 
 const TF_TO_TV: Record<Timeframe, string> = {
+  D1: 'D',
   H4: '240',
   H1: '60',
   M30: '30',

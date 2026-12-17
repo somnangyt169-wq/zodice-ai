@@ -21,7 +21,7 @@ export const WORKER_DEFAULT_PREFERENCES: UserPreferences = {
   language: 'en',
   tradingViewXauSymbol: 'OANDA:XAUUSD',
   maxSpreadPoints: 55,
-  minRiskReward: 2.0,
+  minRiskReward: 1.5,
   signalExpirationMinutes: 120,
   telegramEnabled: false,
   telegramBotToken: '',
