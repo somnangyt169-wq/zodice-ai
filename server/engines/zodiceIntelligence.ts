@@ -612,7 +612,7 @@ export class ZodiceIntelligenceEngine {
       })
       .slice(-1)[0] ?? m15Obs[m15Obs.length - 1];
 
-    let entryType: EntryType = 'MARKET';
+    let entryType: EntryType = 'LIMIT';
     let entryPrice = liveEntry;
     let entryZoneLow = Number((liveEntry - atr * 0.25).toFixed(2));
     let entryZoneHigh = Number((liveEntry + atr * 0.25).toFixed(2));
@@ -633,22 +633,18 @@ export class ZodiceIntelligenceEngine {
       }
     }
 
-    // If MARKET price is genuinely overextended from 5M EMA20 (> 2.0x ATR, matching FalseSignalFilter),
-    // convert to a realistic LIMIT pullback entry (max 0.85x ATR back)
+    // If live price is overextended from 5M EMA20 (> 2.0x ATR), refine LIMIT pullback entry
     const extFromEma = m5Ind?.ema20 ? (isBuy ? liveEntry - m5Ind.ema20 : m5Ind.ema20 - liveEntry) : 0;
-    if (entryType === 'MARKET' && m5Ind?.ema20) {
-      if (extFromEma > atr * 2.0) {
-        const pullbackMid = Number(
-          (isBuy
-            ? Math.max(m5Ind.ema20, liveEntry - atr * 0.85)
-            : Math.min(m5Ind.ema20, liveEntry + atr * 0.85)
-          ).toFixed(2)
-        );
-        entryType = 'LIMIT';
-        entryPrice = pullbackMid;
-        entryZoneLow = Number((pullbackMid - atr * 0.25).toFixed(2));
-        entryZoneHigh = Number((pullbackMid + atr * 0.25).toFixed(2));
-      }
+    if (m5Ind?.ema20 && extFromEma > atr * 2.0) {
+      const pullbackMid = Number(
+        (isBuy
+          ? Math.max(m5Ind.ema20, liveEntry - atr * 0.85)
+          : Math.min(m5Ind.ema20, liveEntry + atr * 0.85)
+        ).toFixed(2)
+      );
+      entryPrice = pullbackMid;
+      entryZoneLow = Number((pullbackMid - atr * 0.25).toFixed(2));
+      entryZoneHigh = Number((pullbackMid + atr * 0.25).toFixed(2));
     }
 
     // Strict ICT Premium / Discount & 50% Equilibrium Gate (BUY Discount ONLY, SELL Premium ONLY, WAIT near EQ)
@@ -736,49 +732,25 @@ export class ZodiceIntelligenceEngine {
     // so the pending order does not immediately cancel with "TP1 reached before pending entry filled".
     const minTp1RoomFromLive = Math.max(atr * 0.9, 5.0);
     const tp1RoomFromLive = isBuy ? tp1 - liveEntry : liveEntry - tp1;
+    // Enforce LIMIT orders ONLY (Section 6: never generate MARKET orders)
     if (entryType === 'LIMIT' && tp1RoomFromLive < minTp1RoomFromLive) {
-      if (extFromEma <= atr * 2.0) {
-        entryType = 'MARKET';
-        entryPrice = liveEntry;
-        entryZoneLow = Number((liveEntry - atr * 0.25).toFixed(2));
-        entryZoneHigh = Number((liveEntry + atr * 0.25).toFixed(2));
-        finalStopLoss = Number((isBuy ? entryPrice - slBuffer : entryPrice + slBuffer).toFixed(2));
-        finalRiskUnits = Number(Math.abs(entryPrice - finalStopLoss).toFixed(2));
-        smartExitReport = this.smartTpEngine.calculate({
-          isBuy,
-          entryPrice,
-          entryZoneLow,
-          entryZoneHigh,
-          stopLoss: finalStopLoss,
-          spreadCost: tick.spread,
-          tickSize: input.symbolSpec.tickSize,
-          analyses,
-          indicators,
-          regime: regimeAssessment.regime,
-          newsRisk,
-          preferences,
-          historicalSignals,
-        });
-        tp1 = smartExitReport.tp1.price;
-      } else {
-        const reason = `Live price (${liveEntry.toFixed(2)}) is already too close to TP1 (${tp1.toFixed(2)}) for a pullback LIMIT entry @ ${entryPrice.toFixed(2)} — waiting for pullback or fresh structure.`;
-        rejectionReasons.push(reason);
-        return this.buildWaitResult({
-          input,
-          tradeDecision: 'WAIT',
-          marketRegime: 'WEAK_OR_UNSAFE',
-          marketRegimeClass: regimeAssessment.regime,
-          alignmentStatus,
-          modules,
-          conflictReport,
-          missingConfirmations: ['Pullback to entry zone before TP1 is reached'],
-          conflictingFactors,
-          riskWarnings,
-          rejectionReasons,
-          explanation: `WAIT: ${reason}`,
-          now,
-        });
-      }
+      const reason = `Live price (${liveEntry.toFixed(2)}) is already too close to TP1 (${tp1.toFixed(2)}) for a pullback LIMIT entry @ ${entryPrice.toFixed(2)} — waiting for pullback or fresh structure.`;
+      rejectionReasons.push(reason);
+      return this.buildWaitResult({
+        input,
+        tradeDecision: 'WAIT',
+        marketRegime: 'WEAK_OR_UNSAFE',
+        marketRegimeClass: regimeAssessment.regime,
+        alignmentStatus,
+        modules,
+        conflictReport,
+        missingConfirmations: ['Pullback to Discount/Premium LIMIT entry zone before TP1 is reached'],
+        conflictingFactors,
+        riskWarnings,
+        rejectionReasons,
+        explanation: `WAIT: ${reason}`,
+        now,
+      });
     }
 
     const tp2 = smartExitReport.tp2.price;
@@ -961,6 +933,12 @@ export class ZodiceIntelligenceEngine {
 
     const qualityGrade = confidenceBreakdown.qualityGrade ?? classifySignalQuality(confidenceBreakdown.total);
 
+    // Apply 10-point penalty for MEDIUM USD news within 30m (Section 9)
+    if (newsRisk === 'MEDIUM' && confidenceBreakdown.total >= 10) {
+      confidenceBreakdown.total = Math.max(0, confidenceBreakdown.total - 10);
+      riskWarnings.push('MEDIUM USD news within 30m — 10-point confidence penalty applied.');
+    }
+
     const freqMode = preferences.signalFrequencyMode ?? 'BALANCED';
     const profile =
       freqMode === 'CONSERVATIVE'
@@ -968,12 +946,12 @@ export class ZodiceIntelligenceEngine {
         : freqMode === 'ACTIVE_SCANNING'
           ? 'HIGH_ACTIVITY'
           : preferences.activityProfile ?? 'HIGH_ACTIVITY';
-    const profileBase = profile === 'STRICT' ? 85 : profile === 'BALANCED' ? 76 : 72;
+    const profileBase = profile === 'STRICT' ? 85 : 80;
     const ultraPrecision = preferences.ultraPrecisionMode !== false;
-    const baseThreshold = ultraPrecision ? profileBase : Math.min(profileBase, 70);
+    const baseThreshold = Math.max(80, profileBase);
     const newsAdjustedThreshold = newsRisk === 'HIGH' ? Math.max(baseThreshold, 85) : baseThreshold;
-    const healthBoost = dirHealth.restricted ? 6 : 0;
-    const minScoreThreshold = Math.max(baseThreshold, newsAdjustedThreshold, adaptive.requiredConfidence ?? 0) + healthBoost;
+    const healthBoost = dirHealth.restricted ? 5 : 0;
+    const minScoreThreshold = Math.max(80, newsAdjustedThreshold, adaptive.requiredConfidence ?? 0) + healthBoost;
 
     // Enforce minimum score threshold (Below threshold = WAIT / NO TRADE)
     if (confidenceBreakdown.total < minScoreThreshold) {
@@ -1091,15 +1069,11 @@ export class ZodiceIntelligenceEngine {
       id: `zod_${now}_${Math.random().toString(36).slice(2, 7)}`,
       symbol: 'XAUUSD',
       decision: candidateDecision,
-      status: entryType === 'MARKET' ? 'LIVE' : 'CONFIRMED',
+      status: 'CONFIRMED',
       livePrice: tick.bid,
       createdAt: now,
       updatedAt: now,
-      expiresAt:
-        now +
-        (entryType === 'MARKET'
-          ? 15 * 60 * 1000
-          : Math.min(preferences.signalExpirationMinutes || 60, 60) * 60 * 1000),
+      expiresAt: now + Math.min(preferences.signalExpirationMinutes || 60, 60) * 60 * 1000,
       entryType,
       entryZoneLow,
       entryZoneHigh,

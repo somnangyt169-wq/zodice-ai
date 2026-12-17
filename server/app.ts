@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import type { MarketSymbol, Timeframe, TradeSource, UserPreferences } from '../shared/types.js';
 import type { PlatformOrchestrator } from './services/orchestrator.js';
 import { routeStrategies } from './engines/strategyRouter.js';
+import { formatInstitutionalJson } from './engines/institutionalJsonFormatter.js';
 
 export function createApp(orchestrator: PlatformOrchestrator): express.Express {
   const app = express();
@@ -162,6 +163,11 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
       zodiceSummary: overview.zodiceSummary,
       signalPerformance: overview.signalPerformance,
     });
+  });
+
+  app.get('/api/signals/institutional-json', (_req, res) => {
+    const overview = orchestrator.getOverview();
+    res.json(formatInstitutionalJson(overview));
   });
 
   app.post('/api/signals/analyze', (_req, res) => {

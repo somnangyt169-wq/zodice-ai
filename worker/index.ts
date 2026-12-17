@@ -198,6 +198,10 @@ export default {
         return forwardToEngine(env, '/internal/analyze', { method: 'POST' });
       }
 
+      if (pathname === '/api/signals/institutional-json' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/institutional-json');
+      }
+
       if (pathname === '/api/scanner') {
         return forwardToEngine(env, '/internal/scanner');
       }

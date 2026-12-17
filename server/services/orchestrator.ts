@@ -348,8 +348,8 @@ export class PlatformOrchestrator extends EventEmitter {
     const executedSignals = todayValidSignals.filter((s) => ['LIVE', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'STOP LOSS HIT'].includes(s.status));
     const wins = executedSignals.filter((s) => s.status === 'TP1 HIT' || s.status === 'TP2 HIT' || s.status === 'TP3 HIT').length;
     const losses = executedSignals.filter((s) => s.status === 'STOP LOSS HIT').length;
-    const targetPerDay = 3;
-    const targetReached = todayValidSignals.length >= targetPerDay;
+    const targetPerDay = 0;
+    const targetReached = false;
     evaluation.summary.dailySignalCounter = {
       date: todayStr,
       targetPerDay,
@@ -362,9 +362,7 @@ export class PlatformOrchestrator extends EventEmitter {
       wins,
       losses,
       targetReached,
-      statusNote: targetReached
-        ? `Daily target reached (${todayValidSignals.length}/${targetPerDay} valid XAUUSD signals today).`
-        : `${todayValidSignals.length}/${targetPerDay} valid signals today — ACTIVE scanning London/NY for next OB/FVG/Sweep setup.`,
+      statusNote: `Unlimited institutional scanning (Asian/London/NY) — ${todayValidSignals.length} valid LIMIT setups today (>= 80 score & >= 1:1.5R).`,
     };
     this.zodiceSummary = evaluation.summary;
 

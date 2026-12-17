@@ -103,7 +103,6 @@ export function evaluateNewsBlackout(
   now = Date.now()
 ): NewsBlackoutAssessment {
   const beforeMin = preferences.newsBlackoutMinutesBefore ?? 30;
-  const afterMin = preferences.newsBlackoutMinutesAfter ?? 30;
 
   const highEvents = events.filter((e) => {
     if (e.impact !== 'HIGH') return false;
@@ -112,16 +111,28 @@ export function evaluateNewsBlackout(
 
   for (const ev of highEvents) {
     const diffMin = Math.round((ev.timestamp - now) / 60000);
-    if (diffMin >= -afterMin && diffMin <= beforeMin) {
-      const timingLabel = diffMin >= 0 ? `in ${diffMin}m` : `${Math.abs(diffMin)}m ago`;
-      const timingKm = diffMin >= 0 ? `ក្នុងរយៈពេល ${diffMin} នាទីទៀត` : `កន្លងផុតទៅ ${Math.abs(diffMin)} នាទីមុន`;
+    // Past event: if Actual is present it is RELEASED; if missing and >15m past it is STALE_PENDING (never block on stale past events)
+    if (diffMin < 0) {
+      if (!ev.actual && diffMin >= -15) {
+        return {
+          blackoutActive: true,
+          symbol,
+          activeEventTitle: ev.title,
+          minutesToEvent: diffMin,
+          reason: `News Hold (${symbol}): ${ev.impact} USD event "${ev.title}" released ${Math.abs(diffMin)}m ago — awaiting volatility stabilization.`,
+          reasonKm: `ផ្អាកជួញដូរ (${symbol}): ព្រឹត្តិការណ៍ ${ev.title} (${Math.abs(diffMin)} នាទីមុន) — រង់ចាំទីផ្សារស្ងប់ស្ងាត់។`,
+        };
+      }
+      continue;
+    }
+    if (diffMin <= beforeMin) {
       return {
         blackoutActive: true,
         symbol,
         activeEventTitle: ev.title,
         minutesToEvent: diffMin,
-        reason: `News Blackout (${symbol}): ${ev.impact} USD event "${ev.title}" (${timingLabel}). Avoid whipsaw spikes.`,
-        reasonKm: `ផ្អាកជួញដូរដោយសារព័ត៌មាន (${symbol}): ព្រឹត្តិការណ៍ ${ev.title} (${timingKm}) — ជៀសវាងការប្រែប្រួលខ្លាំង។`,
+        reason: `News Hold (${symbol}): ${ev.impact} USD event "${ev.title}" in ${diffMin}m (30m pre-release blackout).`,
+        reasonKm: `ផ្អាកជួញដូរ (${symbol}): ព្រឹត្តិការណ៍ ${ev.title} ក្នុងរយៈពេល ${diffMin} នាទីទៀត។`,
       };
     }
   }

@@ -31,6 +31,7 @@ import { ChartAnalyzerEngine } from '../server/engines/chartAnalyzerEngine.js';
 import { PerformanceEngine } from '../server/engines/performanceEngine.js';
 import { BacktestEngine } from '../server/engines/backtestEngine.js';
 import { ZodiceIntelligenceEngine } from '../server/engines/zodiceIntelligence.js';
+import { formatInstitutionalJson } from '../server/engines/institutionalJsonFormatter.js';
 import { GoldIntelligenceEngine } from '../server/engines/gold/goldIntelligenceEngine.js';
 import { routeStrategies } from '../server/engines/strategyRouter.js';
 import { buildMarketScannerPayload } from '../server/intelligence/marketScanner.js';
@@ -768,7 +769,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     );
     evaluation.summary.dailySignalCounter = {
       date: todayStr,
-      targetPerDay: 3,
+      targetPerDay: 0,
       signalsGenerated: todayValid.length,
       buySignals: todayValid.filter((s) => s.decision === 'BUY').length,
       sellSignals: todayValid.filter((s) => s.decision === 'SELL').length,
@@ -777,11 +778,8 @@ export class ZodiceEngine extends DurableObject<Env> {
       executedTrades: todayValid.filter((s) => ['LIVE', 'TP1 HIT', 'TP2 HIT', 'TP3 HIT', 'STOP LOSS HIT'].includes(s.status)).length,
       wins: todayValid.filter((s) => s.status === 'TP1 HIT' || s.status === 'TP2 HIT' || s.status === 'TP3 HIT').length,
       losses: todayValid.filter((s) => s.status === 'STOP LOSS HIT').length,
-      targetReached: todayValid.length >= 3,
-      statusNote:
-        todayValid.length >= 3
-          ? `Daily target reached (${todayValid.length}/3 valid XAUUSD signals today).`
-          : `${todayValid.length}/3 valid signals today — ACTIVE scanning London/NY.`,
+      targetReached: false,
+      statusNote: `Unlimited institutional scanning (Asian/London/NY) — ${todayValid.length} valid LIMIT setups today (>= 80 score & >= 1:1.5R).`,
     };
 
     this.zodiceSummary = evaluation.summary;
@@ -905,6 +903,10 @@ export class ZodiceEngine extends DurableObject<Env> {
     // Internal RPC routes called by worker/index.ts
     if (url.pathname === '/internal/overview') {
       return Response.json(this.buildOverview());
+    }
+    if (url.pathname === '/internal/institutional-json') {
+      const ov = this.buildOverview();
+      return Response.json(formatInstitutionalJson(ov as never));
     }
     if (url.pathname === '/internal/candles') {
       const tf = (url.searchParams.get('tf') || 'M15').toUpperCase() as Timeframe;

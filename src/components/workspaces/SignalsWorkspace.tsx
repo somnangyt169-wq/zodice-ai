@@ -179,8 +179,8 @@ export const SignalsWorkspace: React.FC<Props> = ({
                   <span
                     key={tfLabel}
                     className={`rounded px-2 py-0.5 border transition ${idx <= analyzeStepIdx
-                        ? 'border-bull/50 bg-bull/15 text-bull-bright'
-                        : 'border-borderSubtle bg-terminal text-slate-500'
+                      ? 'border-bull/50 bg-bull/15 text-bull-bright'
+                      : 'border-borderSubtle bg-terminal text-slate-500'
                       }`}
                   >
                     {tfLabel} {idx <= analyzeStepIdx ? '✓' : '…'}
@@ -221,10 +221,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
                   <div className="flex items-center justify-between text-[10px] font-mono">
                     <span
                       className={`rounded px-1.5 py-0.5 border ${pdZone === 'DISCOUNT'
-                          ? 'border-bull/40 bg-bull/10 text-bull-bright'
-                          : pdZone === 'PREMIUM'
-                            ? 'border-bear/40 bg-bear/10 text-bear-bright'
-                            : 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300'
+                        ? 'border-bull/40 bg-bull/10 text-bull-bright'
+                        : pdZone === 'PREMIUM'
+                          ? 'border-bear/40 bg-bear/10 text-bear-bright'
+                          : 'border-yellow-500/40 bg-yellow-500/10 text-yellow-300'
                         }`}
                     >
                       {pdZone}
@@ -258,10 +258,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 {dict.signals.status}: {latestSignal.status}
               </span>
               <span className={`rounded bg-terminal px-2.5 py-1 text-xs font-mono border ${liveFeedStatus === 'LIVE'
-                  ? 'border-bull/40 text-bull-bright'
-                  : liveFeedStatus === 'DELAYED'
-                    ? 'border-yellow-500/40 text-yellow-300'
-                    : 'border-bear/40 text-bear-bright'
+                ? 'border-bull/40 text-bull-bright'
+                : liveFeedStatus === 'DELAYED'
+                  ? 'border-yellow-500/40 text-yellow-300'
+                  : 'border-bear/40 text-bear-bright'
                 }`}>
                 TradingView: {liveFeedStatus}
               </span>
@@ -472,10 +472,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
                   <div
                     key={c.id}
                     className={`rounded border px-2.5 py-1.5 ${c.category === 'CONFIRMED'
-                        ? 'border-bull/40 bg-bull/10 text-bull-bright'
-                        : c.category === 'WATCHLIST'
-                          ? 'border-yellow-500/35 bg-yellow-500/10 text-yellow-200'
-                          : 'border-borderSubtle bg-panel text-slate-400'
+                      ? 'border-bull/40 bg-bull/10 text-bull-bright'
+                      : c.category === 'WATCHLIST'
+                        ? 'border-yellow-500/35 bg-yellow-500/10 text-yellow-200'
+                        : 'border-borderSubtle bg-panel text-slate-400'
                       }`}
                   >
                     <div className="flex items-center justify-between font-bold">
@@ -824,10 +824,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 <div className="flex flex-col items-center gap-1.5 py-1">
                   <span
                     className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1 text-xs font-black ${isBuy
-                        ? 'border-bull/50 bg-bull/15 text-bull-bright'
-                        : isSell
-                          ? 'border-bear/50 bg-bear/15 text-bear-bright'
-                          : 'border-yellow-500/40 bg-yellow-500/15 text-yellow-300'
+                      ? 'border-bull/50 bg-bull/15 text-bull-bright'
+                      : isSell
+                        ? 'border-bear/50 bg-bear/15 text-bear-bright'
+                        : 'border-yellow-500/40 bg-yellow-500/15 text-yellow-300'
                       }`}
                   >
                     ● {s.decision}
