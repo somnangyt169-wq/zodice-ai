@@ -1101,10 +1101,27 @@ export type NewsSurprise =
   | 'NEGATIVE SURPRISE'
   | 'IN LINE'
   | 'UNEXPECTED'
+  | 'NOT CALCULABLE'
   | 'UNKNOWN';
+export type ActualDataStatus =
+  | 'PENDING'
+  | 'FETCHING'
+  | 'VERIFIED'
+  | 'AWAITING_DATA'
+  | 'NOT_RELEASED'
+  | 'UNAVAILABLE'
+  | 'ERROR';
+export type NewsLean = 'BULLISH GOLD' | 'BEARISH GOLD' | 'NEUTRAL' | 'INSUFFICIENT DATA';
 export type NewsLifecycle =
   | 'WATCHING'
+  | 'PRE_RELEASE'
+  | 'RELEASED'
+  | 'AWAITING_ACTUAL'
+  | 'ACTUAL_PUBLISHED'
   | 'ANALYZING'
+  | 'LEAN_PUBLISHED'
+  | 'CONFIRMED'
+  | 'INVALIDATED'
   | 'LEAN PUBLISHED'
   | 'RELEASE'
   | 'DECISION'
@@ -1113,24 +1130,41 @@ export type NewsLifecycle =
 
 export interface EconomicEvent {
   id: string;
+  providerEventId?: string;
   title: string;
   currency: 'USD' | string;
   date: string;
   timeUtc: string;
+  timeGmt7?: string;
   timestamp: number;
+  minutesToEvent?: number;
+  sourceTimezone?: string;
   impact: NewsImpact;
   previous: string | null;
+  previousRevision?: string | null;
   forecast: string | null;
   actual: string | null;
+  unit?: string;
+  rawSurprise?: number | null;
   releaseStatus: 'UPCOMING' | 'RELEASED' | 'DELAYED' | 'UNKNOWN';
+  actualStatus?: ActualDataStatus;
   surprise: NewsSurprise;
   lifecycle: NewsLifecycle;
+  newsLean?: NewsLean;
+  newsConfidence?: number;
   usdInterpretation: string;
   goldInterpretation: string;
+  goldReactionNote?: string;
+  technicalConfirmationNote?: string;
   preReleaseAnalysis: string;
   postReleaseAnalysis: string;
   sourceUrl: string;
+  providerSource?: string;
+  sourcePublishedAt?: number | null;
   retrievedAt: number;
+  lastAttemptedAt?: number;
+  errorStatus?: string | null;
+  dataFreshness?: 'LIVE' | 'CACHED' | 'STALE' | 'ERROR';
   isManualEntry?: boolean;
 }
 

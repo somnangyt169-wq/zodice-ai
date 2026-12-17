@@ -39,6 +39,11 @@ import { SessionService } from '../server/services/sessionService.js';
 import { ApiProviderRegistry } from '../server/services/apiRegistry.js';
 import { ForexFactoryService, type ForexFactoryStatus } from '../server/services/forexFactoryService.js';
 import {
+  computeAdaptiveNewsPollIntervalMs,
+  fetchTradingViewCalendarEvents,
+  refreshEventStateAtClock,
+} from '../server/services/newsIntelligenceEngine.js';
+import {
   MultiSourceNewsService,
   evaluateNewsBlackout,
 } from '../server/services/multiSourceNewsService.js';
@@ -137,6 +142,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   };
   private lastNewsFetchAt = 0;
   private lastNews429At = 0;
+  private newsRefreshPromise: Promise<ForexFactoryStatus> | null = null;
   private lastCandleHydrateAt = 0;
   private lastAnalysisAt = 0;
   private lastSuccessfulAnalysisAt: number | null = null;
@@ -452,142 +458,176 @@ export class ZodiceEngine extends DurableObject<Env> {
   }
 
   public async refreshNews(force = false): Promise<ForexFactoryStatus> {
+    if (this.newsRefreshPromise) return this.newsRefreshPromise;
     const now = Date.now();
-    if (!force && this.events.length > 0 && now - this.lastNewsFetchAt < 15 * 60_000) {
+    const adaptiveMs = computeAdaptiveNewsPollIntervalMs(this.events, now);
+    if (!force && this.events.length > 0 && now - this.lastNewsFetchAt < adaptiveMs) {
+      this.events = this.events.map((e) => refreshEventStateAtClock(e, now));
       return this.getNewsStatus(now);
     }
-    if (!force && this.lastNews429At > 0 && now - this.lastNews429At < 30 * 60_000) {
-      return this.getNewsStatus(now);
-    }
-    this.lastNewsFetchAt = now;
-    const feedUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
-    try {
-      const res = await fetch(feedUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
-      if (res.status === 429) {
-        this.lastNews429At = now;
+
+    const run = async (): Promise<ForexFactoryStatus> => {
+      this.lastNewsFetchAt = now;
+      const mergedMap = new Map<string, EconomicEvent>();
+      for (const existing of this.events) {
+        mergedMap.set(existing.id, refreshEventStateAtClock(existing, now));
       }
-      if (!res.ok) {
-        // Optional Finnhub Economic Calendar fallback if API key is configured
-        if (this.env.FINNHUB_API_KEY) {
-          try {
-            const from = new Date(now - 24 * 3600_000).toISOString().slice(0, 10);
-            const to = new Date(now + 7 * 24 * 3600_000).toISOString().slice(0, 10);
-            const fhRes = await fetch(
-              `https://finnhub.io/api/v1/calendar/economic?from=${from}&to=${to}&token=${encodeURIComponent(this.env.FINNHUB_API_KEY)}`
-            );
-            if (fhRes.ok) {
-              const fhJson = (await fhRes.json()) as {
-                economicCalendar?: Array<{
-                  event?: string;
-                  country?: string;
-                  time?: string;
-                  impact?: string;
-                  estimate?: number | string | null;
-                  prev?: number | string | null;
-                  actual?: number | string | null;
-                }>;
-              };
-              const mapped = (fhJson.economicCalendar || [])
-                .filter((e) => (e.country || '').toUpperCase() === 'US' && e.event)
-                .map((e) => ({
-                  title: e.event,
-                  country: 'USD',
-                  date: e.time ? new Date(e.time.replace(' ', 'T') + 'Z').toISOString() : new Date(now).toISOString(),
-                  impact: String(e.impact || 'LOW').toUpperCase(),
-                  forecast: e.estimate != null ? String(e.estimate) : '',
-                  previous: e.prev != null ? String(e.prev) : '',
-                  actual: e.actual != null ? String(e.actual) : '',
-                }));
-              if (mapped.length > 0) {
-                const ffShim = new ForexFactoryService({
-                  getEconomicEvents: () => this.events,
-                  saveEconomicEvents: (ev: EconomicEvent[]) => {
-                    this.events = ev;
-                  },
-                } as unknown as AppDatabase);
-                const parsed = ffShim.parseFeedJson(mapped, 'https://finnhub.io/api/v1/calendar/economic', now);
-                if (parsed.length > 0) {
-                  this.events = parsed;
-                  await this.d1.saveEconomicEvents(parsed);
-                  this.newsStatus = {
-                    available: true,
-                    lastFetchAt: now,
-                    sourceUsed: 'Finnhub Economic Calendar (USD)',
-                    errorMessage: null,
-                    isStale: false,
-                  };
-                  this.apiRegistry.markSuccess('finnhub_news', 150, 'REALTIME');
-                  return this.getNewsStatus(now);
-                }
-              }
-            }
-          } catch {
-            // fall through to honest provider error
+
+      // 1. Primary: TradingView US Economic Calendar (real UTC timestamps, forecast, previous, actual, unit)
+      const tvRes = await fetchTradingViewCalendarEvents(now);
+      let gotFresh = false;
+      let sourceUsed = this.newsStatus.sourceUsed;
+      let providerErr: string | null = tvRes.error;
+
+      if (tvRes.events.length > 0) {
+        gotFresh = true;
+        sourceUsed = 'TradingView Economic Calendar (US)';
+        providerErr = null;
+        for (const incoming of tvRes.events) {
+          const prev = mergedMap.get(incoming.id);
+          if (prev) {
+            const prevChanged = prev.previous && incoming.previous && prev.previous !== incoming.previous;
+            mergedMap.set(incoming.id, {
+              ...incoming,
+              previousRevision: prevChanged ? prev.previous : prev.previousRevision ?? null,
+              // Preserve already verified actual if incoming temporarily omits it
+              actual: incoming.actual ?? (prev.actualStatus === 'VERIFIED' ? prev.actual : null),
+              actualStatus:
+                incoming.actualStatus === 'VERIFIED'
+                  ? 'VERIFIED'
+                  : prev.actualStatus === 'VERIFIED'
+                    ? 'VERIFIED'
+                    : incoming.actualStatus,
+            });
+          } else {
+            mergedMap.set(incoming.id, incoming);
           }
         }
+        this.apiRegistry.markSuccess('tv_market', 160, 'REALTIME');
+      }
+
+      // 2. Secondary: ForexFactory public JSON (with 30-min 429 cooldown)
+      const ffUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
+      if (now - this.lastNews429At >= 30 * 60_000) {
+        try {
+          const res = await fetch(ffUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+          if (res.status === 429) {
+            this.lastNews429At = now;
+            if (!gotFresh) providerErr = 'ForexFactory HTTP 429';
+          } else if (res.ok) {
+            const items = (await res.json()) as Array<{
+              title?: string;
+              country?: string;
+              date?: string;
+              impact?: string;
+              forecast?: string;
+              previous?: string;
+              actual?: string;
+            }>;
+            if (Array.isArray(items)) {
+              const ffShim = new ForexFactoryService({
+                getEconomicEvents: () => this.events,
+                saveEconomicEvents: () => {},
+              } as unknown as AppDatabase);
+              const parsed = ffShim.parseFeedJson(items, ffUrl, now);
+              if (parsed.length > 0) {
+                gotFresh = true;
+                sourceUsed = tvRes.events.length > 0 ? 'TradingView + ForexFactory' : ffUrl;
+                for (const ev of parsed) {
+                  if (!mergedMap.has(ev.id)) {
+                    mergedMap.set(ev.id, refreshEventStateAtClock(ev, now));
+                  }
+                }
+                this.apiRegistry.markSuccess('forex_factory', 150, 'REALTIME');
+              }
+            }
+          }
+        } catch {
+          // keep TradingView result if available
+        }
+      }
+
+      // 3. Optional Finnhub Economic Calendar if configured and still no fresh feed
+      if (!gotFresh && this.env.FINNHUB_API_KEY) {
+        try {
+          const from = new Date(now - 24 * 3600_000).toISOString().slice(0, 10);
+          const to = new Date(now + 7 * 24 * 3600_000).toISOString().slice(0, 10);
+          const fhRes = await fetch(
+            `https://finnhub.io/api/v1/calendar/economic?from=${from}&to=${to}&token=${encodeURIComponent(this.env.FINNHUB_API_KEY)}`
+          );
+          if (fhRes.ok) {
+            const fhJson = (await fhRes.json()) as {
+              economicCalendar?: Array<{
+                event?: string;
+                country?: string;
+                time?: string;
+                impact?: string;
+                estimate?: number | string | null;
+                prev?: number | string | null;
+                actual?: number | string | null;
+              }>;
+            };
+            const mapped = (fhJson.economicCalendar || [])
+              .filter((e) => (e.country || '').toUpperCase() === 'US' && e.event)
+              .map((e) => ({
+                title: e.event,
+                country: 'USD',
+                date: e.time ? new Date(e.time.replace(' ', 'T') + 'Z').toISOString() : new Date(now).toISOString(),
+                impact: String(e.impact || 'LOW').toUpperCase(),
+                forecast: e.estimate != null ? String(e.estimate) : '',
+                previous: e.prev != null ? String(e.prev) : '',
+                actual: e.actual != null ? String(e.actual) : '',
+              }));
+            if (mapped.length > 0) {
+              const ffShim = new ForexFactoryService({
+                getEconomicEvents: () => this.events,
+                saveEconomicEvents: () => {},
+              } as unknown as AppDatabase);
+              const parsed = ffShim.parseFeedJson(mapped, 'https://finnhub.io/api/v1/calendar/economic', now);
+              if (parsed.length > 0) {
+                gotFresh = true;
+                sourceUsed = 'Finnhub Economic Calendar (USD)';
+                providerErr = null;
+                for (const ev of parsed) {
+                  mergedMap.set(ev.id, refreshEventStateAtClock(ev, now));
+                }
+                this.apiRegistry.markSuccess('finnhub_news', 150, 'REALTIME');
+              }
+            }
+          }
+        } catch {
+          // fall through
+        }
+      }
+
+      const finalEvents = Array.from(mergedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
+      this.events = finalEvents;
+      if (gotFresh && finalEvents.length > 0) {
+        await this.d1.saveEconomicEvents(finalEvents.slice(0, 200));
+        this.newsStatus = {
+          available: true,
+          lastFetchAt: now,
+          sourceUsed,
+          errorMessage: null,
+          isStale: false,
+        };
+      } else {
         this.newsStatus = {
           available: this.events.length > 0,
           lastFetchAt: this.newsStatus.lastFetchAt,
-          sourceUsed: feedUrl,
-          errorMessage:
-            res.status === 429
-              ? 'ForexFactory rate-limited (HTTP 429) on Worker IP. Configure FINNHUB_API_KEY or retry later.'
-              : `ForexFactory HTTP ${res.status}`,
+          sourceUsed,
+          errorMessage: providerErr || 'News providers temporarily unavailable',
           isStale: true,
         };
-        this.apiRegistry.markFailure('forex_factory', this.newsStatus.errorMessage || `HTTP ${res.status}`, 'DEGRADED');
-        return this.getNewsStatus(now);
+        this.apiRegistry.markFailure('forex_factory', this.newsStatus.errorMessage || 'Unavailable', 'DEGRADED');
       }
-      const items = (await res.json()) as Array<{
-        title?: string;
-        country?: string;
-        date?: string;
-        impact?: string;
-        forecast?: string;
-        previous?: string;
-        actual?: string;
-      }>;
-      if (!Array.isArray(items)) {
-        this.newsStatus = {
-          available: this.events.length > 0,
-          lastFetchAt: this.newsStatus.lastFetchAt,
-          sourceUsed: feedUrl,
-          errorMessage: 'Invalid ForexFactory JSON payload',
-          isStale: true,
-        };
-        return this.getNewsStatus(now);
-      }
-
-      const ffShim = new ForexFactoryService({
-        getEconomicEvents: () => this.events,
-        saveEconomicEvents: (ev: EconomicEvent[]) => {
-          this.events = ev;
-        },
-      } as unknown as AppDatabase);
-
-      const parsed = ffShim.parseFeedJson(items, feedUrl, now);
-      this.events = parsed;
-      await this.d1.saveEconomicEvents(parsed);
-      this.newsStatus = {
-        available: true,
-        lastFetchAt: now,
-        sourceUsed: feedUrl,
-        errorMessage: null,
-        isStale: false,
-      };
-      this.apiRegistry.markSuccess('forex_factory', 150, 'REALTIME');
       return this.getNewsStatus(now);
-    } catch (err) {
-      this.newsStatus = {
-        available: this.events.length > 0,
-        lastFetchAt: this.newsStatus.lastFetchAt,
-        sourceUsed: feedUrl,
-        errorMessage: err instanceof Error ? err.message : 'ForexFactory fetch failed',
-        isStale: true,
-      };
-      this.apiRegistry.markFailure('forex_factory', this.newsStatus.errorMessage || 'Fetch error', 'DEGRADED');
-      return this.getNewsStatus(now);
-    }
+    };
+
+    this.newsRefreshPromise = run().finally(() => {
+      this.newsRefreshPromise = null;
+    });
+    return this.newsRefreshPromise;
   }
 
   public getNewsStatus(now = Date.now()): ForexFactoryStatus {
@@ -823,7 +863,10 @@ export class ZodiceEngine extends DurableObject<Env> {
   private buildOverview(
     sessions = this.sessionService.computeSessions(this.candles.H1),
     newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' | 'UNKNOWN' = this.getNewsRisk(),
-    upcomingEvents: EconomicEvent[] = []
+    upcomingEvents: EconomicEvent[] = this.events
+      .map((e) => refreshEventStateAtClock(e, Date.now()))
+      .filter((e) => e.currency === 'USD' && e.timestamp >= Date.now() - 3600_000)
+      .slice(0, 20)
   ) {
     const signalPerformance = this.performanceEngine.computeSignalPerformance(this.signals);
     return {
@@ -919,18 +962,24 @@ export class ZodiceEngine extends DurableObject<Env> {
       });
     }
     if (url.pathname === '/internal/news' && request.method === 'GET') {
+      const now = Date.now();
+      const liveEvents = this.events.map((e) => refreshEventStateAtClock(e, now));
       return Response.json({
-        status: this.getNewsStatus(),
-        newsRisk: this.getNewsRisk(),
-        events: this.events,
+        status: this.getNewsStatus(now),
+        newsRisk: this.getNewsRisk(now),
+        events: liveEvents,
+        nextAutoPollMs: computeAdaptiveNewsPollIntervalMs(liveEvents, now),
       });
     }
     if (url.pathname === '/internal/news/refresh' && request.method === 'POST') {
+      const now = Date.now();
       const status = await this.refreshNews(true);
+      const liveEvents = this.events.map((e) => refreshEventStateAtClock(e, now));
       return Response.json({
         status,
-        newsRisk: this.getNewsRisk(),
-        events: this.events,
+        newsRisk: this.getNewsRisk(now),
+        events: liveEvents,
+        nextAutoPollMs: computeAdaptiveNewsPollIntervalMs(liveEvents, now),
       });
     }
     if (url.pathname === '/internal/analyze' && request.method === 'POST') {
