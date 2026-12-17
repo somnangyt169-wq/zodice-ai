@@ -497,19 +497,24 @@ export class ZodiceEngine extends DurableObject<Env> {
             .trim()
             .split(/\s+/)
             .filter((w) => w.length >= 3);
+        // Pre-compute normalized word sets once (O(N) CPU for Cloudflare Workers 10ms budget)
+        const existingNorm = Array.from(mergedMap.entries()).map(([k, ex]) => ({
+          key: k,
+          ts: ex.timestamp,
+          words: normWords(ex.title),
+        }));
         for (const incoming of tvRes.events) {
-          // Match by exact ID OR by overlapping title words within +-45 minutes (merges TV actuals into existing FF events)
           let matchKey = mergedMap.has(incoming.id) ? incoming.id : null;
           if (!matchKey) {
             const inWords = normWords(incoming.title);
             let bestScore = 0;
-            for (const [k, existing] of mergedMap.entries()) {
-              if (Math.abs(existing.timestamp - incoming.timestamp) > 45 * 60_000) continue;
-              const exWords = normWords(existing.title);
-              const overlap = inWords.filter((w) => exWords.includes(w)).length;
+            for (const ex of existingNorm) {
+              if (Math.abs(ex.ts - incoming.timestamp) > 45 * 60_000) continue;
+              let overlap = 0;
+              for (const w of inWords) if (ex.words.includes(w)) overlap++;
               if (overlap > bestScore) {
                 bestScore = overlap;
-                matchKey = k;
+                matchKey = ex.key;
               }
             }
           }
@@ -634,11 +639,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       const finalEvents = Array.from(mergedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
       this.events = finalEvents;
       if (gotFresh && finalEvents.length > 0) {
-        try {
-          await this.d1.saveEconomicEvents(finalEvents.slice(0, 150));
-        } catch (dbErr) {
-          console.error('saveEconomicEvents D1 error:', dbErr);
-        }
+        this.ctx.waitUntil(
+          this.d1.saveEconomicEvents(finalEvents.slice(0, 60)).catch((dbErr) => {
+            console.error('saveEconomicEvents D1 error:', dbErr);
+          })
+        );
         this.newsStatus = {
           available: true,
           lastFetchAt: now,
