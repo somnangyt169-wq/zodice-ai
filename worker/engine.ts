@@ -486,45 +486,18 @@ export class ZodiceEngine extends DurableObject<Env> {
         sourceUsed = 'TradingView Economic Calendar (US)';
         providerErr = null;
         this.apiRegistry.markSuccess('tv_calendar', 140, 'REALTIME');
-        const normWords = (s: string) =>
-          s
-            .toLowerCase()
-            .replace(/\bm\/m\b/g, 'mom')
-            .replace(/\by\/y\b/g, 'yoy')
-            .replace(/\bq\/q\b/g, 'qoq')
-            .replace(/unemployment claims/g, 'initial jobless claims')
-            .replace(/[^a-z0-9]/g, ' ')
-            .trim()
-            .split(/\s+/)
-            .filter((w) => w.length >= 3);
-        // Pre-compute normalized word sets once (O(N) CPU for Cloudflare Workers 10ms budget)
-        const existingNorm = Array.from(mergedMap.entries()).map(([k, ex]) => ({
-          key: k,
-          ts: ex.timestamp,
-          words: normWords(ex.title),
-        }));
-        for (const incoming of tvRes.events) {
-          let matchKey = mergedMap.has(incoming.id) ? incoming.id : null;
-          if (!matchKey) {
-            const inWords = normWords(incoming.title);
-            let bestScore = 0;
-            for (const ex of existingNorm) {
-              if (Math.abs(ex.ts - incoming.timestamp) > 45 * 60_000) continue;
-              let overlap = 0;
-              for (const w of inWords) if (ex.words.includes(w)) overlap++;
-              if (overlap > bestScore) {
-                bestScore = overlap;
-                matchKey = ex.key;
-              }
-            }
+        // Replace legacy ff_usd_* non-manual rows with canonical TradingView US events
+        for (const [k, v] of Array.from(mergedMap.entries())) {
+          if (!v.isManualEntry && k.startsWith('ff_usd_')) {
+            mergedMap.delete(k);
           }
-          if (matchKey) {
-            const prev = mergedMap.get(matchKey)!;
+        }
+        for (const incoming of tvRes.events) {
+          const prev = mergedMap.get(incoming.id);
+          if (prev) {
             const prevChanged = prev.previous && incoming.previous && prev.previous !== incoming.previous;
-            mergedMap.set(matchKey, {
-              ...prev,
+            mergedMap.set(incoming.id, {
               ...incoming,
-              id: prev.id,
               previousRevision: prevChanged ? prev.previous : prev.previousRevision ?? null,
               actual: incoming.actual ?? (prev.actualStatus === 'VERIFIED' ? prev.actual : null),
               actualStatus:
@@ -640,7 +613,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.events = finalEvents;
       if (gotFresh && finalEvents.length > 0) {
         this.ctx.waitUntil(
-          this.d1.saveEconomicEvents(finalEvents.slice(0, 60)).catch((dbErr) => {
+          this.d1.saveEconomicEvents(finalEvents.slice(0, 150)).catch((dbErr) => {
             console.error('saveEconomicEvents D1 error:', dbErr);
           })
         );

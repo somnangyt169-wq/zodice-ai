@@ -254,6 +254,10 @@ export class WorkerD1Database {
 
   public async saveEconomicEvents(events: EconomicEvent[]): Promise<void> {
     if (events.length === 0) return;
+    // Purge legacy fuzzy-matched ff_usd_* rows once canonical TradingView/fresh events are saved
+    if (events.some((e) => !e.id.startsWith('ff_usd_'))) {
+      await this.db.prepare("DELETE FROM economic_events WHERE is_manual_entry = 0 AND id LIKE 'ff_usd_%'").run();
+    }
     const stmts = events.map((e) =>
       this.db
         .prepare(
