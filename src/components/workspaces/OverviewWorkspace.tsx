@@ -120,26 +120,6 @@ export const OverviewWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Unlimited Session Activity Strip */}
-      {overview.zodiceSummary?.dailySignalCounter && (
-        <div className="zodice-card flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs font-mono">
-          <div className="flex flex-wrap items-center gap-3">
-            <span className="font-bold text-gold-bright">
-              TODAY&apos;S VALID SIGNALS: {overview.zodiceSummary.dailySignalCounter.signalsGenerated} (UNLIMITED)
-            </span>
-            <span className="text-bull-bright">BUY: {overview.zodiceSummary.dailySignalCounter.buySignals}</span>
-            <span className="text-bear-bright">SELL: {overview.zodiceSummary.dailySignalCounter.sellSignals}</span>
-            <span className="text-cyan-300">LIMIT: {overview.zodiceSummary.dailySignalCounter.pendingLimitSignals}</span>
-            <span className="text-slate-300">
-              Exec: {overview.zodiceSummary.dailySignalCounter.executedTrades} ({overview.zodiceSummary.dailySignalCounter.wins}W/{overview.zodiceSummary.dailySignalCounter.losses}L)
-            </span>
-          </div>
-          <span className="text-[11px] text-slate-400">
-            {overview.zodiceSummary.dailySignalCounter.statusNote}
-          </span>
-        </div>
-      )}
-
       {/* XAUUSD Market Cosmic Strip + Today/7-Day Performance */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <div className="zodice-card-gold p-4 flex flex-col justify-between gap-2">

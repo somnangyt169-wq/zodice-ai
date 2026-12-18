@@ -98,8 +98,8 @@ function makeMockAnalysis(
         {
           id: `ob_${tf}`,
           direction: isBull ? 'BULLISH' : 'BEARISH',
-          top: isBull ? 2648 : 2653,
-          bottom: isBull ? 2646 : 2651,
+          top: isBull ? 2649.5 : 2653,
+          bottom: isBull ? 2646 : 2650.5,
           startTime: 1700002500,
           endTime: 1700003500,
           mitigated: false,
@@ -110,8 +110,8 @@ function makeMockAnalysis(
       {
         id: `fvg_${tf}`,
         direction: isBull ? 'BULLISH' : 'BEARISH',
-        top: 2651,
-        bottom: 2649,
+        top: isBull ? 2648.5 : 2654,
+        bottom: isBull ? 2646.5 : 2651.5,
         time: 1700002800,
         filled: false,
       },
@@ -189,6 +189,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -216,6 +218,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BEARISH', 'SELL'),
+          H4: makeMockAnalysis('H4', 'BEARISH', 'SELL'),
           H1: makeMockAnalysis('H1', 'BEARISH', 'SELL'),
           M30: makeMockAnalysis('M30', 'BEARISH', 'SELL'),
           M15: makeMockAnalysis('M15', 'BEARISH', 'SELL'),
@@ -366,6 +370,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -391,6 +397,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -448,6 +456,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -518,6 +528,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -587,6 +599,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -733,6 +747,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -776,6 +792,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick: tvFeed.getTick(),
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BULLISH', 'BUY'),
+          H4: makeMockAnalysis('H4', 'BULLISH', 'BUY'),
           H1: makeMockAnalysis('H1', 'BULLISH', 'BUY'),
           M30: makeMockAnalysis('M30', 'BULLISH', 'BUY'),
           M15: makeMockAnalysis('M15', 'BULLISH', 'BUY'),
@@ -852,6 +870,8 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
         tick,
         symbolSpec: tvFeed.getSymbolSpec(),
         analyses: {
+          D1: makeMockAnalysis('D1', 'BEARISH', 'SELL'),
+          H4: makeMockAnalysis('H4', 'BEARISH', 'SELL'),
           H1: makeMockAnalysis('H1', 'BEARISH', 'SELL'),
           M30: makeMockAnalysis('M30', 'BEARISH', 'SELL'),
           M15: makeMockAnalysis('M15', 'BEARISH', 'SELL'),

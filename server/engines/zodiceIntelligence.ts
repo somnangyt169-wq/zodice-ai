@@ -31,7 +31,7 @@ import type {
 } from '../../shared/types.js';
 import { ACTIVE_FIVE_TIMEFRAMES } from '../../shared/types.js';
 import { evaluateSmcIctConfluence } from './smcIctGate.js';
-import { evaluatePremiumDiscountGate } from './ictPremiumDiscount.js';
+import { evaluatePremiumDiscountGate, validateLimitEntryZone } from './ictPremiumDiscount.js';
 import {
   computeThreeMetricQuality,
   evaluateDirectionalHealth,
@@ -601,53 +601,71 @@ export class ZodiceIntelligenceEngine {
     const m15Obs = m15.orderBlocks.filter(
       (ob) => !ob.mitigated && ob.direction === (isBuy ? 'BULLISH' : 'BEARISH')
     );
-    const m5Obs = m5.orderBlocks.filter(
-      (ob) => !ob.mitigated && ob.direction === (isBuy ? 'BULLISH' : 'BEARISH')
-    );
-    const latestOb = [...m5Obs, ...m15Obs]
-      .filter((ob) => {
-        const mid = (ob.top + ob.bottom) / 2;
-        const d = isBuy ? liveEntry - mid : mid - liveEntry;
-        return d > 0 && d <= atr * 2.5;
-      })
-      .slice(-1)[0] ?? m15Obs[m15Obs.length - 1];
+    const m15Fvgs = m15.fvgs.filter((f) => f.direction === (isBuy ? 'BULLISH' : 'BEARISH'));
+    const drInfo = m15.premiumDiscount ?? analyses.H1?.premiumDiscount ?? analyses.H4?.premiumDiscount ?? null;
+    const limitValidation = validateLimitEntryZone({
+      direction: candidateDecision,
+      obs: m15Obs,
+      fvgs: m15Fvgs,
+      equilibrium: drInfo?.equilibrium ?? null,
+      rangeHigh: drInfo?.rangeHigh ?? null,
+      rangeLow: drInfo?.rangeLow ?? null,
+    });
 
-    let entryType: EntryType = 'LIMIT';
-    let entryPrice = liveEntry;
-    let entryZoneLow = Number((liveEntry - atr * 0.25).toFixed(2));
-    let entryZoneHigh = Number((liveEntry + atr * 0.25).toFixed(2));
-
-    const strongTrendOrMomentum =
-      (m15Adx ?? 20) >= 25 ||
-      m5.momentum === (isBuy ? 'STRONG_BULL' : 'STRONG_BEAR');
-
-    if (latestOb) {
-      const obMid = Number(((latestOb.top + latestOb.bottom) / 2).toFixed(2));
-      const dist = isBuy ? liveEntry - obMid : obMid - liveEntry;
-      const maxObDist = strongTrendOrMomentum ? atr * 0.75 : atr * 1.3;
-      if (dist > atr * 0.35 && dist <= maxObDist) {
-        entryType = 'LIMIT';
-        entryPrice = obMid;
-        entryZoneLow = latestOb.bottom;
-        entryZoneHigh = latestOb.top;
+    if (
+      limitValidation.finalEligibility === 'BLOCKED' ||
+      limitValidation.preferredEntry === null ||
+      limitValidation.entryZoneLow === null ||
+      limitValidation.entryZoneHigh === null
+    ) {
+      // If OB itself is in wrong P/D zone, report P/D WAIT explicitly
+      const obMid = m15Obs[0] ? (m15Obs[0].top + m15Obs[0].bottom) / 2 : liveEntry;
+      const pdFallback = evaluatePremiumDiscountGate({ decision: candidateDecision, entryPrice: obMid, analyses });
+      if (!pdFallback.passed) {
+        return this.buildWaitResult({
+          input,
+          tradeDecision: 'WAIT',
+          marketRegime: 'PARTIAL_ALIGNMENT',
+          marketRegimeClass: regimeAssessment.regime,
+          alignmentStatus: `P/D WAIT (${pdFallback.zone} · ${pdFallback.rangePct ?? 50}%)`,
+          modules,
+          strategyRouterReport,
+          conflictReport,
+          smcIctReport,
+          missingConfirmations: [isBuy ? 'Discount pullback below 50% EQ' : 'Premium rally above 50% EQ'],
+          conflictingFactors: [pdFallback.reason ?? 'Outside P/D zone'],
+          riskWarnings,
+          rejectionReasons: [pdFallback.reason ?? 'Outside P/D zone'],
+          explanation: `WAIT: ${pdFallback.reason ?? 'Outside P/D zone'}`,
+          now,
+        });
       }
+      rejectionReasons.push(limitValidation.reason);
+      return this.buildWaitResult({
+        input,
+        tradeDecision: 'NO TRADE',
+        marketRegime: 'PARTIAL_ALIGNMENT',
+        marketRegimeClass: regimeAssessment.regime,
+        alignmentStatus: limitValidation.statusCode,
+        modules,
+        strategyRouterReport,
+        conflictReport,
+        smcIctReport,
+        missingConfirmations: ['Valid unmitigated OB + FVG overlap in ' + (isBuy ? 'Discount' : 'Premium')],
+        conflictingFactors,
+        riskWarnings,
+        rejectionReasons,
+        explanation: `${limitValidation.statusCode}: ${limitValidation.reason}`,
+        now,
+      });
     }
 
-    // If live price is overextended from 5M EMA20 (> 2.0x ATR), refine LIMIT pullback entry
-    const extFromEma = m5Ind?.ema20 ? (isBuy ? liveEntry - m5Ind.ema20 : m5Ind.ema20 - liveEntry) : 0;
-    if (m5Ind?.ema20 && extFromEma > atr * 2.0) {
-      const pullbackMid = Number(
-        (isBuy
-          ? Math.max(m5Ind.ema20, liveEntry - atr * 0.85)
-          : Math.min(m5Ind.ema20, liveEntry + atr * 0.85)
-        ).toFixed(2)
-      );
-      entryPrice = pullbackMid;
-      entryZoneLow = Number((pullbackMid - atr * 0.25).toFixed(2));
-      entryZoneHigh = Number((pullbackMid + atr * 0.25).toFixed(2));
-    }
+    const entryType: EntryType = 'LIMIT';
+    const entryPrice = limitValidation.preferredEntry;
+    const entryZoneLow = limitValidation.entryZoneLow;
+    const entryZoneHigh = limitValidation.entryZoneHigh;
 
-    // Strict ICT Premium / Discount & 50% Equilibrium Gate (BUY Discount ONLY, SELL Premium ONLY, WAIT near EQ)
+    // Strict ICT Premium / Discount & 50% Equilibrium Gate evaluated on ACTUAL LIMIT ENTRY PRICE (never spot price!)
     const pdGate = evaluatePremiumDiscountGate({
       decision: candidateDecision,
       entryPrice,
@@ -1006,8 +1024,7 @@ export class ZodiceIntelligenceEngine {
     const supportingTimeframes: Timeframe[] = ACTIVE_FIVE_TIMEFRAMES.filter(
       (tf) => modules[tf]?.direction === candidateDecision
     );
-    const rawAlignPct = Math.round((supportingTimeframes.length / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
-    const alignmentScorePct = twoEngineReport.agreed ? rawAlignPct : Math.min(67, rawAlignPct);
+    const alignmentScorePct = Math.round((supportingTimeframes.length / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
 
     const scenarios = this.scenarioEngine.generate({
       livePrice: tick.bid,
@@ -1161,6 +1178,7 @@ export class ZodiceIntelligenceEngine {
       dealingRange: pdGate.rangeHigh !== null && pdGate.rangeLow !== null && pdGate.equilibrium !== null
         ? { high: pdGate.rangeHigh, low: pdGate.rangeLow, equilibrium: pdGate.equilibrium, rangePct: pdGate.rangePct }
         : null,
+      limitValidation,
       bestAvailableSetup: `${modules.M15.outputLabel} (${m15.marketCycle ?? 'SETUP'})`,
       nextRequiredConfirmation: 'All 3-TF (1H · 15M · 5M) SMC/ICT conditions aligned',
     };
@@ -1237,6 +1255,7 @@ export class ZodiceIntelligenceEngine {
       dealingRange: pdGate.rangeHigh !== null && pdGate.rangeLow !== null && pdGate.equilibrium !== null
         ? { high: pdGate.rangeHigh, low: pdGate.rangeLow, equilibrium: pdGate.equilibrium, rangePct: pdGate.rangePct }
         : null,
+      limitValidation,
       setupScanner,
       threeMetricQuality,
     };
@@ -1817,9 +1836,23 @@ export class ZodiceIntelligenceEngine {
     const alignCount =
       primaryWaitDir === 'WAIT'
         ? 0
-        : syncMatrix.filter((r) => r.direction === primaryWaitDir && r.confirmationStatus === 'CONFIRMED').length;
-    const rawWaitAlign = Math.round((alignCount / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
-    const alignmentScorePct = Math.min(67, rawWaitAlign);
+        : ACTIVE_FIVE_TIMEFRAMES.filter((tf) => params.modules[tf]?.direction === primaryWaitDir).length;
+    const alignmentScorePct = Math.round((alignCount / ACTIVE_FIVE_TIMEFRAMES.length) * 100);
+    const waitDr = analyses.M15?.premiumDiscount ?? analyses.H1?.premiumDiscount ?? analyses.H4?.premiumDiscount ?? null;
+    const waitObs = (analyses.M15?.orderBlocks ?? []).filter(
+      (ob) => !ob.mitigated && (primaryWaitDir === 'WAIT' || ob.direction === (primaryWaitDir === 'BUY' ? 'BULLISH' : 'BEARISH'))
+    );
+    const waitFvgs = (analyses.M15?.fvgs ?? []).filter(
+      (f) => primaryWaitDir === 'WAIT' || f.direction === (primaryWaitDir === 'BUY' ? 'BULLISH' : 'BEARISH')
+    );
+    const waitLimitValidation = validateLimitEntryZone({
+      direction: primaryWaitDir,
+      obs: waitObs,
+      fvgs: waitFvgs,
+      equilibrium: waitDr?.equilibrium ?? null,
+      rangeHigh: waitDr?.rangeHigh ?? null,
+      rangeLow: waitDr?.rangeLow ?? null,
+    });
     const smcIctReport =
       params.smcIctReport ??
       evaluateSmcIctConfluence(
@@ -1828,11 +1861,12 @@ export class ZodiceIntelligenceEngine {
       );
     const bestAvailableSetup = `${params.modules.M15.outputLabel} (1H: ${params.modules.H1.outputLabel})`;
     const nextRequiredConfirmation =
-      !smcIctReport.passed && smcIctReport.missing.length > 0
-        ? `Awaiting SMC/ICT: ${smcIctReport.missing.join(' + ')}`
-        : params.conflictReport?.confirmationRequired ||
-          params.missingConfirmations[0] ||
-          'Awaiting aligned 1H / 15M / 5M SMC+ICT structure';
+      waitLimitValidation.finalEligibility === 'BLOCKED'
+        ? `${waitLimitValidation.statusCode}: ${waitLimitValidation.reason}`
+        : !smcIctReport.passed && smcIctReport.missing.length > 0
+          ? `Awaiting SMC/ICT: ${smcIctReport.missing.join(' + ')}`
+          : params.missingConfirmations[0] ||
+            'WAIT — ENTRY CONFIRMATION (5M trigger & 1:1.5+ R:R)';
     const currentWaitReason = params.rejectionReasons[0] || params.explanation;
 
     const signal: SignalRecord = {
@@ -1964,11 +1998,11 @@ export class ZodiceIntelligenceEngine {
       decision: 'WAIT',
     });
 
-    const topConfirmed = waitScanner.confirmed[0] ?? null;
+    const topConfirmed = waitLimitValidation.finalEligibility === 'READY' ? (waitScanner.confirmed[0] ?? null) : null;
     const topWatch = waitScanner.watchlist[0] ?? null;
     const activeCand = topConfirmed ?? topWatch;
     const waitStage =
-      topConfirmed || (params.modules.M15.direction !== 'WAIT' && smcIctReport.hasOrderBlock)
+      waitLimitValidation.finalEligibility === 'READY' && topConfirmed
         ? 'SETUP_CONFIRMED'
         : 'EARLY_SETUP';
     const developingSetup =
@@ -2000,11 +2034,13 @@ export class ZodiceIntelligenceEngine {
       rrValid: false,
     });
     const waitZoqiraState =
-      waitStage === 'SETUP_CONFIRMED'
-        ? 'SETUP CONFIRMED'
-        : developingSetup
-          ? 'WAITING FOR ENTRY'
-          : 'WATCHLIST';
+      waitLimitValidation.finalEligibility === 'BLOCKED' && primaryWaitDir !== 'WAIT'
+        ? ('WAITING FOR ENTRY' as const)
+        : waitStage === 'SETUP_CONFIRMED'
+          ? ('SETUP CONFIRMED' as const)
+          : developingSetup
+            ? ('WAITING FOR ENTRY' as const)
+            : ('WATCHLIST' as const);
 
     const waitDirection: ZodiceDecisionSummary['marketDirection'] =
       analyses.H1?.trend === 'RANGING'
@@ -2092,6 +2128,7 @@ export class ZodiceIntelligenceEngine {
       },
       timeframeModules: params.modules,
       syncMatrix,
+      limitValidation: waitLimitValidation,
       bestAvailableSetup,
       nextRequiredConfirmation,
       currentWaitReason,

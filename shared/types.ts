@@ -778,6 +778,7 @@ export interface SignalRecord {
   twoEngineReport?: TwoEngineAgreementReport;
   premiumDiscountZone?: 'PREMIUM' | 'DISCOUNT' | 'EQUILIBRIUM';
   dealingRange?: { high: number; low: number; equilibrium: number; rangePct?: number | null } | null;
+  limitValidation?: LimitEntryValidationReport | null;
   setupScanner?: SetupScannerReport | null;
   threeMetricQuality?: ThreeMetricQuality | null;
   signalStage?: SignalStage;
@@ -904,6 +905,25 @@ export interface DailySignalCounter {
   statusNote: string;
 }
 
+export interface LimitEntryValidationReport {
+  direction: 'BUY' | 'SELL' | 'WAIT';
+  entryZoneLow: number | null;
+  entryZoneHigh: number | null;
+  preferredEntry: number | null;
+  equilibrium: number | null;
+  rangeHigh: number | null;
+  rangeLow: number | null;
+  premiumDiscountLabel: string;
+  obRange: { low: number; high: number } | null;
+  fvgRange: { low: number; high: number } | null;
+  obValidation: 'PASS' | 'FAIL';
+  fvgValidation: 'PASS' | 'FAIL';
+  obFvgOverlap: 'PASS' | 'FAIL';
+  finalEligibility: 'READY' | 'BLOCKED';
+  statusCode: string;
+  reason: string;
+}
+
 export interface ZodiceDecisionSummary {
   timestamp: number;
   decision: SignalDecision;
@@ -931,6 +951,7 @@ export interface ZodiceDecisionSummary {
   twoEngineReport?: TwoEngineAgreementReport;
   premiumDiscountZone?: 'PREMIUM' | 'DISCOUNT' | 'EQUILIBRIUM';
   dealingRange?: { high: number; low: number; equilibrium: number; rangePct?: number | null } | null;
+  limitValidation?: LimitEntryValidationReport | null;
   setupScanner?: SetupScannerReport | null;
   threeMetricQuality?: ThreeMetricQuality | null;
   signalStage?: SignalStage;

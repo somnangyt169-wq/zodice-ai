@@ -45,8 +45,8 @@ function makePdAnalysis(
       {
         id: `ob_${tf}`,
         direction: trend,
-        top: isBull ? 2642 : 2662,
-        bottom: isBull ? 2638 : 2658,
+        top: zone === 'PREMIUM' ? 2662 : isBull ? 2642 : 2662,
+        bottom: zone === 'PREMIUM' ? 2658 : isBull ? 2638 : 2658,
         startTime: 1700002400,
         endTime: 1700003000,
         mitigated: false,
@@ -57,8 +57,8 @@ function makePdAnalysis(
       {
         id: `fvg_${tf}`,
         direction: trend,
-        top: isBull ? 2643 : 2661,
-        bottom: isBull ? 2639 : 2657,
+        top: zone === 'PREMIUM' ? 2661 : isBull ? 2643 : 2661,
+        bottom: zone === 'PREMIUM' ? 2657 : isBull ? 2639 : 2657,
         time: 1700002600,
         filled: false,
       },

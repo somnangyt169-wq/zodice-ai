@@ -74,9 +74,10 @@ export function scanTwelveSetupModels(params: {
   ) => {
     if (!detected) return;
     const stats = histStatsForModel(historicalSignals, id);
+    const checkPrice = entryZone ? Number(((entryZone.low + entryZone.high) / 2).toFixed(2)) : livePrice;
     const pdCheck =
       dir === 'BUY' || dir === 'SELL'
-        ? evaluatePremiumDiscountGate({ decision: dir, entryPrice: livePrice, analyses })
+        ? evaluatePremiumDiscountGate({ decision: dir, entryPrice: checkPrice, analyses })
         : { passed: false, zone: primaryPd, reason: 'Neutral bias' };
 
     let category: SetupCandidate['category'] = 'WATCHLIST';
@@ -112,22 +113,42 @@ export function scanTwelveSetupModels(params: {
   const m15Dir = m15?.bias === 'BUY' || m15?.bias === 'SELL' ? m15.bias : m5?.bias === 'BUY' || m5?.bias === 'SELL' ? m5.bias : 'NEUTRAL';
   const expectedDir = m15Dir === 'BUY' ? 'BULLISH' : m15Dir === 'SELL' ? 'BEARISH' : null;
 
-  // 1. Liquidity Sweep Reversal
+  // 1. Liquidity Sweep Reversal — isolated counter-trend sweep is secondary context unless full reversal confirmation exists
   const swept = m15?.liquidityLevels.filter((l) => l.swept && l.sweepType === 'SWEEP').slice(-1)[0]
     ?? m5?.liquidityLevels.filter((l) => l.swept && l.sweepType === 'SWEEP').slice(-1)[0];
   const sweepDir: 'BUY' | 'SELL' | 'NEUTRAL' = swept ? (swept.type === 'SSL' || swept.type === 'EQL' ? 'BUY' : 'SELL') : 'NEUTRAL';
+  const htfEstablishedDir = h1?.bias === 'BUY' || h1?.bias === 'SELL' ? h1.bias : m15Dir;
+  const isCounterTrendSweep = Boolean(
+    swept &&
+      htfEstablishedDir !== 'NEUTRAL' &&
+      sweepDir !== 'NEUTRAL' &&
+      sweepDir !== htfEstablishedDir
+  );
+  const sweepExpDir = sweepDir === 'BUY' ? 'BULLISH' : sweepDir === 'SELL' ? 'BEARISH' : null;
+  const hasFullReversalConfirm = Boolean(
+    sweepExpDir &&
+      m15?.structureBreaks.some((b) => b.type === 'CHoCH' && b.direction === sweepExpDir) &&
+      m15?.displacementDetected &&
+      m15?.displacementDirection === sweepExpDir &&
+      m15?.orderBlocks.some((o) => !o.mitigated && o.direction === sweepExpDir) &&
+      m5?.bias === sweepDir
+  );
   pushModel(
     'LIQUIDITY_SWEEP_REVERSAL',
-    'Liquidity Sweep Reversal',
+    isCounterTrendSweep && !hasFullReversalConfirm ? 'Minor Liquidity Sweep (Secondary Context)' : 'Liquidity Sweep Reversal',
     Boolean(swept),
     sweepDir,
     'M15',
     swept ? { low: swept.price - 2, high: swept.price + 2 } : null,
     swept ? (sweepDir === 'BUY' ? swept.price - 4 : swept.price + 4) : null,
     null,
-    84,
-    Boolean(swept?.rejectionConfirmed && m5?.bias === sweepDir),
-    swept ? `Swept ${swept.label} with rejection` : ''
+    isCounterTrendSweep && !hasFullReversalConfirm ? 55 : 84,
+    isCounterTrendSweep ? hasFullReversalConfirm : Boolean(swept?.rejectionConfirmed && m5?.bias === sweepDir),
+    isCounterTrendSweep && !hasFullReversalConfirm
+      ? `Secondary context: isolated ${swept!.label} sweep against ${htfEstablishedDir} bias (possible pullback, not a reversal)`
+      : swept
+        ? `Swept ${swept.label} with rejection`
+        : ''
   );
 
   // 2. BOS Retest Continuation

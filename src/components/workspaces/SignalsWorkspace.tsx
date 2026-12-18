@@ -361,24 +361,59 @@ export const SignalsWorkspace: React.FC<Props> = ({
             );
           })()}
 
+          {/* LIMIT Entry Validation Panel */}
+          {zodiceSummary?.limitValidation && (() => {
+            const lv = zodiceSummary.limitValidation;
+            return (
+              <div className="rounded-lg bg-terminal/80 p-3 border border-indigo-400/25 space-y-1.5 text-[11px] font-mono">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="font-sans font-bold text-cyan-300 uppercase">LIMIT ENTRY VALIDATION</span>
+                  <span className={`rounded px-2 py-0.5 font-bold ${lv.finalEligibility === 'READY' ? 'bg-bull/20 text-bull-bright' : 'bg-bear/20 text-bear-bright'}`}>
+                    {lv.finalEligibility} · {lv.statusCode}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-slate-300">
+                  <div>Direction: <strong className="text-white">{lv.direction}</strong></div>
+                  <div>Entry Zone: <strong className="text-gold-bright">{lv.entryZoneLow !== null && lv.entryZoneHigh !== null ? `${lv.entryZoneLow.toFixed(2)}–${lv.entryZoneHigh.toFixed(2)}` : 'NONE'}</strong></div>
+                  <div>Equilibrium: <strong className="text-white">{lv.equilibrium !== null ? `$${lv.equilibrium.toFixed(2)}` : 'N/A'}</strong></div>
+                  <div>P/D: <strong className="text-cyan-300">{lv.premiumDiscountLabel}</strong></div>
+                  <div>OB Validation: <strong className={lv.obValidation === 'PASS' ? 'text-bull-bright' : 'text-bear-bright'}>{lv.obValidation}</strong></div>
+                  <div>FVG Validation: <strong className={lv.fvgValidation === 'PASS' ? 'text-bull-bright' : 'text-bear-bright'}>{lv.fvgValidation}</strong></div>
+                  <div>OB + FVG Overlap: <strong className={lv.obFvgOverlap === 'PASS' ? 'text-bull-bright' : 'text-bear-bright'}>{lv.obFvgOverlap}</strong></div>
+                  <div>Final Eligibility: <strong className={lv.finalEligibility === 'READY' ? 'text-bull-bright' : 'text-bear-bright'}>{lv.finalEligibility}</strong></div>
+                </div>
+                <div className="font-sans text-slate-400">{lv.reason}</div>
+              </div>
+            );
+          })()}
+
           {/* Dealing Range (Premium / Discount / 50% EQ) & 3-Metric Quality */}
           {(zodiceSummary?.dealingRange || zodiceSummary?.threeMetricQuality) && (
             <div className="grid grid-cols-1 gap-2 md:grid-cols-2 text-xs">
-              {zodiceSummary.dealingRange && (
-                <div className="rounded-lg bg-terminal/80 p-3 border border-borderSubtle/70 space-y-1">
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-cyan-300">ICT Dealing Range (15M)</span>
-                    <span className="font-mono font-bold text-gold-bright">
-                      {zodiceSummary.premiumDiscountZone} ({zodiceSummary.dealingRange.rangePct ?? 50}%)
-                    </span>
+              {zodiceSummary.dealingRange && (() => {
+                const dr = zodiceSummary.dealingRange;
+                const spot = overview.tick?.last ?? latestSignal.livePrice ?? 0;
+                const distAbs = spot > 0 ? Number((dr.equilibrium - spot).toFixed(2)) : null;
+                const distEqPct = spot > 0 && dr.equilibrium > 0 ? Number((((dr.equilibrium - spot) / dr.equilibrium) * 100).toFixed(2)) : null;
+                return (
+                  <div className="rounded-lg bg-terminal/80 p-3 border border-borderSubtle/70 space-y-1">
+                    <div className="flex items-center justify-between">
+                      <span className="font-bold text-cyan-300">ICT Dealing Range (15M)</span>
+                      <span className="font-mono font-bold text-gold-bright">
+                        {zodiceSummary.premiumDiscountZone} (Range Pos: {dr.rangePct ?? 50}%)
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 font-mono text-[11px] text-slate-300">
+                      <div>DR High: ${dr.high.toFixed(2)}</div>
+                      <div>EQ 50%: ${dr.equilibrium.toFixed(2)}</div>
+                      <div>DR Low: ${dr.low.toFixed(2)}</div>
+                      <div>Spot: {spot > 0 ? `$${spot.toFixed(2)}` : 'N/A'}</div>
+                      <div>Dist from EQ: {distAbs !== null ? `${distAbs >= 0 ? '+' : ''}$${distAbs.toFixed(2)}` : 'N/A'}</div>
+                      <div>EQ Offset: {distEqPct !== null ? `${distEqPct >= 0 ? '+' : ''}${distEqPct}%` : 'N/A'}</div>
+                    </div>
                   </div>
-                  <div className="grid grid-cols-3 gap-2 font-mono text-[11px] text-slate-300">
-                    <div>High: ${zodiceSummary.dealingRange.high.toFixed(2)}</div>
-                    <div>EQ 50%: ${zodiceSummary.dealingRange.equilibrium.toFixed(2)}</div>
-                    <div>Low: ${zodiceSummary.dealingRange.low.toFixed(2)}</div>
-                  </div>
-                </div>
-              )}
+                );
+              })()}
               {zodiceSummary.threeMetricQuality && (
                 <div className="rounded-lg bg-terminal/80 p-3 border border-borderSubtle/70 space-y-1">
                   <div className="font-bold text-cyan-300">Separated Quality Metrics</div>
