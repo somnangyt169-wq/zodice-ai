@@ -232,6 +232,20 @@
   }
 }
 
+@keyframes zodiceCosmosDrift {
+  0%, 100% {
+    transform: scale(1.03) translate3d(0px, 0px, 0);
+  }
+  50% {
+    transform: scale(1.09) translate3d(-1.2%, -0.8%, 0);
+  }
+}
+
+.zodice-cosmos-drift {
+  animation: zodiceCosmosDrift 38s ease-in-out infinite;
+  will-change: transform;
+}
+
 /* ==================== MULTI-LAYERED PURE CSS TWINKLING STARFIELD ==================== */
 .zodice-starfield {
   position: absolute;
@@ -493,6 +507,7 @@
   .zodice-blackhole-halo,
   .zodice-blackhole-lens,
   .zodice-blackhole-disk,
+  .zodice-cosmos-drift,
   .zodice-orbit-spin {
     animation: none !important;
   }

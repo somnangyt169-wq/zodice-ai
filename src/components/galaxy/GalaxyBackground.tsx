@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import type { GalaxyAppearanceSettings } from '../../../shared/types';
+import cosmicGalaxyBg from '../../assets/images/cosmic_galaxy_bg_1797844140376.jpg';
 
 export const DEFAULT_GALAXY_SETTINGS: GalaxyAppearanceSettings = {
   galaxyEnabled: true,
@@ -13,7 +14,7 @@ export const DEFAULT_GALAXY_SETTINGS: GalaxyAppearanceSettings = {
   layoutDensity: 'COMFORTABLE',
 };
 
-interface Star {
+interface DustParticle {
   x: number;
   y: number;
   r: number;
@@ -23,7 +24,7 @@ interface Star {
   vx: number;
   vy: number;
   hue: string;
-  layer: 1 | 2;
+  depth: 1 | 2 | 3;
 }
 
 interface Props {
@@ -31,12 +32,12 @@ interface Props {
 }
 
 /**
- * Full-Screen Deep Space Galaxy & Rotating Black Hole Background:
- * - Rich dark radial gradient (#0d1226 -> #000000)
- * - 4-layer pure CSS radial-gradient twinkling starfield (xs, sm, md, lg)
- * - Dynamic glowing nebula cloud anchored in the center
- * - Distinct slowly rotating black hole with lensing crown, tilted accretion disk & event horizon
- * - Lightweight drifting cosmic dust canvas layer (respects reduced-motion & visibilitychange)
+ * Cinematic 4K Cosmic Galaxy & Rotating Black Hole Background:
+ * - High-res generated spiral galaxy + black hole artwork with subtle slow drift
+ * - Soft dark cosmic scrim & radial vignette for crisp glassmorphism readability
+ * - Multi-layered pure CSS twinkling starfields (screen-blended over backdrop)
+ * - Fine luminous cosmic dust particles drifting slowly across the foreground for depth
+ * Respects prefers-reduced-motion, visibilitychange pause, and capped DPR (<= 1.5).
  */
 export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
   const cfg = settings ?? DEFAULT_GALAXY_SETTINGS;
@@ -90,33 +91,46 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
     resize();
 
     const intensityScale =
-      cfg.animationIntensity === 'HIGH' ? 1.3 : cfg.animationIntensity === 'LOW' ? 0.6 : 1.0;
+      cfg.animationIntensity === 'HIGH' ? 1.3 : cfg.animationIntensity === 'LOW' ? 0.65 : 1.0;
 
-    const areaFactor = Math.min(1.25, Math.max(0.5, (width * height) / (1440 * 900)));
-    const dustCount = Math.round(44 * areaFactor * intensityScale);
+    const areaFactor = Math.min(1.35, Math.max(0.55, (width * height) / (1440 * 900)));
+    const dustCount = Math.round(86 * areaFactor * intensityScale);
 
+    // Palette harmonized with the deep blue, purple, cyan, and warm orange galaxy
     const palette = [
-      '226, 232, 240', // star white
-      '196, 181, 253', // cosmic violet
-      '103, 232, 249', // cyan glow
-      '147, 197, 253', // electric blue
-      '253, 224, 71',  // faint gold dust
+      '255, 255, 255', // crisp star white
+      '186, 230, 253', // icy blue
+      '196, 181, 253', // royal violet
+      '253, 186, 116', // warm cosmic orange
+      '253, 224, 71',  // amber gold dust
+      '103, 232, 249', // luminous cyan
     ];
 
-    const particles: Star[] = [];
+    const particles: DustParticle[] = [];
     for (let i = 0; i < dustCount; i++) {
-      const isForeground = i % 3 === 0;
+      const depth: 1 | 2 | 3 = i % 7 === 0 ? 3 : i % 3 === 0 ? 2 : 1;
+      const speedMul = depth === 3 ? 1.6 : depth === 2 ? 1.0 : 0.55;
       particles.push({
         x: Math.random() * width,
         y: Math.random() * height,
-        r: isForeground ? 1.3 + Math.random() * 1.4 : 0.8 + Math.random() * 0.9,
-        baseAlpha: isForeground ? 0.22 + Math.random() * 0.3 : 0.18 + Math.random() * 0.26,
+        r:
+          depth === 3
+            ? 1.7 + Math.random() * 1.4
+            : depth === 2
+              ? 1.0 + Math.random() * 0.9
+              : 0.55 + Math.random() * 0.65,
+        baseAlpha:
+          depth === 3
+            ? 0.34 + Math.random() * 0.34
+            : depth === 2
+              ? 0.24 + Math.random() * 0.28
+              : 0.16 + Math.random() * 0.22,
         phase: Math.random() * Math.PI * 2,
-        twinkleSpeed: 0.45 + Math.random() * 0.95,
-        vx: (Math.random() - 0.5) * (isForeground ? 6.0 : 2.8),
-        vy: -1.4 - Math.random() * (isForeground ? 4.2 : 2.0),
+        twinkleSpeed: 0.45 + Math.random() * 1.1,
+        vx: (2.2 + Math.random() * 5.2) * speedMul * (i % 5 === 0 ? -0.4 : 1),
+        vy: (-1.4 - Math.random() * 3.6) * speedMul,
         hue: palette[i % palette.length],
-        layer: isForeground ? 2 : 1,
+        depth,
       });
     }
 
@@ -129,37 +143,44 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
       lastTs = now;
       const t = now * 0.001;
       const animateMotion = !cfg.reducedMotion && !isOsReduced;
-      const brightness = Math.max(0.35, Math.min(1.4, cfg.brightness));
+      const brightness = Math.max(0.4, Math.min(1.4, cfg.brightness));
 
       ctx.clearRect(0, 0, width, height);
 
       for (let i = 0; i < particles.length; i++) {
-        const s = particles[i];
+        const p = particles[i];
         if (animateMotion) {
-          s.x += s.vx * dt * intensityScale;
-          s.y += s.vy * dt * intensityScale;
-          if (s.y < -10) s.y = height + 10;
-          if (s.y > height + 10) s.y = -10;
-          if (s.x < -10) s.x = width + 10;
-          if (s.x > width + 10) s.x = -10;
+          p.x += p.vx * dt * intensityScale;
+          p.y += p.vy * dt * intensityScale;
+          if (p.y < -16) p.y = height + 16;
+          if (p.y > height + 16) p.y = -16;
+          if (p.x < -16) p.x = width + 16;
+          if (p.x > width + 16) p.x = -16;
         }
 
         const twinkle =
           animateMotion && cfg.starAnimation
-            ? 0.56 + 0.44 * Math.sin(t * s.twinkleSpeed + s.phase)
+            ? 0.55 + 0.45 * Math.sin(t * p.twinkleSpeed + p.phase)
             : 0.85;
-        const alpha = Math.min(0.92, s.baseAlpha * twinkle * brightness);
+        const alpha = Math.min(0.95, p.baseAlpha * twinkle * brightness);
 
-        if (s.layer === 2 && cfg.glowIntensity > 0.1) {
+        // Soft luminous outer halo for mid/foreground cosmic dust
+        if (p.depth >= 2 && cfg.glowIntensity > 0.1) {
+          const glowR = p.r * (p.depth === 3 ? 4.2 : 2.9) * Math.max(0.7, cfg.glowIntensity);
+          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
+          grad.addColorStop(0, `rgba(${p.hue}, ${(alpha * 0.55).toFixed(3)})`);
+          grad.addColorStop(0.4, `rgba(${p.hue}, ${(alpha * 0.18).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${p.hue}, 0)`);
           ctx.beginPath();
-          ctx.arc(s.x, s.y, s.r * (2.5 + cfg.glowIntensity * 0.9), 0, Math.PI * 2);
-          ctx.fillStyle = `rgba(${s.hue}, ${(alpha * 0.2 * cfg.glowIntensity).toFixed(3)})`;
+          ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
           ctx.fill();
         }
 
+        // Crisp luminous particle core
         ctx.beginPath();
-        ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${s.hue}, ${alpha.toFixed(3)})`;
+        ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+        ctx.fillStyle = `rgba(${p.hue}, ${alpha.toFixed(3)})`;
         ctx.fill();
       }
 
@@ -212,96 +233,65 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
     );
   }
 
-  const nebulaOpacity = Math.max(0.32, Math.min(1, cfg.brightness * 0.9));
   const animateNebula = cfg.nebulaAnimation && !cfg.reducedMotion;
+  const imgBrightness = Math.max(0.45, Math.min(1.15, cfg.brightness * 0.88));
 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
-      style={{
-        background:
-          'radial-gradient(circle at 50% 44%, #0d1226 0%, #070a19 42%, #02030a 78%, #000000 100%)',
-      }}
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#000000]"
     >
-      {/* Layer 1: 4-Plane Pure CSS Radial-Gradient Twinkling Starfield */}
-      <div
-        className="zodice-starfield zodice-starfield-xs"
-        style={{ opacity: Math.min(1, 0.72 * cfg.brightness) }}
-      />
-      <div
-        className="zodice-starfield zodice-starfield-sm"
-        style={{ opacity: Math.min(1, 0.85 * cfg.brightness) }}
-      />
-      <div
-        className="zodice-starfield zodice-starfield-md"
-        style={{ opacity: Math.min(1, 0.92 * cfg.brightness) }}
-      />
-      <div
-        className="zodice-starfield zodice-starfield-lg"
-        style={{ opacity: Math.min(1, 0.82 * cfg.brightness) }}
-      />
-
-      {/* Layer 2: Dynamic Glowing Nebula Cloud in the Center */}
-      <div
-        className="zodice-nebula-core"
-        style={{
-          opacity: animateNebula ? nebulaOpacity * 0.85 : nebulaOpacity * 0.55,
-          animationPlayState: animateNebula ? 'running' : 'paused',
-        }}
-      />
-      <div
-        className={`absolute -top-1/4 -left-1/4 h-[80vh] w-[74vw] rounded-full blur-3xl ${
-          animateNebula ? 'zodice-nebula-drift' : ''
+      {/* Layer 1: High-Resolution 4K Spiral Galaxy & Rotating Black Hole Artwork */}
+      <img
+        src={cosmicGalaxyBg}
+        alt=""
+        decoding="async"
+        className={`absolute inset-0 h-full w-full object-cover object-center select-none ${
+          animateNebula ? 'zodice-cosmos-drift' : ''
         }`}
         style={{
-          opacity: nebulaOpacity * 0.45,
-          background:
-            'radial-gradient(circle at 42% 46%, rgba(109, 40, 217, 0.32), rgba(30, 58, 138, 0.16) 48%, transparent 74%)',
-        }}
-      />
-      <div
-        className={`absolute top-1/4 -right-1/4 h-[76vh] w-[70vw] rounded-full blur-3xl ${
-          animateNebula ? 'zodice-nebula-drift' : ''
-        }`}
-        style={{
-          animationDelay: '-12s',
-          opacity: nebulaOpacity * 0.44,
-          background:
-            'radial-gradient(circle at 58% 50%, rgba(14, 165, 233, 0.25), rgba(124, 58, 237, 0.14) 48%, transparent 74%)',
+          opacity: Math.min(0.96, 0.82 * cfg.brightness),
+          filter: `brightness(${imgBrightness}) saturate(1.12) contrast(1.06)`,
         }}
       />
 
-      {/* Layer 3: Distinct Slowly Rotating Black Hole & Event Horizon */}
+      {/* Layer 2: Soft Atmospheric Blue / Purple / Orange Nebula Pulse */}
       <div
-        className="zodice-blackhole-stage"
+        className="absolute inset-0 mix-blend-screen"
         style={{
-          opacity: Math.min(0.98, 0.78 * cfg.brightness * Math.max(0.65, cfg.glowIntensity)),
+          opacity: animateNebula ? 0.36 : 0.2,
+          background:
+            'radial-gradient(ellipse 48% 42% at 70% 52%, rgba(249, 115, 22, 0.24) 0%, rgba(139, 92, 246, 0.22) 45%, transparent 74%), radial-gradient(ellipse 36% 34% at 28% 52%, rgba(56, 189, 248, 0.22) 0%, rgba(109, 40, 217, 0.16) 50%, transparent 76%)',
         }}
-      >
-        <div className="zodice-blackhole-halo" />
-        <div className="zodice-blackhole-lens" />
-        <div className="zodice-blackhole-disk-wrap">
-          <div className="zodice-blackhole-disk" />
-        </div>
-        <div className="zodice-blackhole-ring">
-          <div className="zodice-blackhole-core" />
-        </div>
-      </div>
+      />
 
-      {/* Layer 4: Drifting Cosmic Dust Particles */}
-      {cfg.particleAnimation && (
-        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
-      )}
-
-      {/* Subtle Deep-Space Edge Vignette for Text & Table Contrast */}
+      {/* Layer 3: Subtle Contrast Scrim & Edge Vignette for Crisp Glassmorphism Readability */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 44%, transparent 36%, rgba(0, 0, 0, 0.5) 100%)',
+            'radial-gradient(circle at 50% 48%, rgba(4, 7, 20, 0.18) 0%, rgba(4, 7, 20, 0.42) 62%, rgba(0, 0, 0, 0.72) 100%)',
         }}
       />
+
+      {/* Layer 4: Multi-Layered Pure CSS Twinkling Starfields */}
+      <div
+        className="zodice-starfield zodice-starfield-xs mix-blend-screen"
+        style={{ opacity: Math.min(0.9, 0.65 * cfg.brightness) }}
+      />
+      <div
+        className="zodice-starfield zodice-starfield-sm mix-blend-screen"
+        style={{ opacity: Math.min(0.95, 0.78 * cfg.brightness) }}
+      />
+      <div
+        className="zodice-starfield zodice-starfield-md mix-blend-screen"
+        style={{ opacity: Math.min(0.95, 0.8 * cfg.brightness) }}
+      />
+
+      {/* Layer 5: Fine Luminous Cosmic Dust Particles Drifting Slowly Across Foreground */}
+      {cfg.particleAnimation && (
+        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full mix-blend-screen" />
+      )}
     </div>
   );
 };
