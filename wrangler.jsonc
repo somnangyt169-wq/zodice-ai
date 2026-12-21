@@ -4,6 +4,10 @@
   "main": "./worker/index.ts",
   "compatibility_date": "2026-12-17",
   "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "routes": [
+    { "pattern": "zodice.ai", "custom_domain": true, "zone_id": "b78098869635d8b69f963695480e602a" }
+  ],
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
