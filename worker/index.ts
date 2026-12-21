@@ -138,9 +138,9 @@ export default {
           tick: ov.tick,
           symbolSpec: ov.symbolSpec,
           intervals: {
-            D1: { tvResolution: '1D', seconds: 86400 },
             H4: { tvResolution: '240', seconds: 14400 },
             H1: { tvResolution: '60', seconds: 3600 },
+            M30: { tvResolution: '30', seconds: 1800 },
             M15: { tvResolution: '15', seconds: 900 },
             M5: { tvResolution: '5', seconds: 300 },
           },
@@ -151,11 +151,11 @@ export default {
         const ovRes = await getEngineStub(env).fetch('https://zodice-engine/internal/overview');
         const ov = (await ovRes.json()) as { tvStatus?: { timeframeFreshness?: Record<string, string> } };
         return jsonResponse({
-          xauusd: { D1: '1D', H4: '240', H1: '60', M15: '15', M5: '5' },
+          xauusd: { H4: '240', H1: '60', M30: '30', M15: '15', M5: '5' },
           xauFreshness: {
-            D1: ov.tvStatus?.timeframeFreshness?.D1 ?? 'UNAVAILABLE',
             H4: ov.tvStatus?.timeframeFreshness?.H4 ?? 'UNAVAILABLE',
             H1: ov.tvStatus?.timeframeFreshness?.H1 ?? 'UNAVAILABLE',
+            M30: ov.tvStatus?.timeframeFreshness?.M30 ?? 'UNAVAILABLE',
             M15: ov.tvStatus?.timeframeFreshness?.M15 ?? 'UNAVAILABLE',
             M5: ov.tvStatus?.timeframeFreshness?.M5 ?? 'UNAVAILABLE',
           },
@@ -164,8 +164,8 @@ export default {
 
       if (pathname === '/api/tv/candles') {
         const tf = (searchParams.get('tf') || 'M15').toUpperCase();
-        if (!['D1', 'H4', 'H1', 'M15', 'M5'].includes(tf)) {
-          return jsonResponse({ error: 'Invalid timeframe. Supported: D1, H4, H1, M15, M5' }, 400);
+        if (!['H4', 'H1', 'M30', 'M15', 'M5', 'D1', 'M1'].includes(tf)) {
+          return jsonResponse({ error: 'Invalid timeframe. Supported: H4, H1, M30, M15, M5' }, 400);
         }
         return forwardToEngine(env, `/internal/candles?tf=${tf}`);
       }
@@ -182,13 +182,17 @@ export default {
       // ==================== SIGNALS & ANALYSIS ====================
       if (pathname === '/api/signals' && request.method === 'GET') {
         const limit = Number(searchParams.get('limit') || 50);
-        const [signals, ovRes] = await Promise.all([
-          d1.getSignals(limit, 'XAUUSD'),
+        const includeWait = searchParams.get('includeWait') === 'true';
+        const [signals, ovRes, waitRes] = await Promise.all([
+          d1.getSignals(limit, 'XAUUSD', !includeWait),
           getEngineStub(env).fetch('https://zodice-engine/internal/overview'),
+          getEngineStub(env).fetch('https://zodice-engine/internal/filtered-wait-count'),
         ]);
         const ov = (await ovRes.json()) as { zodiceSummary: unknown; signalPerformance: unknown };
+        const waitJson = (await waitRes.json().catch(() => ({ filteredWaitCount: 0 }))) as { filteredWaitCount?: number };
         return jsonResponse({
           signals,
+          filteredWaitCount: waitJson.filteredWaitCount ?? 0,
           zodiceSummary: ov.zodiceSummary,
           signalPerformance: ov.signalPerformance,
         });
@@ -200,6 +204,24 @@ export default {
 
       if (pathname === '/api/signals/institutional-json' && request.method === 'GET') {
         return forwardToEngine(env, '/internal/institutional-json');
+      }
+
+      if (pathname === '/api/ai/institutional/status' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/ai/institutional/status');
+      }
+
+      if (pathname === '/api/ai/institutional/analyze' && request.method === 'POST') {
+        return forwardToEngine(env, '/internal/ai/institutional/analyze', { method: 'POST' });
+      }
+
+      if (pathname === '/api/ai/institutional/webhook' && request.method === 'POST') {
+        const body = await request.text();
+        const sig = request.headers.get('x-zodice-signature') || '';
+        return forwardToEngine(env, '/internal/ai/institutional/webhook', {
+          method: 'POST',
+          headers: sig ? { 'x-zodice-signature': sig } : undefined,
+          body,
+        });
       }
 
       if (pathname === '/api/scanner') {

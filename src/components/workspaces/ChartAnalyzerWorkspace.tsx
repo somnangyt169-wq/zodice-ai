@@ -83,14 +83,14 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             {deskMode ? 'ZODICE DESK CHART — XAUUSD' : 'ZODICE CHART ANALYZER — XAUUSD'}
           </span>
           <div className="ml-2 flex gap-1">
-            {(['D1', 'H4', 'H1', 'M15', 'M5'] as Timeframe[]).map((t) => (
+            {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTf(t)}
-                className={`rounded-lg px-3 py-1 text-xs font-bold transition ${
+                className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
                   tf === t
-                    ? 'bg-gold text-obsidian'
-                    : 'bg-terminal text-slate-400 hover:text-white'
+                    ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/40'
+                    : 'bg-white/[0.04] text-slate-400 border border-white/[0.06] hover:text-white'
                 }`}
               >
                 {t}

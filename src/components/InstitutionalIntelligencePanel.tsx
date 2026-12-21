@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -6,19 +6,29 @@ import {
   Check,
   Copy,
   Layers,
+  Loader2,
   ShieldCheck,
+  Sparkles,
   Target,
+  Webhook,
 } from 'lucide-react';
 import type { SystemOverviewPayload, Timeframe } from '../../shared/types';
+import { api } from '../services/api';
+import { ExecutionRiskPanel } from './ExecutionRiskPanel';
 
 interface Props {
   overview: SystemOverviewPayload;
 }
 
+type InstitutionalAiStatus = Awaited<ReturnType<typeof api.getInstitutionalAiStatus>>['status'];
+type InstitutionalAiReport = NonNullable<
+  Awaited<ReturnType<typeof api.getInstitutionalAiStatus>>['latestAnalysis']
+>;
+
 const TF_CARD_META: { tf: Timeframe; title: string; subtitle: string }[] = [
-  { tf: 'D1', title: '1D — DAILY MACRO TREND', subtitle: 'Daily Bias, PDH/PDL & Swings' },
-  { tf: 'H4', title: '4H — SWING STRUCTURE', subtitle: 'Dealing Range, EQ & BSL/SSL' },
+  { tf: 'H4', title: '4H — SWING STRUCTURE', subtitle: 'Higher-TF Bias, Dealing Range & BSL/SSL' },
   { tf: 'H1', title: '1H — PRIMARY SMC ANALYSIS', subtitle: 'BOS/CHoCH, OB & FVG/IFVG' },
+  { tf: 'M30', title: '30M — STRUCTURE CONFIRMATION', subtitle: 'Intermediate Order Flow & Equilibrium' },
   { tf: 'M15', title: '15M — SETUP INTELLIGENCE', subtitle: '8 Setup Models & Invalidation' },
   { tf: 'M5', title: '5M — PRECISION ENTRY', subtitle: 'Entry Trigger & SL/TP Validation' },
 ];
@@ -27,6 +37,41 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
   const { zodiceSummary, latestSignal, tvStatus, tick, analysis, newsRisk } = overview;
   const [copied, setCopied] = useState(false);
   const [showRawReport, setShowRawReport] = useState(false);
+  const [aiStatus, setAiStatus] = useState<InstitutionalAiStatus | null>(null);
+  const [aiReport, setAiReport] = useState<InstitutionalAiReport | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void api
+      .getInstitutionalAiStatus()
+      .then((res) => {
+        if (!active) return;
+        setAiStatus(res.status);
+        setAiReport(res.latestAnalysis);
+      })
+      .catch(() => {
+        // Keep panel usable even if status request is temporarily unavailable
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleRunInstitutionalAi = async () => {
+    setAiLoading(true);
+    setAiError(null);
+    try {
+      const res = await api.runInstitutionalAiAnalysis();
+      setAiStatus(res.status);
+      setAiReport(res.analysis);
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Institutional AI analysis failed');
+    } finally {
+      setAiLoading(false);
+    }
+  };
 
   const report = zodiceSummary?.structuredReport ?? latestSignal?.structuredReport;
   const modules = zodiceSummary?.timeframeModules;
@@ -78,9 +123,9 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
       <div className="zodice-card p-4 space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Layers className="h-4 w-4 text-gold" />
-            <span className="text-xs font-black tracking-wider text-gold uppercase">
-              Five-Timeframe Top-Down SMC Hierarchy (1D → 4H → 1H → 15M → 5M)
+            <Layers className="h-4 w-4 text-cyan-300" />
+            <span className="text-xs font-bold tracking-wider text-cyan-200 uppercase">
+              Five-Timeframe Top-Down SMC Hierarchy (4H → 1H → 30M → 15M → 5M)
             </span>
           </div>
           <div className="flex flex-wrap items-center gap-2 text-[11px] font-mono">
@@ -129,7 +174,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/70">
             <div className="text-slate-500 uppercase">Next Required Confirmation</div>
             <div className="mt-0.5 font-semibold text-gold-bright">
-              {zodiceSummary?.nextRequiredConfirmation ?? latestSignal?.nextRequiredConfirmation ?? '1D/4H/1H/15M/5M sync'}
+              {zodiceSummary?.nextRequiredConfirmation ?? latestSignal?.nextRequiredConfirmation ?? '4H/1H/30M/15M/5M sync'}
             </div>
           </div>
           <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/70">
@@ -150,8 +195,8 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
         )}
       </div>
 
-      {/* 1D · 4H · 1H · 15M · 5M Individual Cards */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      {/* 4H · 1H · 30M · 15M · 5M Individual Cards */}
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
         {TF_CARD_META.map(({ tf, title, subtitle }) => {
           const mod = modules?.[tf];
           const ana = analysis[tf];
@@ -368,64 +413,95 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           )}
         </div>
 
-        {/* EXECUTION PANEL */}
-        <div className="zodice-card p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gold">
-              <Target className="h-4 w-4" /> Execution &amp; Risk Panel
-            </span>
-            <span className="inline-flex items-center gap-1 text-[11px] font-mono text-slate-400">
-              <ShieldCheck className="h-3.5 w-3.5 text-bull-bright" />
-              {risk ? `${risk.riskPercent}% Risk` : '0.75% Risk'}
-            </span>
+        {/* INSTITUTIONAL AI ENGINE (GPT-4o / Claude 3.5 Sonnet / Webhook) */}
+        <div className="zodice-glass p-4 space-y-3 flex flex-col">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-cyan-300">
+                <Webhook className="h-4 w-4" /> Institutional AI Engine
+              </span>
+              <p className="mt-0.5 text-[11px] text-slate-400">
+                {aiStatus
+                  ? `${aiStatus.configuredProvider} · ${aiStatus.model}`
+                  : 'Checking server AI provider...'}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleRunInstitutionalAi()}
+              disabled={aiLoading}
+              className="zodice-btn-gold px-3 py-1.5 text-[11px] whitespace-nowrap disabled:opacity-60"
+            >
+              {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
+              {aiLoading ? 'Analyzing...' : 'Deep Brief'}
+            </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-            <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
-              <div className="text-[10px] text-slate-500">ENTRY PRICE</div>
-              <div className="font-bold text-gold-bright">
-                {latestSignal && latestSignal.entryPrice > 0
-                  ? `${latestSignal.entryPrice.toFixed(2)} (${latestSignal.entryType})`
-                  : 'WAIT'}
-              </div>
+          {aiError && (
+            <div className="rounded-lg border border-bear/40 bg-bear/10 px-2.5 py-2 text-[11px] text-bear-bright">
+              {aiError}
             </div>
-            <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
-              <div className="text-[10px] text-slate-500">ENTRY ZONE</div>
-              <div className="font-semibold text-slate-200">
-                {latestSignal && latestSignal.entryPrice > 0
-                  ? `${latestSignal.entryZoneLow.toFixed(2)}–${latestSignal.entryZoneHigh.toFixed(2)}`
-                  : 'N/A'}
+          )}
+
+          {aiReport ? (
+            <div className="space-y-2.5 text-xs flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold font-mono ${badgeTone(aiReport.verdict)}`}>
+                  {aiReport.verdict} · {aiReport.conviction}
+                </span>
+                <span className="text-[10px] font-mono text-slate-400">
+                  {aiReport.provider}
+                  {aiReport.webhookForwarded ? ' · Webhook Sent' : ''}
+                </span>
               </div>
-            </div>
-            <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
-              <div className="text-[10px] text-slate-500">STOP LOSS</div>
-              <div className="font-bold text-bear-bright">
-                {latestSignal && latestSignal.stopLoss > 0 ? latestSignal.stopLoss.toFixed(2) : 'N/A'}
+              <div className="font-semibold text-white leading-snug">{aiReport.headline}</div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">{aiReport.executiveThesis}</p>
+              <div className="space-y-1.5 border-t border-white/[0.08] pt-2 text-[11px]">
+                <div>
+                  <span className="text-slate-400">Liquidity: </span>
+                  <span className="text-slate-200">{aiReport.liquidityThesis}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400">Invalidation: </span>
+                  <span className="text-bear-bright font-mono">{aiReport.structuralInvalidation}</span>
+                </div>
+                <div>
+                  <span className="text-slate-400">Guidance: </span>
+                  <span className="text-cyan-200">{aiReport.executionGuidance}</span>
+                </div>
               </div>
+              {aiReport.riskWarnings.length > 0 && (
+                <div className="text-[10px] text-amber-300/90 border-t border-white/[0.08] pt-2">
+                  {aiReport.riskWarnings.slice(0, 2).join(' · ')}
+                </div>
+              )}
             </div>
-            <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
-              <div className="text-[10px] text-slate-500">RISK / REWARD</div>
-              <div className="font-bold text-slate-100">
-                {latestSignal && latestSignal.rr1 > 0 ? `1:${latestSignal.rr1} / 1:${latestSignal.rr2}` : 'N/A'}
-              </div>
+          ) : (
+            <div className="flex-1 flex flex-col justify-center rounded-xl border border-white/[0.06] bg-white/[0.02] p-3.5 text-[11px] text-slate-400 space-y-1">
+              <div className="font-medium text-slate-200">On-Demand Institutional Synthesis</div>
+              <p>
+                Dispatches the live 4H → 5M SMC snapshot to your configured GPT-4o, Claude 3.5 Sonnet, or signed Webhook endpoint (with deterministic fallback when unconfigured).
+              </p>
             </div>
-            <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
-              <div className="text-[10px] text-slate-500">TP1 / TP2 / TP3</div>
-              <div className="font-bold text-bull-bright text-[11px]">
-                {latestSignal && latestSignal.tp1 > 0
-                  ? `${latestSignal.tp1.toFixed(1)} / ${latestSignal.tp2.toFixed(1)} / ${latestSignal.tp3 > 0 ? latestSignal.tp3.toFixed(1) : 'N/A'}`
-                  : 'N/A'}
-              </div>
-            </div>
-            <div className="rounded-lg bg-terminal p-2 border border-borderSubtle/70">
-              <div className="text-[10px] text-slate-500">POSITION SIZE</div>
-              <div className="font-bold text-slate-100">
-                {risk ? `${risk.recommendedLotSize} lots ($${risk.riskAmountUsd})` : '0.01+ lots'}
-              </div>
-            </div>
+          )}
+
+          <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-1 border-t border-white/[0.06]">
+            <span className="inline-flex items-center gap-1">
+              <ShieldCheck className="h-3 w-3 text-bull-bright" />
+              {risk ? `${risk.riskPercent}% risk profile` : 'Server-side keys only'}
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <Target className="h-3 w-3 text-cyan-300" />
+              {aiReport
+                ? new Date(aiReport.generatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+                : 'Ready'}
+            </span>
           </div>
         </div>
       </div>
+
+      {/* Real-Time Interactive Execution & Risk Panel */}
+      <ExecutionRiskPanel overview={overview} />
 
       {/* ZODICE AI — SMART EXIT INTELLIGENCE */}
       {smartExit && (
@@ -654,9 +730,9 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           <div className="grid grid-cols-1 gap-1.5 md:grid-cols-2 text-xs">
             {(report?.aiReasoning ?? [
               `1. Decision: ${tradeDecision}`,
-              `2. D1 Macro: ${analysis.D1?.summary ?? 'Pending'}`,
-              `3. H4 Swing: ${analysis.H4?.summary ?? 'Pending'}`,
-              `4. H1 Direction: ${analysis.H1?.summary ?? 'Pending'}`,
+              `2. H4 Swing Structure: ${analysis.H4?.summary ?? 'Pending'}`,
+              `3. H1 Primary SMC: ${analysis.H1?.summary ?? 'Pending'}`,
+              `4. M30 Confirmation: ${analysis.M30?.summary ?? 'Pending'}`,
               `5. M15 Setup: ${analysis.M15?.summary ?? 'Pending'}`,
               `6. M5 Entry: ${analysis.M5?.summary ?? 'Pending'}`,
             ]).map((line, i) => (

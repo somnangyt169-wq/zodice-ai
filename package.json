@@ -7,11 +7,11 @@
     "node": ">=22.11.0"
   },
   "scripts": {
-    "dev": "concurrently -n API,UI -c yellow,cyan \"tsx watch server/index.ts\" \"vite\"",
+    "dev": "NODE_ENV=development tsx server/index.ts",
     "dev:server": "tsx watch server/index.ts",
     "dev:ui": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
-    "start": "node dist/server/index.js",
+    "start": "NODE_ENV=production node dist/server/index.js",
     "deploy": "npm run build && wrangler deploy",
     "db:migrate:remote": "wrangler d1 migrations apply zodice-ai-db --remote",
     "test": "vitest run",
@@ -28,7 +28,6 @@
     "zod": "^3.23.8"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261214.1",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",
     "@types/node": "^22.10.0",

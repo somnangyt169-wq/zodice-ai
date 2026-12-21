@@ -186,14 +186,19 @@ export class AppDatabase {
       .run(status, Date.now(), invalidationReason, id);
   }
 
-  public getSignals(limit = 50, symbol?: MarketSymbol): SignalRecord[] {
+  public getSignals(limit = 50, symbol?: MarketSymbol, actionableOnly = false): SignalRecord[] {
+    const decisionClause = actionableOnly ? ` AND decision IN ('BUY', 'SELL')` : '';
     const rows = symbol
       ? (this.db
-          .prepare('SELECT * FROM signals WHERE symbol = ? ORDER BY created_at DESC LIMIT ?')
+          .prepare(`SELECT * FROM signals WHERE symbol = ?${decisionClause} ORDER BY created_at DESC LIMIT ?`)
           .all(symbol, limit) as Record<string, unknown>[])
-      : (this.db
-          .prepare('SELECT * FROM signals ORDER BY created_at DESC LIMIT ?')
-          .all(limit) as Record<string, unknown>[]);
+      : actionableOnly
+        ? (this.db
+            .prepare(`SELECT * FROM signals WHERE decision IN ('BUY', 'SELL') ORDER BY created_at DESC LIMIT ?`)
+            .all(limit) as Record<string, unknown>[])
+        : (this.db
+            .prepare('SELECT * FROM signals ORDER BY created_at DESC LIMIT ?')
+            .all(limit) as Record<string, unknown>[]);
     return rows.map((r) => this.mapSignalRow(r));
   }
 

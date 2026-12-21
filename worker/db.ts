@@ -225,16 +225,22 @@ export class WorkerD1Database {
       .run();
   }
 
-  public async getSignals(limit = 50, symbol?: MarketSymbol): Promise<SignalRecord[]> {
-    const res = symbol
-      ? await this.db
-          .prepare('SELECT * FROM signals WHERE symbol = ? ORDER BY created_at DESC LIMIT ?')
-          .bind(symbol, limit)
-          .all()
-      : await this.db
-          .prepare('SELECT * FROM signals ORDER BY created_at DESC LIMIT ?')
-          .bind(limit)
-          .all();
+  public async getSignals(limit = 50, symbol?: MarketSymbol, actionableOnly = false): Promise<SignalRecord[]> {
+    const conds: string[] = [];
+    const args: unknown[] = [];
+    if (symbol) {
+      conds.push('symbol = ?');
+      args.push(symbol);
+    }
+    if (actionableOnly) {
+      conds.push("decision IN ('BUY', 'SELL')");
+    }
+    const where = conds.length > 0 ? ` WHERE ${conds.join(' AND ')}` : '';
+    args.push(limit);
+    const res = await this.db
+      .prepare(`SELECT * FROM signals${where} ORDER BY created_at DESC LIMIT ?`)
+      .bind(...args)
+      .all();
     return (res.results as Record<string, unknown>[]).map((r) => this.mapSignalRow(r));
   }
 

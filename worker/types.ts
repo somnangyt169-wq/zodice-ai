@@ -10,6 +10,12 @@ export interface Env {
   FINNHUB_API_KEY?: string;
   FRED_API_KEY?: string;
   AI_REASONING_API_KEY?: string;
+  AI_WEBHOOK_URL?: string;
+  AI_WEBHOOK_SECRET?: string;
+  OPENAI_API_KEY?: string;
+  OPENAI_MODEL?: string;
+  ANTHROPIC_API_KEY?: string;
+  ANTHROPIC_MODEL?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
 }

@@ -23,6 +23,8 @@ import {
   Settings,
   Sparkles,
   Terminal,
+  Volume2,
+  VolumeX,
   X,
   Zap,
 } from 'lucide-react';
@@ -43,6 +45,7 @@ import type {
   WorkspaceId,
 } from '../shared/types';
 import { api } from './services/api';
+import { soundAlerts } from './services/soundAlerts';
 import { tNav, TRANSLATIONS, normalizeLanguage } from './i18n/translations';
 import { LanguageProvider } from './i18n/LanguageContext';
 import { OverviewWorkspace } from './components/workspaces/OverviewWorkspace';
@@ -195,10 +198,20 @@ export default function App() {
   const [researchItems, setResearchItems] = useState<ResearchItem[]>([]);
   const [preferences, setPreferences] = useState<UserPreferences | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  const [soundMuted, setSoundMuted] = useState<boolean>(() => soundAlerts.isMuted());
   const [lastAnalyzedAt, setLastAnalyzedAt] = useState<number | null>(null);
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const analyzingMarketRef = useRef<MarketSymbol | null>(null);
+
+  const handleToggleSound = () => {
+    const nextMuted = !soundMuted;
+    setSoundMuted(nextMuted);
+    soundAlerts.setMuted(nextMuted);
+    if (!nextMuted) {
+      soundAlerts.play('BUY_SIGNAL', true);
+    }
+  };
 
   const loadAll = useCallback(async () => {
     try {
@@ -207,9 +220,9 @@ export default function App() {
 
       const [
         scanRes,
-        d1,
         h4,
         h1,
+        m30,
         m15,
         m5,
         sigRes,
@@ -220,9 +233,9 @@ export default function App() {
         setRes,
       ] = await Promise.allSettled([
         api.getMarketScanner(),
-        api.getCandles('D1'),
         api.getCandles('H4'),
         api.getCandles('H1'),
+        api.getCandles('M30'),
         api.getCandles('M15'),
         api.getCandles('M5'),
         api.getSignals('XAUUSD'),
@@ -235,15 +248,17 @@ export default function App() {
 
       if (scanRes.status === 'fulfilled') setScanner(scanRes.value);
       setCandlesByTf({
-        D1: d1.status === 'fulfilled' ? d1.value.candles : [],
+        D1: [],
         H4: h4.status === 'fulfilled' ? h4.value.candles : [],
         H1: h1.status === 'fulfilled' ? h1.value.candles : [],
-        M30: [],
+        M30: m30.status === 'fulfilled' ? m30.value.candles : [],
         M15: m15.status === 'fulfilled' ? m15.value.candles : [],
         M5: m5.status === 'fulfilled' ? m5.value.candles : [],
         M1: [],
       });
-      if (sigRes.status === 'fulfilled') setSignals(sigRes.value.signals);
+      if (sigRes.status === 'fulfilled') {
+        setSignals(sigRes.value.signals.filter((s) => s.decision === 'BUY' || s.decision === 'SELL'));
+      }
       if (newsRes.status === 'fulfilled') {
         setEvents(newsRes.value.events);
         setNewsStatus(newsRes.value.status);
@@ -279,7 +294,7 @@ export default function App() {
     const wsUrl =
       envWs ||
       (window.location.hostname.endsWith('.pages.dev')
-        ? 'wss://zodice-ai.somnangyt169.workers.dev/ws'
+        ? 'wss://zodice.zodice.workers.dev/ws'
         : `${proto}//${window.location.host}/ws`);
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
@@ -307,11 +322,25 @@ export default function App() {
             setCandlesByTf((prev) => ({ ...prev, [timeframe]: candles }));
           } else if (msg.type === 'signal_update') {
             const sig = msg.payload as SignalRecord;
-            setSignals((prev) => [sig, ...prev.filter((s) => s.id !== sig.id)].slice(0, 50));
+            if (sig.decision === 'BUY' || sig.decision === 'SELL') {
+              setSignals((prev) => [sig, ...prev.filter((s) => s.id !== sig.id)].slice(0, 100));
+              if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT' || sig.status === 'TP3 HIT') {
+                soundAlerts.play('TP_HIT');
+              } else if (sig.status === 'STOP LOSS HIT') {
+                soundAlerts.play('SL_HIT');
+              } else if (sig.decision === 'BUY') {
+                soundAlerts.play('BUY_SIGNAL');
+              } else {
+                soundAlerts.play('SELL_SIGNAL');
+              }
+            }
           } else if (msg.type === 'alert') {
             const alt = msg.payload as AlertRecord;
             setAlerts((prev) => [alt, ...prev.filter((x) => x.id !== alt.id)].slice(0, 100));
             setToastAlert(alt);
+            if (alt.type === 'TV_DISCONNECTED' || alt.type === 'STALE_DATA' || alt.type === 'SPREAD_WARNING') {
+              soundAlerts.play('FEED_WARNING');
+            }
           }
         } catch {
           // Ignore malformed WS frame
@@ -350,7 +379,9 @@ export default function App() {
       const res = await api.analyzeNow('XAUUSD', null, controller.signal);
       if (controller.signal.aborted) return;
       setLastAnalyzedAt(res.analyzedAt ?? Date.now());
-      setSignals((prev) => [res.signal, ...prev.filter((s) => s.id !== res.signal.id)]);
+      if (res.signal.decision === 'BUY' || res.signal.decision === 'SELL') {
+        setSignals((prev) => [res.signal, ...prev.filter((s) => s.id !== res.signal.id)]);
+      }
       if (res.overview) {
         setOverview(res.overview);
       } else {
@@ -507,6 +538,15 @@ export default function App() {
             {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
           </span>
           <button
+            type="button"
+            onClick={handleToggleSound}
+            className="zodice-btn-ghost p-1.5"
+            aria-label={soundMuted ? 'Enable acoustic alerts' : 'Mute acoustic alerts'}
+            title={soundMuted ? 'Enable acoustic alerts' : 'Mute acoustic alerts'}
+          >
+            {soundMuted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-cyan-300" />}
+          </button>
+          <button
             onClick={() => setMobileMenuOpen((v) => !v)}
             className="zodice-btn-ghost p-1.5"
             aria-label="Toggle Menu"
@@ -559,39 +599,47 @@ export default function App() {
           sidebarCollapsed ? 'lg:pl-[74px]' : 'lg:pl-64'
         }`}
       >
-        {/* Desktop Status Header with Instant Market Selector */}
-        <div className="hidden lg:flex sticky top-0 z-20 items-center justify-between border-b border-indigo-400/20 bg-[#060919]/75 px-6 py-3 text-xs backdrop-blur-md">
+        {/* Desktop Frosted Glass Header */}
+        <div className="hidden lg:flex sticky top-0 z-20 items-center justify-between border-b border-white/[0.09] bg-[#060b16]/75 px-6 py-3 text-xs backdrop-blur-xl">
           <div className="flex items-center gap-4">
-            <span className="font-extrabold text-white uppercase tracking-wider">
+            <span className="font-bold text-white tracking-tight whitespace-nowrap">
               {tNav(language, activeTab, NAV_ITEMS.find((n) => n.id === activeTab)?.label || 'Overview')}
             </span>
-            <span className="text-slate-600">|</span>
-            <span className="rounded-xl border border-gold/40 bg-gradient-to-r from-amber-500/20 to-gold-bright/20 px-2.5 py-1 text-[11px] font-bold text-gold-bright">
-              {i18n.common.goldMarket}
-            </span>
-            <span className="font-mono text-slate-300">
-              XAUUSD:{' '}
-              <strong className="text-gold-bright tabular-nums">
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="font-mono text-slate-300 whitespace-nowrap tabular-nums">
+              XAUUSD{' '}
+              <strong className="text-cyan-300">
                 {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
               </strong>
             </span>
+            <span className="text-slate-600" aria-hidden="true">·</span>
+            <span className="text-slate-400 whitespace-nowrap">4H → 1H → 30M → 15M → 5M</span>
           </div>
-          <div className="flex items-center gap-4 font-mono text-[11px]">
-            <div className="flex items-center rounded-lg border border-indigo-400/25 bg-[#040714] p-0.5 text-[10px]">
+          <div className="flex items-center gap-3 font-mono text-[11px]">
+            <button
+              type="button"
+              onClick={handleToggleSound}
+              title={soundMuted ? 'Enable acoustic alerts' : 'Mute acoustic alerts'}
+              className={`zodice-btn-ghost px-2.5 py-1 text-[11px] ${soundMuted ? 'text-slate-400' : 'text-cyan-300 border-cyan-400/30'}`}
+            >
+              {soundMuted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {soundMuted ? 'Sound Off' : 'Sound On'}
+            </button>
+            <div className="flex items-center rounded-lg border border-white/[0.1] bg-white/[0.04] p-0.5 text-[10px]">
               {(['en', 'km'] as AppLanguage[]).map((lang) => (
                 <button
                   key={lang}
                   onClick={() => handleSetLanguage(lang)}
-                  className={`rounded px-2 py-0.5 font-bold ${
-                    language === lang ? 'bg-violet-500 text-white' : 'text-slate-400 hover:text-white'
+                  className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                    language === lang ? 'bg-cyan-400/20 text-cyan-200' : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   {lang === 'en' ? 'EN' : 'ខ្មែរ'}
                 </button>
               ))}
             </div>
-            <span className="flex items-center gap-1.5 text-slate-400">
-              <Activity className="h-3.5 w-3.5 text-violet-300" />
+            <span className="flex items-center gap-1.5 text-slate-400 whitespace-nowrap">
+              <Activity className="h-3.5 w-3.5 text-sky-300" />
               {i18n.newsRiskLabel}:{' '}
               <strong
                 className={
@@ -605,10 +653,10 @@ export default function App() {
                 {overview?.newsRisk || 'UNKNOWN'}
               </strong>
             </span>
-            <span className="flex items-center gap-1.5 text-slate-300">
+            <span className="flex items-center gap-1.5 text-slate-300 whitespace-nowrap">
               <Radio
                 className={`h-3.5 w-3.5 ${
-                  overview?.tvStatus.feedStatus === 'LIVE' ? 'text-bull-bright' : 'text-gold'
+                  overview?.tvStatus.feedStatus === 'LIVE' ? 'text-bull-bright' : 'text-amber-300'
                 }`}
               />
               {overview?.tvStatus.feedStatus || 'CONNECTING'}

@@ -31,7 +31,7 @@ import type {
   ZodiceDecisionSummary,
 } from '../../shared/types';
 
-const WORKER_API_URL = 'https://zodice-ai.somnangyt169.workers.dev';
+const WORKER_API_URL = 'https://zodice.zodice.workers.dev';
 const API_BASE =
   (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_API_URL?.replace(/\/+$/, '') ||
   (typeof window !== 'undefined' && window.location.hostname.endsWith('.pages.dev') ? WORKER_API_URL : '');
@@ -58,12 +58,13 @@ export const api = {
       indicators: IndicatorSnapshot | null;
       analysis: TimeframeAnalysis | null;
     }>(`/api/tv/candles?tf=${tf}`),
-  getSignals: (symbol?: MarketSymbol) =>
+  getSignals: (symbol?: MarketSymbol, includeWait = false) =>
     request<{
       signals: SignalRecord[];
+      filteredWaitCount?: number;
       zodiceSummary: ZodiceDecisionSummary | null;
       signalPerformance: SignalPerformanceStats;
-    }>(`/api/signals${symbol ? `?symbol=${symbol}` : ''}`),
+    }>(`/api/signals?${new URLSearchParams({ ...(symbol ? { symbol } : {}), ...(includeWait ? { includeWait: 'true' } : {}) }).toString()}`),
   analyzeNow: (
     symbol: MarketSymbol = 'XAUUSD',
     accountBalanceUsd?: number | null,
@@ -225,6 +226,61 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ imageBase64, fileName }),
     }),
+  getInstitutionalAiStatus: () =>
+    request<{
+      status: {
+        configuredProvider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
+        webhookConfigured: boolean;
+        openaiConfigured: boolean;
+        anthropicConfigured: boolean;
+        lastAnalysisAt: number | null;
+        lastWebhookCallbackAt: number | null;
+        model: string;
+      };
+      latestAnalysis: {
+        provider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
+        model: string;
+        generatedAt: number;
+        headline: string;
+        verdict: 'BUY' | 'SELL' | 'WAIT' | 'NO_TRADE';
+        conviction: 'HIGH' | 'MODERATE' | 'LOW';
+        executiveThesis: string;
+        timeframeAlignment: Array<{ timeframe: Timeframe; label: string; bias: string; note: string }>;
+        liquidityThesis: string;
+        structuralInvalidation: string;
+        executionGuidance: string;
+        riskWarnings: string[];
+        webhookForwarded: boolean;
+      } | null;
+    }>('/api/ai/institutional/status'),
+  runInstitutionalAiAnalysis: () =>
+    request<{
+      ok: boolean;
+      status: {
+        configuredProvider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
+        webhookConfigured: boolean;
+        openaiConfigured: boolean;
+        anthropicConfigured: boolean;
+        lastAnalysisAt: number | null;
+        lastWebhookCallbackAt: number | null;
+        model: string;
+      };
+      analysis: {
+        provider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
+        model: string;
+        generatedAt: number;
+        headline: string;
+        verdict: 'BUY' | 'SELL' | 'WAIT' | 'NO_TRADE';
+        conviction: 'HIGH' | 'MODERATE' | 'LOW';
+        executiveThesis: string;
+        timeframeAlignment: Array<{ timeframe: Timeframe; label: string; bias: string; note: string }>;
+        liquidityThesis: string;
+        structuralInvalidation: string;
+        executionGuidance: string;
+        riskWarnings: string[];
+        webhookForwarded: boolean;
+      };
+    }>('/api/ai/institutional/analyze', { method: 'POST' }),
   getResearch: () => request<{ items: ResearchItem[] }>('/api/research'),
   addResearch: (body: {
     category: ResearchItem['category'];

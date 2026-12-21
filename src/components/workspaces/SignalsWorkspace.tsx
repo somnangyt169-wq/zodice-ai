@@ -80,10 +80,18 @@ export const SignalsWorkspace: React.FC<Props> = ({
     activeLesson: string;
   } | null>(null);
 
+  const [filteredWaitCount, setFilteredWaitCount] = useState<number>(0);
+
   const loadLearning = async () => {
     try {
-      const res = await api.getLearningStats();
-      setLearning(res);
+      const [learnRes, sigRes] = await Promise.allSettled([
+        api.getLearningStats(),
+        api.getSignals(activeMarket),
+      ]);
+      if (learnRes.status === 'fulfilled') setLearning(learnRes.value);
+      if (sigRes.status === 'fulfilled' && typeof sigRes.value.filteredWaitCount === 'number') {
+        setFilteredWaitCount(sigRes.value.filteredWaitCount);
+      }
     } catch {
       // ignore
     }
@@ -91,7 +99,12 @@ export const SignalsWorkspace: React.FC<Props> = ({
 
   useEffect(() => {
     void loadLearning();
-  }, [signals.length]);
+  }, [signals.length, activeMarket]);
+
+  // Strict ledger filter: only actionable BUY / SELL signals are displayed
+  const actionableSignals = signals.filter(
+    (s) => s.decision === 'BUY' || s.decision === 'SELL'
+  );
 
   const handleMarkOutcome = async (
     sig: SignalRecord,
@@ -140,7 +153,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
               {aiWorkspaceMode ? dict.nav['ai-workspace'] : dict.nav['live-signals']} — {activeMarket}
             </h2>
             <p className="text-xs text-slate-400">
-              {dict.signals.liveAiDecision} · 1D → 4H → 1H → 15M → 5M ({dict.signals.validationGates} · SMC Only OB+BOS/CHoCH+FVG/iFVG)
+              {dict.signals.liveAiDecision} · 4H → 1H → 30M → 15M → 5M ({dict.signals.validationGates} · Actionable BUY/SELL Only)
             </p>
           </div>
         </div>
@@ -172,10 +185,10 @@ export const SignalsWorkspace: React.FC<Props> = ({
           {analyzing && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-cyan-300 animate-pulse">
-                ANALYZING {activeMarket} (1D · 4H · 1H · 15M · 5M + SMC + 1:1.5+ R:R)...
+                ANALYZING {activeMarket} (4H · 1H · 30M · 15M · 5M + SMC + 1:1.5+ R:R)...
               </span>
               <div className="flex items-center gap-1.5 font-mono text-[11px]">
-                {(['1D', '4H', '1H', '15M', '5M'] as const).map((tfLabel, idx) => (
+                {(['4H', '1H', '30M', '15M', '5M'] as const).map((tfLabel, idx) => (
                   <span
                     key={tfLabel}
                     className={`rounded px-2 py-0.5 border transition ${idx <= analyzeStepIdx
@@ -197,17 +210,17 @@ export const SignalsWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Unified 5-Timeframe Top-Down Matrix (1D / 4H / 1H / 15M / 5M) */}
+      {/* Unified 5-Timeframe Top-Down Matrix (4H / 1H / 30M / 15M / 5M) */}
       {zodiceSummary && (
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-5">
-          {(['D1', 'H4', 'H1', 'M15', 'M5'] as Timeframe[]).map((tf) => {
+          {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((tf) => {
             const st = zodiceSummary.timeframeStates[tf];
             const tfAna = overview.analysis[tf];
             const pdZone = tfAna?.premiumDiscount?.currentZone;
             const eq = tfAna?.premiumDiscount?.equilibrium;
-            const tfShort = tf === 'H1' ? '1H' : tf.replace('M', '') + 'M';
+            const tfShort = tf === 'H4' ? '4H' : tf === 'H1' ? '1H' : tf.replace('M', '') + 'M';
             return (
-              <div key={tf} className="rounded-xl border border-borderSubtle bg-panel p-3.5 text-xs space-y-1.5">
+              <div key={tf} className="zodice-glass p-3.5 text-xs space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="font-mono font-bold text-white">
                     {tfShort}{' '}
@@ -801,9 +814,20 @@ export const SignalsWorkspace: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Signal Desk Cards (Zoqira-inspired Opened / Closed / Conviction Cards) */}
+      {/* Signal Desk Cards (Strictly Actionable BUY/SELL Trade Signals Only) */}
+      {actionableSignals.length === 0 ? (
+        <div className="zodice-glass p-6 text-center space-y-1.5">
+          <div className="text-sm font-semibold text-white">
+            No Actionable Trade Signals Yet
+          </div>
+          <p className="text-xs text-slate-400">
+            Monitoring 4H → 1H → 30M → 15M → 5M every 10–15s. All WAIT states are suppressed from the ledger
+            {filteredWaitCount > 0 ? ` (${filteredWaitCount} WAIT cycle${filteredWaitCount === 1 ? '' : 's'} filtered this session)` : ''}.
+          </p>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {signals
+        {actionableSignals
           .filter((s) => {
             if (laneFilter === 'DESK' && s.confidenceScore < 65) return false;
             if (laneFilter === 'TERMINAL' && s.confidenceScore >= 65) return false;
@@ -982,15 +1006,22 @@ export const SignalsWorkspace: React.FC<Props> = ({
             );
           })}
       </div>
+      )}
 
       {/* Historical Signal Ledger */}
-      <div className="rounded-xl border border-borderSubtle bg-panel p-4">
-        <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-3">
-          Signal History Ledger (Mark BUY/SELL Right or Wrong to Train ZODICE)
-        </h3>
+      <div className="zodice-glass p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
+            Signal History Ledger · Actionable Trade Signals Only (WAIT Filtered)
+          </h3>
+          <span className="text-[11px] font-mono text-cyan-300/90">
+            {actionableSignals.length} trade signal{actionableSignals.length === 1 ? '' : 's'}
+            {filteredWaitCount > 0 ? ` · ${filteredWaitCount} WAIT suppressed` : ''}
+          </span>
+        </div>
         <div className="max-h-72 overflow-auto">
           <table className="w-full text-left text-xs font-mono">
-            <thead className="border-b border-borderSubtle text-slate-500">
+            <thead className="border-b border-white/[0.08] text-slate-400">
               <tr>
                 <th className="py-2 pr-3">Time</th>
                 <th className="py-2 pr-3">Decision</th>
@@ -1002,13 +1033,19 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 <th className="py-2">Feedback</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-borderSubtle/50">
-              {signals.map((s) => (
-                <tr key={s.id} className="hover:bg-panelHover">
+            <tbody className="divide-y divide-white/[0.05]">
+              {actionableSignals.length === 0 ? (
+                <tr>
+                  <td colSpan={8} className="py-6 text-center font-sans text-xs text-slate-400">
+                    No BUY/SELL trade signals have cleared all validation gates yet.
+                  </td>
+                </tr>
+              ) : actionableSignals.map((s) => (
+                <tr key={s.id} className="hover:bg-white/[0.03]">
                   <td className="py-2 pr-3 text-slate-400">
                     {new Date(s.createdAt).toLocaleString()}
                   </td>
-                  <td className="py-2 pr-3 font-bold text-white">{s.decision}</td>
+                  <td className={`py-2 pr-3 font-bold ${s.decision === 'BUY' ? 'text-bull-bright' : 'text-bear-bright'}`}>{s.decision}</td>
                   <td className="py-2 pr-3 text-gold">{s.status}</td>
                   <td className="py-2 pr-3">{s.entryPrice > 0 ? s.entryPrice.toFixed(2) : '--'}</td>
                   <td className="py-2 pr-3 text-bear-bright">{s.stopLoss > 0 ? s.stopLoss.toFixed(2) : '--'}</td>

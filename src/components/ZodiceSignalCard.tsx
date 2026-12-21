@@ -12,7 +12,8 @@ interface Props {
   analyzing?: boolean;
 }
 
-const AUTO_ANALYZE_INTERVAL_SEC = 30;
+const AUTO_ANALYZE_DEFAULT_SEC = 12;
+const AUTO_ANALYZE_OPTIONS = [10, 12, 15] as const;
 
 const TF_LABELS: Record<Timeframe, string> = {
   D1: '1D',
@@ -43,35 +44,50 @@ export const ZodiceSignalCard: React.FC<Props> = ({
 }) => {
   const { language, dict } = useTranslation();
   const [autoAnalyze, setAutoAnalyze] = useState(true);
+  const [autoIntervalSec, setAutoIntervalSec] = useState<number>(AUTO_ANALYZE_DEFAULT_SEC);
   const [unlockingRisk, setUnlockingRisk] = useState(false);
-  const [autoCountdown, setAutoCountdown] = useState(AUTO_ANALYZE_INTERVAL_SEC);
+  const [autoCountdown, setAutoCountdown] = useState(AUTO_ANALYZE_DEFAULT_SEC);
   const [nowMs, setNowMs] = useState(Date.now());
   const onAnalyzeNowRef = useRef(onAnalyzeNow);
-  onAnalyzeNowRef.current = onAnalyzeNow;
+  const countdownRef = useRef(AUTO_ANALYZE_DEFAULT_SEC);
+  const intervalRef = useRef(AUTO_ANALYZE_DEFAULT_SEC);
+
+  useEffect(() => {
+    onAnalyzeNowRef.current = onAnalyzeNow;
+  }, [onAnalyzeNow]);
+
+  useEffect(() => {
+    intervalRef.current = autoIntervalSec;
+    countdownRef.current = autoIntervalSec;
+    setAutoCountdown(autoIntervalSec);
+  }, [autoIntervalSec]);
 
   const { tick, tvStatus, latestSignal, analysis, indicators, zodiceSummary, signalPerformance, lastSuccessfulAnalysisAt } = overview;
   const activeAna = analysis[selectedTf];
   const activeInd = indicators[selectedTf];
 
-  // 1s live clock + Auto-Analyze 30s countdown (uses ref so live ticks never reset/delay the timer)
+  // 1s live clock + Auto-Analyze 10-15s countdown (uses ref so live ticks never reset/delay the timer
+  // and onAnalyzeNow is never invoked inside a React state updater function)
   useEffect(() => {
     const id = window.setInterval(() => {
       setNowMs(Date.now());
       if (autoAnalyze && onAnalyzeNowRef.current) {
-        setAutoCountdown((prev) => {
-          if (prev <= 1) {
-            onAnalyzeNowRef.current?.();
-            return AUTO_ANALYZE_INTERVAL_SEC;
-          }
-          return prev - 1;
-        });
+        countdownRef.current -= 1;
+        if (countdownRef.current <= 0) {
+          countdownRef.current = intervalRef.current;
+          setAutoCountdown(intervalRef.current);
+          onAnalyzeNowRef.current();
+        } else {
+          setAutoCountdown(countdownRef.current);
+        }
       }
     }, 1000);
     return () => clearInterval(id);
   }, [autoAnalyze]);
 
   const handleManualAnalyze = () => {
-    setAutoCountdown(AUTO_ANALYZE_INTERVAL_SEC);
+    countdownRef.current = intervalRef.current;
+    setAutoCountdown(intervalRef.current);
     onAnalyzeNow?.();
   };
 
@@ -187,31 +203,49 @@ export const ZodiceSignalCard: React.FC<Props> = ({
 
   return (
     <div className="space-y-3">
-      {/* Full-width Gold Auto-Analyze Bar */}
+      {/* Full-width Auto-Analyze Bar (10–15s continuous monitoring) */}
       {onAnalyzeNow && (
         <div className="space-y-2">
           <button
             onClick={handleManualAnalyze}
             disabled={analyzing}
-            className="w-full zodice-btn-gold py-3 px-4 text-xs uppercase tracking-wider"
+            className="w-full zodice-btn-gold py-3 px-4 text-xs tracking-wide"
           >
             <Zap className={`h-4 w-4 ${analyzing ? 'animate-pulse' : ''}`} />
-            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (1D · 4H · 1H · 15M · 5M)
+            {analyzing ? dict.common.analyzing : dict.common.analyzeNow} (4H · 1H · 30M · 15M · 5M)
           </button>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-400/20 bg-terminal/85 px-3.5 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-white/[0.03] backdrop-blur-md px-3.5 py-2 text-[11px]">
             <span className="text-slate-400">
-              <strong className="text-cyan-300">ZODICE SMC ENGINE</strong> · Scans 1D → 4H → 1H → 15M → 5M TradingView feeds · Min 1:1.5 R:R.
+              <strong className="text-cyan-300">5-TF SMC Engine</strong> · Top-down 4H → 1H → 30M → 15M → 5M · WAIT logs filtered
             </span>
-            <button
-              onClick={() => setAutoAnalyze((v) => !v)}
-              className={`zodice-btn rounded-full px-3 py-1 text-[11px] border ${
-                autoAnalyze
-                  ? 'border-bull/50 bg-bull/15 text-bull-bright'
-                  : 'border-borderSubtle bg-panel text-slate-400 hover:text-white'
-              }`}
-            >
-              Auto Analyze: {autoAnalyze ? `ON (${autoCountdown}s)` : 'OFF'}
-            </button>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-0.5 rounded-lg bg-slate-950/60 p-0.5 border border-white/[0.08]">
+                {AUTO_ANALYZE_OPTIONS.map((sec) => (
+                  <button
+                    key={sec}
+                    type="button"
+                    onClick={() => setAutoIntervalSec(sec)}
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-mono font-semibold transition-colors ${
+                      autoIntervalSec === sec
+                        ? 'bg-cyan-400/20 text-cyan-200'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    {sec}s
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => setAutoAnalyze((v) => !v)}
+                className={`zodice-btn rounded-lg px-3 py-1 text-[11px] border ${
+                  autoAnalyze
+                    ? 'border-emerald-400/40 bg-emerald-500/15 text-bull-bright'
+                    : 'border-white/[0.1] bg-white/[0.04] text-slate-400 hover:text-white'
+                }`}
+              >
+                Auto: {autoAnalyze ? `${autoCountdown}s` : 'Off'}
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -250,17 +284,17 @@ export const ZodiceSignalCard: React.FC<Props> = ({
               </span>
             )}
             <span className="text-base font-extrabold text-white tracking-wide">XAUUSD</span>
-            <div className="flex items-center gap-1 rounded-lg bg-terminal p-1 border border-borderSubtle">
-              {(['D1', 'H4', 'H1', 'M15', 'M5'] as Timeframe[]).map((tf) => {
+            <div className="flex items-center gap-1 rounded-lg bg-slate-950/60 p-1 border border-white/[0.08]">
+              {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((tf) => {
                 const active = selectedTf === tf;
                 return (
                   <button
                     key={tf}
                     onClick={() => onSelectTf(tf)}
-                    className={`rounded-md px-2.5 py-0.5 text-xs font-bold transition ${
+                    className={`rounded-md px-2.5 py-0.5 text-xs font-semibold transition-colors ${
                       active
-                        ? 'bg-gold text-obsidian shadow-sm'
-                        : 'text-slate-400 hover:text-white'
+                        ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/40'
+                        : 'text-slate-400 hover:text-white border border-transparent'
                     }`}
                   >
                     {TF_LABELS[tf]}
@@ -362,7 +396,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                       : 'border-bull/40 bg-bull/10 text-bull-bright';
             return (
               <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${regimeBadgeClass}`}>
-                ZODICE SMC 1D·4H·1H·15M·5M · {displayRegime}
+                4H·1H·30M·15M·5M · {displayRegime}
               </span>
             );
           })()}

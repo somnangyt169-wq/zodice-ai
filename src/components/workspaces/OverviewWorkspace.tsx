@@ -70,7 +70,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
             {dict.appTitle} — {dict.appSubtitle}
           </div>
           <div className="text-[11px] text-slate-400">
-            1D {dict.timeframes.D1.role} → 4H {dict.timeframes.H4.role} → 1H {dict.timeframes.H1.role} → 15M {dict.timeframes.M15.role} → 5M {dict.timeframes.M5.role}
+            4H Swing → 1H Primary → 30M Structure → 15M Setup → 5M Entry
           </div>
         </div>
         <div className="flex items-center gap-2 text-xs font-mono">
@@ -284,20 +284,20 @@ export const OverviewWorkspace: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* 5-Timeframe Top-Down Pipeline (1D → 4H → 1H → 15M → 5M) */}
+        {/* 5-Timeframe Top-Down Pipeline (4H → 1H → 30M → 15M → 5M) */}
         <div className="zodice-card-interactive p-5">
           <div className="flex items-center justify-between text-xs text-slate-400">
             <span className="flex items-center gap-1.5 font-semibold text-slate-200">
-              <Layers className="h-3.5 w-3.5 text-gold" /> 5-TF Top-Down SMC (1D→5M)
+              <Layers className="h-3.5 w-3.5 text-cyan-300" /> 5-TF Top-Down SMC (4H→5M)
             </span>
             <span>{overview.symbolSpec.marketStatus}</span>
           </div>
           <div className="mt-3 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-2">
             {(
               [
-                ['D1', '1D Macro'],
                 ['H4', '4H Swing'],
                 ['H1', '1H Primary'],
+                ['M30', '30M Struct'],
                 ['M15', '15M Setup'],
                 ['M5', '5M Entry'],
               ] as const

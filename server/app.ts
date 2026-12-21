@@ -7,10 +7,21 @@ import type { PlatformOrchestrator } from './services/orchestrator.js';
 import { routeStrategies } from './engines/strategyRouter.js';
 import { formatInstitutionalJson } from './engines/institutionalJsonFormatter.js';
 
-export function createApp(orchestrator: PlatformOrchestrator): express.Express {
+export function createApp(
+  orchestrator: PlatformOrchestrator,
+  options: { serveStatic?: boolean } = {}
+): express.Express {
+  const serveStatic = options.serveStatic ?? process.env.NODE_ENV === 'production';
   const app = express();
   app.use(cors());
-  app.use(express.json({ limit: '12mb' }));
+  app.use(
+    express.json({
+      limit: '12mb',
+      verify: (req, _res, buf) => {
+        (req as express.Request & { rawBody?: string }).rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
   app.get('/api/health', (_req, res) => {
     res.json({
@@ -41,9 +52,9 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     res.json({
       xauusd: orchestrator.xauFeed.getIntervalMapping(),
       xauFreshness: {
-        D1: orchestrator.xauFeed.getTimeframeFreshness('D1'),
         H4: orchestrator.xauFeed.getTimeframeFreshness('H4'),
         H1: orchestrator.xauFeed.getTimeframeFreshness('H1'),
+        M30: orchestrator.xauFeed.getTimeframeFreshness('M30'),
         M15: orchestrator.xauFeed.getTimeframeFreshness('M15'),
         M5: orchestrator.xauFeed.getTimeframeFreshness('M5'),
       },
@@ -52,8 +63,8 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
 
   app.get('/api/tv/candles', (req, res) => {
     const tf = (String(req.query.tf || 'M15').toUpperCase() as Timeframe);
-    if (!['D1', 'H4', 'H1', 'M15', 'M5'].includes(tf)) {
-      res.status(400).json({ error: 'Invalid timeframe. Supported: D1, H4, H1, M15, M5' });
+    if (!['H4', 'H1', 'M30', 'M15', 'M5', 'D1', 'M1'].includes(tf)) {
+      res.status(400).json({ error: 'Invalid timeframe. Supported: H4, H1, M30, M15, M5' });
       return;
     }
     res.json({
@@ -156,10 +167,12 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
 
   // ==================== SIGNALS & ANALYSIS (XAUUSD ONLY) ====================
   app.get('/api/signals', (req, res) => {
-    const limit = Number(req.query.limit || 50);
+    const limit = Math.min(500, Math.max(1, Number(req.query.limit || 50)));
+    const includeWait = String(req.query.includeWait || 'false').toLowerCase() === 'true';
     const overview = orchestrator.getOverview();
     res.json({
-      signals: orchestrator.db.getSignals(limit, 'XAUUSD'),
+      signals: orchestrator.db.getSignals(limit, 'XAUUSD', !includeWait),
+      filteredWaitCount: orchestrator.getFilteredWaitCount(),
       zodiceSummary: overview.zodiceSummary,
       signalPerformance: overview.signalPerformance,
     });
@@ -456,6 +469,56 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
     res.json(result);
   });
 
+  // ==================== INSTITUTIONAL AI WEBHOOK ENGINE ====================
+  app.get('/api/ai/institutional/status', (_req, res) => {
+    res.json({
+      status: orchestrator.institutionalAi.getStatus(),
+      latestAnalysis: orchestrator.institutionalAi.getLatestAnalysis(),
+    });
+  });
+
+  app.post('/api/ai/institutional/analyze', async (_req, res) => {
+    const overview = orchestrator.getOverview();
+    const analysis = await orchestrator.institutionalAi.analyze(overview);
+    res.json({
+      ok: true,
+      status: orchestrator.institutionalAi.getStatus(),
+      analysis,
+    });
+  });
+
+  app.post('/api/ai/institutional/webhook', (req, res) => {
+    const sigHeader = req.header('X-Zodice-Signature') || req.header('x-zodice-signature');
+    const rawBody =
+      (req as express.Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+    if (!orchestrator.institutionalAi.verifyInboundSignature(rawBody, sigHeader)) {
+      res.status(401).json({ error: 'Invalid webhook signature' });
+      return;
+    }
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const verdict =
+      body.verdict === 'BUY' || body.verdict === 'SELL' || body.verdict === 'WAIT' || body.verdict === 'NO_TRADE'
+        ? body.verdict
+        : undefined;
+    const conviction =
+      body.conviction === 'HIGH' || body.conviction === 'MODERATE' || body.conviction === 'LOW'
+        ? body.conviction
+        : undefined;
+    const analysis = orchestrator.institutionalAi.acceptWebhookCallback({
+      headline: typeof body.headline === 'string' ? body.headline : undefined,
+      verdict,
+      conviction,
+      executiveThesis: typeof body.executiveThesis === 'string' ? body.executiveThesis : undefined,
+      liquidityThesis: typeof body.liquidityThesis === 'string' ? body.liquidityThesis : undefined,
+      structuralInvalidation: typeof body.structuralInvalidation === 'string' ? body.structuralInvalidation : undefined,
+      executionGuidance: typeof body.executionGuidance === 'string' ? body.executionGuidance : undefined,
+      riskWarnings: Array.isArray(body.riskWarnings) ? body.riskWarnings.map(String) : undefined,
+      model: typeof body.model === 'string' ? body.model : undefined,
+      overview: orchestrator.getOverview(),
+    });
+    res.json({ ok: true, analysis });
+  });
+
   // ==================== RESEARCH CENTER ====================
   app.get('/api/research', (_req, res) => {
     res.json({ items: orchestrator.db.getResearchItems(100) });
@@ -550,12 +613,14 @@ export function createApp(orchestrator: PlatformOrchestrator): express.Express {
   });
 
   // Serve built frontend in production
-  const distClient = path.resolve(process.cwd(), 'dist/client');
-  if (fs.existsSync(distClient)) {
-    app.use(express.static(distClient));
-    app.get('*', (_req, res) => {
-      res.sendFile(path.join(distClient, 'index.html'));
-    });
+  if (serveStatic) {
+    const distClient = path.resolve(process.cwd(), 'dist/client');
+    if (fs.existsSync(distClient)) {
+      app.use(express.static(distClient));
+      app.get('*', (_req, res) => {
+        res.sendFile(path.join(distClient, 'index.html'));
+      });
+    }
   }
 
   return app;

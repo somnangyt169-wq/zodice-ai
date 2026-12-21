@@ -32,6 +32,7 @@ import { MarketDataVerificationService, type ReferencePriceQuote } from './marke
 import { MultiSourceNewsService, evaluateNewsBlackout } from './multiSourceNewsService.js';
 import { SessionService } from './sessionService.js';
 import { TradeJournalService } from './tradeJournalService.js';
+import { InstitutionalAiWebhookEngine } from './institutionalAiWebhook.js';
 
 export class PlatformOrchestrator extends EventEmitter {
   public readonly xauFeed: TradingViewMarketService;
@@ -51,11 +52,13 @@ export class PlatformOrchestrator extends EventEmitter {
   public readonly marketVerification: MarketDataVerificationService;
   public readonly multiSourceNews: MultiSourceNewsService;
   public readonly goldIntelEngine: GoldIntelligenceEngine;
+  public readonly institutionalAi: InstitutionalAiWebhookEngine;
   private readonly lossReplayEngine: LossAnalysisEngine;
 
   private lastXauRef: ReferencePriceQuote | null = null;
   private lastXauValidation: MarketDataValidationResult | null = null;
   private lastGoldIntel: GoldIntelligenceReport | null = null;
+  private filteredWaitCount = 0;
 
   private indicators: Record<Timeframe, IndicatorSnapshot | null> = {
     D1: null,
@@ -107,11 +110,12 @@ export class PlatformOrchestrator extends EventEmitter {
     this.marketVerification = new MarketDataVerificationService(this.apiRegistry);
     this.multiSourceNews = new MultiSourceNewsService(this.apiRegistry);
     this.goldIntelEngine = new GoldIntelligenceEngine();
+    this.institutionalAi = new InstitutionalAiWebhookEngine();
     this.lossReplayEngine = new LossAnalysisEngine();
 
     this.macro =
       db.getLatestMacroAssessment() || this.macroService.evaluateMacro(this.forexFactory.getEvents());
-    const storedSignals = db.getSignals(1, 'XAUUSD');
+    const storedSignals = db.getSignals(1, 'XAUUSD', true);
     this.latestSignal = storedSignals[0] ?? null;
 
     this.wireEvents();
@@ -124,11 +128,12 @@ export class PlatformOrchestrator extends EventEmitter {
     void this.refreshV3ExternalIntelligence();
     this.runFullAnalysisCycle();
 
+    // Seamless continuous monitoring every 12 seconds (within 10–15s specification)
     this.analysisTimer = setInterval(() => {
       void this.macroService.refreshLiveMacroQuotes();
       void this.refreshV3ExternalIntelligence();
       this.runFullAnalysisCycle();
-    }, 5000);
+    }, 12000);
   }
 
   public async refreshV3ExternalIntelligence(): Promise<void> {
@@ -265,8 +270,8 @@ export class PlatformOrchestrator extends EventEmitter {
     // Capture an atomic synchronized 6-TF + Tick snapshot so all 6 engines evaluate the same market state
     const tvStatus = this.xauFeed.getStatus();
     const tick = this.xauFeed.getTick();
-    // Reuse cached indicator/analysis for unchanged candles to keep Analyze Now instant (5-TF: 1D, 4H, 1H, 15M, 5M)
-    for (const tf of ['D1', 'H4', 'H1', 'M15', 'M5'] as Timeframe[]) {
+    // Reuse cached indicator/analysis for unchanged candles to keep Analyze Now instant (5-TF: 4H, 1H, 30M, 15M, 5M)
+    for (const tf of ['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]) {
       this.computeTimeframe(tf, false);
     }
     const syncedAnalyses = { ...this.analysis };
@@ -372,29 +377,25 @@ export class PlatformOrchestrator extends EventEmitter {
     } else {
       const candidate = evaluation.signal;
 
-      const shouldPersist =
-        candidate.decision === 'BUY' ||
-        candidate.decision === 'SELL' ||
-        !this.latestSignal ||
-        this.latestSignal.decision !== candidate.decision;
+      // STRICT LEDGER FILTERING: Only persist actionable BUY/SELL signals meeting validation gates.
+      // WAIT states stay strictly in memory to prevent Signal History Ledger clutter.
+      const isActionableTrade = candidate.decision === 'BUY' || candidate.decision === 'SELL';
 
-      if (shouldPersist) {
+      if (isActionableTrade) {
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         this.emit('signal_update', candidate);
 
-        if (candidate.decision === 'BUY' || candidate.decision === 'SELL') {
-          void this.alertService.trigger(
-            candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
-            'SUCCESS',
-            `ZODICE ${candidate.decision} Signal: XAUUSD`,
-            candidate.explanation,
-            undefined,
-            300000
-          );
-        }
-      } else if (candidate.decision === 'WAIT' && this.latestSignal?.decision === 'WAIT') {
-        // Keep in-memory WAIT explanation & 4-TF state fresh without spamming the DB
+        void this.alertService.trigger(
+          candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+          'SUCCESS',
+          `ZODICE ${candidate.decision} Signal: XAUUSD`,
+          candidate.explanation,
+          undefined,
+          300000
+        );
+      } else {
+        this.filteredWaitCount += 1;
         this.latestSignal = candidate;
       }
     }
@@ -422,8 +423,12 @@ export class PlatformOrchestrator extends EventEmitter {
     return overview;
   }
 
+  public getFilteredWaitCount(): number {
+    return this.filteredWaitCount;
+  }
+
   public getOverview(): SystemOverviewPayload {
-    const allSignals = this.db.getSignals(500, 'XAUUSD');
+    const allSignals = this.db.getSignals(500, 'XAUUSD', true);
     return {
       activeMarket: 'XAUUSD',
       tvStatus: this.xauFeed.getStatus(),

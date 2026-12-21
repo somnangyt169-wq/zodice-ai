@@ -50,7 +50,7 @@ import {
 import { WORKER_DEFAULT_PREFERENCES, WorkerD1Database, type LearningOutcomeRow } from './db.js';
 import type { Env } from './types.js';
 
-const ACTIVE_FIVE_TFS: Timeframe[] = ['D1', 'H4', 'H1', 'M15', 'M5'];
+const ACTIVE_FIVE_TFS: Timeframe[] = ['H4', 'H1', 'M30', 'M15', 'M5'];
 const TF_SECONDS: Record<Timeframe, number> = {
   D1: 86400,
   H4: 14400,
@@ -147,6 +147,24 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastMacroFetchAt = 0;
   private lastAnalysisAt = 0;
   private lastSuccessfulAnalysisAt: number | null = null;
+  private filteredWaitCount = 0;
+  private lastAiAnalysisAt: number | null = null;
+  private lastWebhookCallbackAt: number | null = null;
+  private latestAiAnalysis: {
+    provider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
+    model: string;
+    generatedAt: number;
+    headline: string;
+    verdict: 'BUY' | 'SELL' | 'WAIT' | 'NO_TRADE';
+    conviction: 'HIGH' | 'MODERATE' | 'LOW';
+    executiveThesis: string;
+    timeframeAlignment: Array<{ timeframe: Timeframe; label: string; bias: string; note: string }>;
+    liquidityThesis: string;
+    structuralInvalidation: string;
+    executionGuidance: string;
+    riskWarnings: string[];
+    webhookForwarded: boolean;
+  } | null = null;
 
   private initialized = false;
   private preferences: UserPreferences = WORKER_DEFAULT_PREFERENCES;
@@ -224,19 +242,19 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (this.initialized) return;
     this.initialized = true;
     try {
-      const [prefs, sigs, evs, trs, alts, resItems, learn, logs, d1c, h4c, h1c, m15c, m5c, latestMacro] =
+      const [prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
         await Promise.all([
           this.d1.getPreferences(),
-          this.d1.getSignals(250, 'XAUUSD'),
+          this.d1.getSignals(250, 'XAUUSD', true),
           this.d1.getEconomicEvents(100),
           this.d1.getTrades(undefined, 'XAUUSD'),
           this.d1.getAlerts(100),
           this.d1.getResearchItems(100),
           this.d1.getLearningOutcomes(100),
           this.d1.getLogs(50),
-          this.d1.getCachedCandles('D1', 250),
           this.d1.getCachedCandles('H4', 250),
           this.d1.getCachedCandles('H1', 250),
+          this.d1.getCachedCandles('M30', 250),
           this.d1.getCachedCandles('M15', 250),
           this.d1.getCachedCandles('M5', 250),
           this.d1.getLatestMacro(),
@@ -251,9 +269,9 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.researchItems = resItems;
       this.learning = learn;
       this.logs = logs;
-      this.candles.D1 = d1c;
       this.candles.H4 = h4c;
       this.candles.H1 = h1c;
+      this.candles.M30 = m30c;
       this.candles.M15 = m15c;
       this.candles.M5 = m5c;
       if (latestMacro) this.macro = latestMacro;
@@ -421,19 +439,19 @@ export class ZodiceEngine extends DurableObject<Env> {
         return this.alignCandlesToSpot(futures);
       };
 
-      const [d1, h1, m5] = await Promise.all([
-        loadSeries('1d', '6mo'),
+      const [h1, m5] = await Promise.all([
         loadSeries('1h', '1mo'),
         loadSeries('5m', '5d'),
       ]);
 
       const h4 = h1.length > 0 ? this.bucketCandles(h1, TF_SECONDS.H4) : [];
+      const m30 = m5.length > 0 ? this.bucketCandles(m5, TF_SECONDS.M30) : h1.length > 0 ? this.bucketCandles(h1, TF_SECONDS.M30) : [];
       const m15 = m5.length > 0 ? this.bucketCandles(m5, TF_SECONDS.M15) : [];
 
       const next: Partial<Record<Timeframe, Candle[]>> = {
-        D1: d1.slice(-300),
         H4: h4.slice(-300),
         H1: h1.slice(-300),
+        M30: m30.slice(-300),
         M15: m15.slice(-300),
         M5: m5.slice(-300),
       };
@@ -917,16 +935,20 @@ export class ZodiceEngine extends DurableObject<Env> {
       nowMs < this.latestSignal.expiresAt;
 
     const candidate = evaluation.signal;
-    if (
-      (forceSignalSave && !hasActiveTradePlan) ||
-      (!hasActiveTradePlan && (candidate.decision === 'BUY' || candidate.decision === 'SELL')) ||
-      !this.latestSignal ||
-      this.latestSignal.status === 'EXPIRED'
-    ) {
-      this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
-      this.latestSignal = candidate;
-      this.ctx.waitUntil(this.d1.saveSignal(candidate));
-      this.broadcast('signal_update', candidate);
+    const isActionable = candidate.decision === 'BUY' || candidate.decision === 'SELL';
+    if (isActionable) {
+      if (!hasActiveTradePlan || forceSignalSave || !this.latestSignal || this.latestSignal.status === 'EXPIRED') {
+        this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
+        this.latestSignal = candidate;
+        this.ctx.waitUntil(this.d1.saveSignal(candidate));
+        this.broadcast('signal_update', candidate);
+      }
+    } else {
+      // Strictly keep WAIT states out of D1 & Signal History Ledger
+      this.filteredWaitCount += 1;
+      if (!hasActiveTradePlan) {
+        this.latestSignal = candidate;
+      }
     }
 
     const overview = this.buildOverview(sessions, newsRiskFull, upcomingUsd);
@@ -966,7 +988,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     await this.ensureInitialized();
     await this.pollMarketData();
     const now = Date.now();
-    if (now - this.lastAnalysisAt >= 15_000) {
+    if (now - this.lastAnalysisAt >= 12_000) {
       this.lastAnalysisAt = now;
       await this.hydrateHistoricalCandles(false);
       await this.refreshNews(false);
@@ -978,9 +1000,9 @@ export class ZodiceEngine extends DurableObject<Env> {
         }
       }
     }
-    // 1s live price refresh while clients are connected; 15s idle background poll
+    // 1s live price refresh while clients are connected; 12s idle background poll
     const hasClients = this.ctx.getWebSockets().length > 0;
-    await this.ctx.storage.setAlarm(Date.now() + (hasClients ? 1_000 : 15_000));
+    await this.ctx.storage.setAlarm(Date.now() + (hasClients ? 1_000 : 12_000));
   }
 
   public async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
@@ -1128,9 +1150,9 @@ export class ZodiceEngine extends DurableObject<Env> {
         }
         return Array.from(map.values()).sort((a, b) => a.time - b.time);
       };
-      this.candles.D1 = bucket(86400);
       this.candles.H4 = bucket(14400);
       this.candles.H1 = bucket(3600);
+      this.candles.M30 = bucket(1800);
       this.candles.M15 = bucket(900);
       this.candles.M5 = m5;
       const last = m5[m5.length - 1];
@@ -1224,7 +1246,204 @@ export class ZodiceEngine extends DurableObject<Env> {
       return Response.json(report);
     }
 
+    if (url.pathname === '/internal/filtered-wait-count') {
+      return Response.json({ filteredWaitCount: this.filteredWaitCount });
+    }
+    if (url.pathname === '/internal/ai/institutional/status' && request.method === 'GET') {
+      return Response.json({
+        status: this.getInstitutionalAiStatus(),
+        latestAnalysis: this.latestAiAnalysis,
+      });
+    }
+    if (url.pathname === '/internal/ai/institutional/analyze' && request.method === 'POST') {
+      const analysis = await this.runInstitutionalAiAnalysis();
+      return Response.json({
+        ok: true,
+        status: this.getInstitutionalAiStatus(),
+        analysis,
+      });
+    }
+    if (url.pathname === '/internal/ai/institutional/webhook' && request.method === 'POST') {
+      const rawBody = await request.text();
+      const signature = request.headers.get('x-zodice-signature') || '';
+      const valid = await this.verifyWebhookHmac(rawBody, signature);
+      if (!valid) {
+        return Response.json({ error: 'Invalid webhook signature' }, { status: 401 });
+      }
+      try {
+        const parsed = JSON.parse(rawBody) as Partial<NonNullable<typeof this.latestAiAnalysis>>;
+        this.lastWebhookCallbackAt = Date.now();
+        this.lastAiAnalysisAt = this.lastWebhookCallbackAt;
+        if (parsed.headline && parsed.executiveThesis) {
+          this.latestAiAnalysis = {
+            provider: 'WEBHOOK',
+            model: String(parsed.model || 'external-webhook'),
+            generatedAt: this.lastWebhookCallbackAt,
+            headline: String(parsed.headline),
+            verdict: parsed.verdict === 'BUY' || parsed.verdict === 'SELL' || parsed.verdict === 'NO_TRADE' ? parsed.verdict : 'WAIT',
+            conviction: parsed.conviction === 'HIGH' || parsed.conviction === 'MODERATE' ? parsed.conviction : 'LOW',
+            executiveThesis: String(parsed.executiveThesis),
+            timeframeAlignment: Array.isArray(parsed.timeframeAlignment) ? parsed.timeframeAlignment : [],
+            liquidityThesis: String(parsed.liquidityThesis || ''),
+            structuralInvalidation: String(parsed.structuralInvalidation || ''),
+            executionGuidance: String(parsed.executionGuidance || ''),
+            riskWarnings: Array.isArray(parsed.riskWarnings) ? parsed.riskWarnings.map(String) : [],
+            webhookForwarded: true,
+          };
+        }
+        return Response.json({ ok: true, receivedAt: this.lastWebhookCallbackAt });
+      } catch {
+        return Response.json({ error: 'Invalid JSON payload' }, { status: 400 });
+      }
+    }
+
     return new Response('Not Found', { status: 404 });
+  }
+
+  private getInstitutionalAiStatus() {
+    const webhookConfigured = Boolean(this.env.AI_WEBHOOK_URL);
+    const openaiConfigured = Boolean(this.env.OPENAI_API_KEY);
+    const anthropicConfigured = Boolean(this.env.ANTHROPIC_API_KEY);
+    const configuredProvider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC' = webhookConfigured
+      ? 'WEBHOOK'
+      : openaiConfigured
+        ? 'OPENAI'
+        : anthropicConfigured
+          ? 'ANTHROPIC'
+          : 'DETERMINISTIC';
+    const model = webhookConfigured
+      ? 'custom-webhook'
+      : openaiConfigured
+        ? this.env.OPENAI_MODEL || 'gpt-4o'
+        : anthropicConfigured
+          ? this.env.ANTHROPIC_MODEL || 'claude-3-5-sonnet-20241022'
+          : 'local-smc-engine';
+    return {
+      configuredProvider,
+      webhookConfigured,
+      openaiConfigured,
+      anthropicConfigured,
+      lastAnalysisAt: this.lastAiAnalysisAt,
+      lastWebhookCallbackAt: this.lastWebhookCallbackAt,
+      model,
+    };
+  }
+
+  private async verifyWebhookHmac(rawBody: string, signature: string): Promise<boolean> {
+    const secret = this.env.AI_WEBHOOK_SECRET;
+    if (!secret) return true;
+    if (!signature) return false;
+    const cleanSig = signature.replace(/^sha256=/i, '').trim().toLowerCase();
+    const enc = new TextEncoder();
+    const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const mac = await crypto.subtle.sign('HMAC', key, enc.encode(rawBody));
+    const expected = Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    if (cleanSig.length !== expected.length) return false;
+    let diff = 0;
+    for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ cleanSig.charCodeAt(i);
+    return diff === 0;
+  }
+
+  private isSafeExternalUrl(rawUrl: string): boolean {
+    try {
+      const u = new URL(rawUrl);
+      if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
+      const host = u.hostname.toLowerCase();
+      if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) return false;
+      if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private async runInstitutionalAiAnalysis() {
+    const overview = this.buildOverview();
+    const sig = overview.latestSignal;
+    const decision = sig?.decision ?? 'WAIT';
+    const isActionable = decision === 'BUY' || decision === 'SELL';
+    const price = overview.tick?.bid ?? 0;
+
+    const tfAlignment = ACTIVE_FIVE_TFS.map((tf) => {
+      const a = overview.analysis[tf];
+      const label = tf === 'H4' ? '4H' : tf === 'H1' ? '1H' : tf.replace('M', '') + 'M';
+      return {
+        timeframe: tf,
+        label,
+        bias: a?.bias ?? 'NEUTRAL',
+        note: a?.summary ?? 'Awaiting candle structure',
+      };
+    });
+
+    const m15 = overview.analysis.M15;
+    const liqCount = m15?.liquidityLevels?.length ?? 0;
+    const sweptCount = m15?.liquidityLevels?.filter((l) => l.swept).length ?? 0;
+    const obCount = m15?.orderBlocks?.filter((o) => !o.mitigated).length ?? 0;
+    const fvgCount = m15?.fvgs?.filter((f) => !f.filled).length ?? 0;
+
+    const fallback: NonNullable<typeof this.latestAiAnalysis> = {
+      provider: 'DETERMINISTIC',
+      model: 'local-smc-engine',
+      generatedAt: Date.now(),
+      headline: isActionable
+        ? `Actionable ${decision} Setup Validated on XAUUSD @ ${price ? `$${price.toFixed(2)}` : '--'}`
+        : 'Stand Aside — 5-TF SMC Confluence Pending (4H → 1H → 30M → 15M → 5M)',
+      verdict: isActionable ? decision : overview.newsRisk === 'EXTREME' ? 'NO_TRADE' : 'WAIT',
+      conviction: !isActionable ? 'LOW' : (sig?.confidenceScore ?? 0) >= 82 ? 'HIGH' : 'MODERATE',
+      executiveThesis:
+        sig?.explanation ||
+        'ZODICE is evaluating 4H swing context, 1H directional bias, 30M structure confirmation, 15M SMC setup zones, and 5M precision entry triggers.',
+      timeframeAlignment: tfAlignment,
+      liquidityThesis: `15M tracks ${liqCount} liquidity pool${liqCount === 1 ? '' : 's'} (${sweptCount} swept), ${obCount} unmitigated order block${obCount === 1 ? '' : 's'}, and ${fvgCount} open fair value gap${fvgCount === 1 ? '' : 's'}.`,
+      structuralInvalidation:
+        sig && sig.invalidationLevel > 0
+          ? `Structural thesis invalidates on decisive break beyond $${sig.invalidationLevel.toFixed(2)}.`
+          : 'Awaiting swing structure invalidation level.',
+      executionGuidance:
+        isActionable && sig
+          ? `Execute ${sig.entryType} ${decision} around $${sig.entryPrice.toFixed(2)} with SL $${sig.stopLoss.toFixed(2)}, TP1 $${sig.tp1.toFixed(2)} (1:${sig.rr1}R), TP2 $${sig.tp2.toFixed(2)}.`
+          : 'Capital preservation active: WAIT states are suppressed from the Signal History Ledger until all SMC gates align.',
+      riskWarnings: [
+        ...(overview.newsRisk === 'HIGH' || overview.newsRisk === 'EXTREME' ? [`Elevated USD event risk (${overview.newsRisk}).`] : []),
+        ...(overview.tvStatus.feedStatus !== 'LIVE' ? [`Market feed status is ${overview.tvStatus.feedStatus}.`] : []),
+      ],
+      webhookForwarded: false,
+    };
+
+    const webhookUrl = this.env.AI_WEBHOOK_URL;
+    if (webhookUrl && this.isSafeExternalUrl(webhookUrl)) {
+      try {
+        const body = JSON.stringify({ event: 'institutional_analysis_request', timestamp: Date.now(), symbol: 'XAUUSD', price, decision, tfAlignment, fallback });
+        const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+        if (this.env.AI_WEBHOOK_SECRET) {
+          const enc = new TextEncoder();
+          const key = await crypto.subtle.importKey('raw', enc.encode(this.env.AI_WEBHOOK_SECRET), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+          const mac = await crypto.subtle.sign('HMAC', key, enc.encode(body));
+          headers['x-zodice-signature'] = 'sha256=' + Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, '0')).join('');
+        }
+        const res = await fetch(webhookUrl, { method: 'POST', headers, body });
+        if (res.ok) {
+          const data = (await res.json().catch(() => ({}))) as Partial<NonNullable<typeof this.latestAiAnalysis>>;
+          const merged = {
+            ...fallback,
+            ...data,
+            provider: 'WEBHOOK' as const,
+            model: String(data.model || 'custom-webhook'),
+            generatedAt: Date.now(),
+            webhookForwarded: true,
+          };
+          this.latestAiAnalysis = merged;
+          this.lastAiAnalysisAt = merged.generatedAt;
+          return merged;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+
+    this.latestAiAnalysis = fallback;
+    this.lastAiAnalysisAt = fallback.generatedAt;
+    return fallback;
   }
 
   private getV3Bundle(): V3IntelligenceBundle {
