@@ -495,7 +495,7 @@ export default function App() {
 
       {/* Desktop Glassmorphism Collapsible Sidebar */}
       <aside
-        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 z-30 border-r border-indigo-400/20 bg-[#060919]/80 backdrop-blur-md transition-[width] duration-200 ease-out ${
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 z-30 border-r border-white/[0.14] bg-[#0d1326]/60 backdrop-blur-[12px] shadow-[8px_0_32px_rgba(0,0,0,0.45)] transition-[width] duration-200 ease-out ${
           sidebarCollapsed ? 'lg:w-[74px]' : 'lg:w-64'
         }`}
       >
@@ -563,7 +563,7 @@ export default function App() {
           })}
         </nav>
 
-        <div className="border-t border-indigo-400/20 p-3 text-[10px] font-mono text-slate-400 space-y-1.5 bg-[#040714]/70">
+        <div className="border-t border-white/[0.12] p-3 text-[10px] font-mono text-slate-300 space-y-1.5 bg-[#070b18]/50">
           {!sidebarCollapsed ? (
             <>
               <div className="flex items-center justify-between">
@@ -601,7 +601,7 @@ export default function App() {
       </aside>
 
       {/* Mobile Top Bar (compact <=56px sticky header, 48x48px touch targets) */}
-      <header className="sticky top-0 z-30 flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.1] bg-[#060919]/90 backdrop-blur-xl px-3 py-1 zodice-safe-top lg:hidden">
+      <header className="sticky top-0 z-30 flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.14] bg-[#0d1326]/65 backdrop-blur-[12px] shadow-[0_6px_24px_rgba(0,0,0,0.4)] px-3 py-1 zodice-safe-top lg:hidden">
         <button
           type="button"
           onClick={() => handleSelectNav('overview')}
@@ -653,7 +653,7 @@ export default function App() {
             className="fixed inset-0 bg-black/65 backdrop-blur-sm"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative ml-auto flex h-full w-full max-w-[340px] flex-col border-l border-white/[0.12] bg-[#060a16]/95 backdrop-blur-xl shadow-2xl zodice-drawer-enter">
+          <aside className="relative ml-auto flex h-full w-full max-w-[340px] flex-col border-l border-white/[0.14] bg-[#0d1326]/80 backdrop-blur-[12px] shadow-2xl zodice-drawer-enter">
             <div className="flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.1] px-4 py-2 zodice-safe-top">
               <div className="min-w-0">
                 <div className="text-sm font-bold tracking-tight text-white truncate">Menu</div>
@@ -765,7 +765,7 @@ export default function App() {
         }`}
       >
         {/* Desktop Frosted Glass Header */}
-        <div className="hidden lg:flex sticky top-0 z-20 items-center justify-between border-b border-white/[0.09] bg-[#060b16]/75 px-6 py-3 text-xs backdrop-blur-xl">
+        <div className="hidden lg:flex sticky top-0 z-20 items-center justify-between border-b border-white/[0.14] bg-[#0d1326]/60 px-6 py-3 text-xs backdrop-blur-[12px] shadow-[0_6px_24px_rgba(0,0,0,0.34)]">
           <div className="flex items-center gap-4">
             <span className="font-bold text-white tracking-tight whitespace-nowrap">
               {tNav(language, activeTab, NAV_ITEMS.find((n) => n.id === activeTab)?.label || 'Overview')}
@@ -1072,7 +1072,7 @@ export default function App() {
       {/* Mobile Bottom Navigation (5-Tab Thumb-Zone Grid · 48x48px min hit targets) */}
       <nav
         aria-label="Primary Mobile Navigation"
-        className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-stretch border-t border-white/[0.1] bg-[#060919]/92 backdrop-blur-xl zodice-safe-bottom lg:hidden"
+        className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-stretch border-t border-white/[0.14] bg-[#0d1326]/75 backdrop-blur-[12px] shadow-[0_-8px_28px_rgba(0,0,0,0.45)] zodice-safe-bottom lg:hidden"
       >
         {(
           [

@@ -111,8 +111,8 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
               >
                 {replaying ? 'Loading Historical Replay...' : 'Load Historical XAUUSD Replay (Inspection)'}
               </button>
-              <span className="text-[11px] text-slate-400">
-                Populates 1D / 4H / 1H / 15M / 5M historical candles so you can inspect charts &amp; run backtests offline.
+              <span className="text-[11px] text-slate-300">
+                Populates 4H / 1H / 30M / 15M / 5M historical candles so you can inspect charts &amp; run backtests offline.
               </span>
             </div>
           )}
@@ -121,7 +121,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
 
       {/* Live Tick + Symbol Specs */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <div className="rounded-xl border border-borderSubtle bg-panel p-4">
+        <div className="zodice-glass p-4">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
             Live XAUUSD Quote
           </h3>
@@ -153,7 +153,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
           </div>
         </div>
 
-        <div className="rounded-xl border border-borderSubtle bg-panel p-4">
+        <div className="zodice-glass p-4">
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
             XAUUSD Contract Specifications
           </h3>
@@ -176,20 +176,20 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
       </div>
 
       {/* Recent Candles Table */}
-      <div className="rounded-xl border border-borderSubtle bg-panel p-4">
-        <div className="flex items-center justify-between">
-          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+      <div className="zodice-glass p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
             OHLC Candle Feed ({candles.length} cached)
           </h3>
-          <div className="flex gap-1">
-            {(['D1', 'H4', 'H1', 'M15', 'M5'] as Timeframe[]).map((t) => (
+          <div className="zodice-scroll-strip">
+            {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((t) => (
               <button
                 key={t}
                 onClick={() => setTf(t)}
-                className={`rounded px-2.5 py-1 text-xs font-bold ${
+                className={`min-h-[48px] lg:min-h-[30px] rounded-lg px-2.5 py-1 text-xs font-bold transition-colors ${
                   tf === t
-                    ? 'bg-gold text-obsidian'
-                    : 'bg-terminal text-slate-400 hover:text-white'
+                    ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/40'
+                    : 'bg-[#070b18]/65 text-slate-300 border border-white/[0.1] hover:text-white'
                 }`}
               >
                 {t}
@@ -198,9 +198,9 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
           </div>
         </div>
 
-        <div className="mt-3 max-h-64 overflow-auto">
-          <table className="w-full text-left text-xs font-mono">
-            <thead className="sticky top-0 bg-panel text-slate-500 border-b border-borderSubtle">
+        <div className="mt-3 max-h-64 zodice-table-wrap">
+          <table className="w-full min-w-[540px] text-left text-xs font-mono">
+            <thead className="sticky top-0 bg-[#0d1326]/90 backdrop-blur-[12px] text-slate-300 border-b border-white/[0.12]">
               <tr>
                 <th className="py-2 pr-3">Time (UTC)</th>
                 <th className="py-2 pr-3">Open</th>

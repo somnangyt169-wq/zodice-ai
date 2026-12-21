@@ -198,10 +198,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (!ctx) return;
     ctx.scale(dpr, dpr);
 
-    // Frosted obsidian canvas backdrop
+    // Translucent Cosmic glass canvas backdrop (high contrast for candles & SMC overlays)
+    ctx.clearRect(0, 0, width, drawHeight);
     const bgGrad = ctx.createLinearGradient(0, 0, 0, drawHeight);
-    bgGrad.addColorStop(0, '#070b14');
-    bgGrad.addColorStop(1, '#04070e');
+    bgGrad.addColorStop(0, 'rgba(13, 19, 38, 0.58)');
+    bgGrad.addColorStop(1, 'rgba(5, 8, 22, 0.74)');
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, width, drawHeight);
 

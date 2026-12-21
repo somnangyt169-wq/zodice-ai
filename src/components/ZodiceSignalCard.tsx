@@ -260,7 +260,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
               : 'zodice-card'
         }`}
       >
-        {/* Top Row: Decision + Symbol + Clickable 1D/4H/1H/15M/5M + Live Price */}
+        {/* Top Row: Decision + Symbol + Clickable 4H/1H/30M/15M/5M + Live Price */}
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2.5">
             <span className={`rounded-lg border px-3 py-1 text-sm font-black tracking-wide ${decisionStyle}`}>
@@ -647,7 +647,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5 text-xs text-slate-300 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="font-bold text-yellow-300">
-                  {dict.common.wait} · {zodiceSummary?.alignmentStatus ?? '3-TF SMC+ICT SYNC'}
+                  {dict.common.wait} · {zodiceSummary?.alignmentStatus ?? '5-TF SMC+ICT SYNC'}
                 </div>
                 {zodiceSummary?.riskManagement?.reviewLockRequired && (
                   <button
@@ -672,7 +672,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                 {(language === 'km' && latestSignal?.explanationKm
                   ? latestSignal.explanationKm
                   : zodiceSummary?.explanation || latestSignal?.explanation) ||
-                  'ZODICE is waiting for synchronized 1H → 15M → 5M alignment and SMC+ICT OB + BOS/CHoCH + FVG/iFVG confluence.'}
+                  'ZODICE is waiting for synchronized 4H → 1H → 30M → 15M → 5M alignment and SMC+ICT OB + BOS/CHoCH + FVG/iFVG confluence.'}
               </p>
               {zodiceSummary?.developingSetup && (
                 <div className="rounded-lg border border-cyan-400/25 bg-panel/70 p-2.5 text-[11px] font-mono space-y-1">

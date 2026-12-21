@@ -9,10 +9,21 @@
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);
   --safe-right: env(safe-area-inset-right, 0px);
-  --fluid-pad: clamp(0.875rem, 2.5vw, 1.5rem);
-  --fluid-gap: clamp(0.75rem, 2vw, 1rem);
+  --fluid-pad: clamp(0.75rem, 2.2vw, 1.5rem);
+  --fluid-gap: clamp(0.75rem, 1.8vw, 1rem);
   --mobile-header-h: 56px;
   --mobile-nav-h: 64px;
+  --glass-bg: linear-gradient(
+    155deg,
+    rgba(24, 34, 68, 0.56) 0%,
+    rgba(13, 19, 38, 0.6) 46%,
+    rgba(6, 10, 24, 0.66) 100%
+  );
+  --glass-bg-elevated: rgba(13, 19, 38, 0.72);
+  --glass-tile-bg: rgba(9, 14, 30, 0.5);
+  --glass-border: rgba(165, 190, 235, 0.18);
+  --glass-border-glow: rgba(56, 189, 248, 0.45);
+  --glass-blur: 14px;
 }
 
 @layer base {
@@ -25,7 +36,16 @@
 
   html {
     scroll-behavior: smooth;
-    background-color: #050811;
+    background-color: #000000;
+    background-image: radial-gradient(
+      circle at 50% 44%,
+      #0d1226 0%,
+      #070a19 42%,
+      #02030a 78%,
+      #000000 100%
+    );
+    background-attachment: fixed;
+    color: #f8fafc;
     font-family: 'Plus Jakarta Sans', 'Noto Sans Khmer', ui-sans-serif, system-ui, -apple-system, sans-serif;
     -webkit-text-size-adjust: 100%;
     text-size-adjust: 100%;
@@ -37,11 +57,11 @@
     overflow-x: clip;
     max-width: 100%;
     min-height: 100dvh;
+    background: transparent;
     touch-action: pan-y;
     -webkit-tap-highlight-color: transparent;
   }
 
-  /* Eliminate 300ms mobile tap delay & prevent accidental double-tap zoom on controls */
   button,
   a,
   select,
@@ -52,7 +72,6 @@
     touch-action: manipulation;
   }
 
-  /* Prevent iOS Safari auto-zoom on form focus (must be >= 16px on small viewports) */
   @media (max-width: 1023px) {
     input,
     select,
@@ -76,20 +95,21 @@
     overflow-wrap: anywhere;
   }
 
+  /* High-contrast sleek cosmic scrollbar */
   ::-webkit-scrollbar {
     width: 6px;
     height: 6px;
   }
   ::-webkit-scrollbar-track {
-    background: #060916;
+    background: rgba(5, 8, 22, 0.55);
   }
   ::-webkit-scrollbar-thumb {
-    background: #273259;
+    background: rgba(129, 140, 248, 0.42);
     border-radius: 9999px;
     transition: background-color 150ms ease-out;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background: #38bdf8;
+    background: rgba(56, 189, 248, 0.8);
   }
 }
 
@@ -97,7 +117,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* ==================== 60 FPS GPU-ACCELERATED GALAXY & UI MOTION ==================== */
+/* ==================== 60 FPS GPU-ACCELERATED UI & COSMIC MOTION ==================== */
 @keyframes zodicePageIn {
   from {
     opacity: 0;
@@ -158,10 +178,39 @@
     transform: translate3d(0px, 0px, 0) scale(1);
   }
   50% {
-    transform: translate3d(18px, -12px, 0) scale(1.04);
+    transform: translate3d(24px, -16px, 0) scale(1.07);
   }
   100% {
     transform: translate3d(0px, 0px, 0) scale(1);
+  }
+}
+
+@keyframes zodiceNebulaPulse {
+  0%, 100% {
+    opacity: 0.56;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+  50% {
+    opacity: 0.88;
+    transform: translate(-50%, -50%) scale(1.09) rotate(4deg);
+  }
+}
+
+@keyframes zodiceStarTwinkle {
+  0%, 100% {
+    opacity: 0.36;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes zodiceStarTwinkleSoft {
+  0%, 100% {
+    opacity: 0.58;
+  }
+  50% {
+    opacity: 0.98;
   }
 }
 
@@ -172,6 +221,228 @@
   to {
     transform: rotate(360deg);
   }
+}
+
+@keyframes zodiceOrbitSpinReverse {
+  from {
+    transform: rotate(360deg);
+  }
+  to {
+    transform: rotate(0deg);
+  }
+}
+
+/* ==================== MULTI-LAYERED PURE CSS TWINKLING STARFIELD ==================== */
+.zodice-starfield {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-repeat: repeat;
+  will-change: opacity;
+}
+
+/* Layer A: Fine deep-field cosmic dust */
+.zodice-starfield-xs {
+  background-image:
+    radial-gradient(0.9px 0.9px at 6% 12%, rgba(255, 255, 255, 0.78) 50%, transparent 100%),
+    radial-gradient(0.8px 0.8px at 19% 46%, rgba(203, 213, 225, 0.65) 50%, transparent 100%),
+    radial-gradient(0.9px 0.9px at 33% 79%, rgba(196, 181, 253, 0.72) 50%, transparent 100%),
+    radial-gradient(0.8px 0.8px at 47% 28%, rgba(255, 255, 255, 0.7) 50%, transparent 100%),
+    radial-gradient(0.9px 0.9px at 62% 84%, rgba(165, 243, 252, 0.65) 50%, transparent 100%),
+    radial-gradient(0.8px 0.8px at 76% 19%, rgba(255, 255, 255, 0.74) 50%, transparent 100%),
+    radial-gradient(0.9px 0.9px at 88% 58%, rgba(226, 232, 240, 0.68) 50%, transparent 100%),
+    radial-gradient(0.8px 0.8px at 95% 89%, rgba(147, 197, 253, 0.64) 50%, transparent 100%);
+  background-size: 195px 195px;
+  animation: zodiceStarTwinkleSoft 9.4s ease-in-out infinite;
+}
+
+/* Layer B: Crisp small distant stars */
+.zodice-starfield-sm {
+  background-image:
+    radial-gradient(1.1px 1.1px at 14% 22%, rgba(255, 255, 255, 0.92) 48%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 31% 68%, rgba(226, 232, 240, 0.8) 48%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 49% 16%, rgba(221, 214, 254, 0.88) 48%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 67% 41%, rgba(255, 255, 255, 0.82) 48%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 82% 77%, rgba(186, 230, 253, 0.85) 48%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 93% 29%, rgba(255, 255, 255, 0.72) 48%, transparent 100%),
+    radial-gradient(1.1px 1.1px at 8% 84%, rgba(165, 243, 252, 0.74) 48%, transparent 100%),
+    radial-gradient(1.2px 1.2px at 58% 91%, rgba(254, 240, 138, 0.7) 48%, transparent 100%);
+  background-size: 290px 290px;
+  animation: zodiceStarTwinkle 6.1s ease-in-out infinite;
+  animation-delay: -1.4s;
+}
+
+/* Layer C: Medium glowing stars */
+.zodice-starfield-md {
+  background-image:
+    radial-gradient(1.7px 1.7px at 22% 35%, rgba(224, 242, 254, 0.96) 42%, rgba(56, 189, 248, 0.32) 74%, transparent 100%),
+    radial-gradient(1.8px 1.8px at 61% 18%, rgba(243, 232, 255, 0.92) 42%, rgba(139, 92, 246, 0.3) 74%, transparent 100%),
+    radial-gradient(1.7px 1.7px at 78% 64%, rgba(255, 255, 255, 0.95) 42%, rgba(125, 211, 252, 0.25) 74%, transparent 100%),
+    radial-gradient(1.6px 1.6px at 39% 82%, rgba(254, 249, 195, 0.88) 42%, rgba(234, 179, 8, 0.2) 74%, transparent 100%),
+    radial-gradient(1.8px 1.8px at 11% 56%, rgba(255, 255, 255, 0.9) 42%, rgba(196, 181, 253, 0.24) 74%, transparent 100%);
+  background-size: 420px 420px;
+  animation: zodiceStarTwinkle 4.4s ease-in-out infinite;
+  animation-delay: -2.6s;
+}
+
+/* Layer D: Bright hero stars with soft radial halos */
+.zodice-starfield-lg {
+  background-image:
+    radial-gradient(2.8px 2.8px at 18% 14%, rgba(255, 255, 255, 1) 24%, rgba(103, 232, 249, 0.45) 56%, transparent 100%),
+    radial-gradient(2.6px 2.6px at 72% 26%, rgba(245, 243, 255, 0.98) 24%, rgba(167, 139, 250, 0.42) 56%, transparent 100%),
+    radial-gradient(2.9px 2.9px at 86% 82%, rgba(224, 242, 254, 0.96) 24%, rgba(56, 189, 248, 0.36) 56%, transparent 100%),
+    radial-gradient(2.6px 2.6px at 29% 73%, rgba(254, 240, 138, 0.92) 24%, rgba(250, 204, 21, 0.28) 56%, transparent 100%),
+    radial-gradient(2.5px 2.5px at 52% 9%, rgba(255, 255, 255, 0.95) 24%, rgba(129, 140, 248, 0.36) 56%, transparent 100%);
+  background-size: 640px 640px;
+  animation: zodiceStarTwinkle 7.8s ease-in-out infinite;
+  animation-delay: -4.8s;
+}
+
+/* ==================== DYNAMIC CENTERED NEBULA CLOUD ==================== */
+.zodice-nebula-core {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: clamp(360px, 82vw, 1180px);
+  height: clamp(300px, 64vh, 780px);
+  border-radius: 9999px;
+  transform: translate(-50%, -50%);
+  background:
+    radial-gradient(ellipse 46% 38% at 44% 48%, rgba(109, 40, 217, 0.38) 0%, rgba(79, 70, 229, 0.2) 38%, transparent 72%),
+    radial-gradient(ellipse 42% 36% at 60% 52%, rgba(6, 182, 212, 0.28) 0%, rgba(30, 64, 175, 0.14) 42%, transparent 72%),
+    radial-gradient(ellipse 34% 28% at 50% 42%, rgba(192, 38, 211, 0.18) 0%, transparent 60%),
+    radial-gradient(ellipse 28% 22% at 52% 56%, rgba(234, 179, 8, 0.08) 0%, transparent 62%);
+  filter: blur(56px);
+  animation: zodiceNebulaPulse 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* ==================== SLOWLY ROTATING BLACK HOLE & EVENT HORIZON ==================== */
+.zodice-blackhole-stage {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  width: clamp(290px, 50vmin, 660px);
+  height: clamp(290px, 50vmin, 660px);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Ambient gravitational outer glow halo */
+.zodice-blackhole-halo {
+  position: absolute;
+  inset: 2%;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    rgba(56, 189, 248, 0.32),
+    rgba(139, 92, 246, 0.4),
+    rgba(192, 38, 211, 0.16),
+    rgba(14, 165, 233, 0.34),
+    rgba(253, 224, 71, 0.16),
+    rgba(56, 189, 248, 0.32)
+  );
+  filter: blur(42px);
+  opacity: 0.78;
+  animation: zodiceOrbitSpinReverse 42s linear infinite;
+  will-change: transform;
+}
+
+/* Warped gravitational lensing crown (bent light halo behind event horizon) */
+.zodice-blackhole-lens {
+  position: absolute;
+  width: 58%;
+  height: 58%;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 40deg,
+    rgba(34, 211, 238, 0.12) 0deg,
+    rgba(125, 211, 252, 0.55) 68deg,
+    rgba(254, 240, 138, 0.38) 120deg,
+    rgba(139, 92, 246, 0.48) 210deg,
+    rgba(192, 38, 211, 0.2) 285deg,
+    rgba(34, 211, 238, 0.12) 360deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 48%, #000 58%, #000 72%, transparent 94%);
+  mask-image: radial-gradient(circle, transparent 48%, #000 58%, #000 72%, transparent 94%);
+  filter: blur(8px);
+  opacity: 0.82;
+  animation: zodiceOrbitSpinReverse 28s linear infinite;
+  will-change: transform;
+}
+
+/* 3D tilted primary accretion disk */
+.zodice-blackhole-disk-wrap {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: perspective(920px) rotateX(70deg) rotateZ(-14deg);
+}
+
+.zodice-blackhole-disk {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(
+    from 0deg,
+    rgba(34, 211, 238, 0.08) 0deg,
+    rgba(56, 189, 248, 0.68) 38deg,
+    rgba(224, 242, 254, 0.65) 72deg,
+    rgba(167, 139, 250, 0.76) 118deg,
+    rgba(253, 224, 71, 0.42) 158deg,
+    rgba(15, 23, 42, 0.08) 210deg,
+    rgba(139, 92, 246, 0.66) 272deg,
+    rgba(34, 211, 238, 0.72) 322deg,
+    rgba(34, 211, 238, 0.08) 360deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 28%, #000 36%, #000 66%, transparent 98%);
+  mask-image: radial-gradient(circle, transparent 28%, #000 36%, #000 66%, transparent 98%);
+  filter: blur(4px);
+  box-shadow:
+    0 0 90px rgba(56, 189, 248, 0.36),
+    0 0 160px rgba(139, 92, 246, 0.3);
+  animation: zodiceOrbitSpin 22s linear infinite;
+  will-change: transform;
+}
+
+/* Photon ring & Event Horizon gradient boundary */
+.zodice-blackhole-ring {
+  position: relative;
+  width: 34%;
+  height: 34%;
+  border-radius: 9999px;
+  background: radial-gradient(
+    circle at 50% 50%,
+    #000000 0%,
+    #000000 58%,
+    rgba(12, 18, 40, 0.94) 68%,
+    rgba(253, 224, 71, 0.22) 74%,
+    rgba(139, 92, 246, 0.5) 84%,
+    rgba(56, 189, 248, 0.32) 93%,
+    transparent 100%
+  );
+  box-shadow:
+    0 0 3px 1px rgba(240, 249, 255, 0.72),
+    0 0 32px rgba(56, 189, 248, 0.5),
+    0 0 84px rgba(139, 92, 246, 0.44),
+    inset 0 0 28px rgba(0, 0, 0, 1);
+}
+
+/* Pure black singularity core */
+.zodice-blackhole-core {
+  position: absolute;
+  inset: 13%;
+  border-radius: 9999px;
+  background: radial-gradient(circle at 50% 50%, #000000 72%, rgba(7, 11, 28, 0.96) 100%);
+  box-shadow:
+    0 0 22px 6px rgba(0, 0, 0, 0.98),
+    inset 0 0 14px rgba(125, 211, 252, 0.18);
 }
 
 .zodice-page-enter {
@@ -214,6 +485,14 @@
   .zodice-sheet-enter,
   .zodice-live-dot,
   .zodice-nebula-drift,
+  .zodice-nebula-core,
+  .zodice-starfield-xs,
+  .zodice-starfield-sm,
+  .zodice-starfield-md,
+  .zodice-starfield-lg,
+  .zodice-blackhole-halo,
+  .zodice-blackhole-lens,
+  .zodice-blackhole-disk,
   .zodice-orbit-spin {
     animation: none !important;
   }
@@ -240,7 +519,7 @@
   .zodice-fluid-grid-compact {
     display: grid;
     gap: clamp(0.5rem, 1.5vw, 0.75rem);
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr));
   }
 
   .zodice-fluid-grid-wide {
@@ -252,10 +531,9 @@
   .zodice-fluid-kpi {
     display: grid;
     gap: clamp(0.5rem, 1.5vw, 0.75rem);
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 155px), 1fr));
   }
 
-  /* Horizontal momentum-scrolling strip for mobile toolbars, TF selectors & sub-tabs */
   .zodice-scroll-strip {
     display: flex;
     align-items: center;
@@ -276,7 +554,6 @@
     scroll-snap-align: start;
   }
 
-  /* Fluid touch-scrollable data table container */
   .zodice-table-wrap {
     width: 100%;
     max-width: 100%;
@@ -286,7 +563,6 @@
     overscroll-behavior-x: contain;
   }
 
-  /* Fluid chart viewport that scales smoothly from 320px phones to ultrawide desktops */
   .zodice-chart-frame {
     width: 100%;
     max-width: 100%;
@@ -295,7 +571,6 @@
     position: relative;
   }
 
-  /* Strict 48x48px touch target hitbox helper */
   .zodice-touch-target {
     min-width: var(--touch-target-min);
     min-height: var(--touch-target-min);
@@ -304,7 +579,6 @@
     justify-content: center;
   }
 
-  /* Global safe-area utilities */
   .zodice-safe-top {
     padding-top: max(0.5rem, var(--safe-top));
   }
@@ -312,7 +586,6 @@
     padding-bottom: max(0.5rem, var(--safe-bottom));
   }
 
-  /* Enforce comfortable 48x48px interactive tap targets across mobile & coarse pointers */
   @media (max-width: 1023px), (pointer: coarse) {
     .zodice-btn,
     .zodice-input,
@@ -325,62 +598,82 @@
     }
   }
 
-  /* ==================== COOL FROSTED GLASSMORPHISM SURFACES ==================== */
+  /* ==================== HIGH-END COSMIC GLASSMORPHISM SURFACES ==================== */
   .zodice-glass {
-    background: linear-gradient(155deg, rgba(255, 255, 255, 0.06) 0%, rgba(15, 23, 42, 0.62) 55%, rgba(8, 13, 26, 0.78) 100%);
-    backdrop-filter: blur(22px) saturate(140%);
-    -webkit-backdrop-filter: blur(22px) saturate(140%);
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+    border: 1px solid var(--glass-border);
     box-shadow:
-      0 14px 40px rgba(2, 6, 20, 0.5),
-      inset 0 1px 0 rgba(255, 255, 255, 0.11);
-    @apply rounded-2xl border border-white/[0.1] transition-[border-color,transform,box-shadow,background-color] duration-200 ease-out;
+      0 16px 44px rgba(0, 0, 0, 0.56),
+      inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    @apply rounded-2xl transition-[border-color,transform,box-shadow,background-color] duration-200 ease-out;
   }
 
   .zodice-card {
-    background: linear-gradient(160deg, rgba(255, 255, 255, 0.055) 0%, rgba(14, 21, 38, 0.68) 48%, rgba(7, 11, 22, 0.82) 100%);
-    backdrop-filter: blur(18px) saturate(135%);
-    -webkit-backdrop-filter: blur(18px) saturate(135%);
+    background: var(--glass-bg);
+    backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
+    border: 1px solid rgba(148, 163, 184, 0.17);
     box-shadow:
-      0 12px 36px rgba(2, 6, 20, 0.48),
-      inset 0 1px 0 rgba(255, 255, 255, 0.09);
-    @apply rounded-2xl border border-white/[0.09] transition-[border-color,transform,box-shadow,background-color] duration-200 ease-out;
+      0 14px 38px rgba(0, 0, 0, 0.52),
+      inset 0 1px 0 rgba(255, 255, 255, 0.11);
+    @apply rounded-2xl transition-[border-color,transform,box-shadow,background-color] duration-200 ease-out;
   }
 
   .zodice-card-interactive {
-    @apply zodice-card hover:border-cyan-300/35 lg:hover:-translate-y-0.5;
+    @apply zodice-card hover:border-cyan-300/45 lg:hover:-translate-y-0.5;
     &:hover {
+      background: linear-gradient(
+        155deg,
+        rgba(30, 44, 86, 0.64) 0%,
+        rgba(15, 23, 46, 0.68) 50%,
+        rgba(8, 13, 30, 0.72) 100%
+      );
       box-shadow:
-        0 16px 42px rgba(2, 6, 20, 0.6),
-        inset 0 1px 0 rgba(255, 255, 255, 0.14);
+        0 18px 46px rgba(0, 0, 0, 0.64),
+        0 0 28px rgba(56, 189, 248, 0.14),
+        inset 0 1px 0 rgba(255, 255, 255, 0.18);
     }
   }
 
   .zodice-card-gold {
-    @apply zodice-card border-amber-300/25 hover:border-amber-300/45;
+    @apply zodice-card border-amber-300/35 hover:border-amber-300/55;
     box-shadow:
-      0 12px 36px rgba(2, 6, 20, 0.5),
-      inset 0 1px 0 rgba(253, 224, 71, 0.12);
+      0 14px 38px rgba(0, 0, 0, 0.54),
+      0 0 26px rgba(234, 179, 8, 0.11),
+      inset 0 1px 0 rgba(253, 224, 71, 0.18);
   }
 
   .zodice-card-btc {
-    @apply zodice-card border-sky-300/25 hover:border-cyan-300/45;
+    @apply zodice-card border-sky-300/35 hover:border-cyan-300/55;
     box-shadow:
-      0 12px 36px rgba(2, 6, 20, 0.5),
-      inset 0 1px 0 rgba(125, 211, 252, 0.12);
+      0 14px 38px rgba(0, 0, 0, 0.54),
+      inset 0 1px 0 rgba(125, 211, 252, 0.18);
   }
 
   .zodice-signal-buy {
-    @apply zodice-card border-emerald-400/35;
+    @apply zodice-card border-emerald-400/45;
     box-shadow:
-      0 14px 38px rgba(2, 6, 20, 0.55),
-      inset 0 1px 0 rgba(52, 211, 153, 0.16);
+      0 16px 42px rgba(0, 0, 0, 0.56),
+      0 0 32px rgba(16, 185, 129, 0.16),
+      inset 0 1px 0 rgba(110, 231, 183, 0.22);
   }
 
   .zodice-signal-sell {
-    @apply zodice-card border-rose-400/35;
+    @apply zodice-card border-rose-400/45;
     box-shadow:
-      0 14px 38px rgba(2, 6, 20, 0.55),
-      inset 0 1px 0 rgba(251, 113, 133, 0.16);
+      0 16px 42px rgba(0, 0, 0, 0.56),
+      0 0 32px rgba(244, 63, 94, 0.16),
+      inset 0 1px 0 rgba(253, 164, 175, 0.22);
+  }
+
+  .zodice-glass-header {
+    background: rgba(13, 19, 38, 0.64);
+    backdrop-filter: blur(14px) saturate(155%);
+    -webkit-backdrop-filter: blur(14px) saturate(155%);
+    border-color: rgba(165, 190, 235, 0.18);
+    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
   }
 
   .zodice-btn {
@@ -388,29 +681,83 @@
   }
 
   .zodice-btn-gold {
-    @apply zodice-btn bg-gradient-to-r from-cyan-400 via-sky-400 to-indigo-400 text-slate-950 font-bold hover:brightness-105;
-    box-shadow: 0 6px 22px rgba(56, 189, 248, 0.22);
+    @apply zodice-btn bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-400 text-slate-950 font-bold hover:brightness-110;
+    box-shadow: 0 6px 26px rgba(56, 189, 248, 0.32);
   }
 
   .zodice-btn-cosmic {
-    @apply zodice-btn bg-gradient-to-r from-sky-500 via-indigo-500 to-cyan-400 text-white font-bold hover:brightness-105;
-    box-shadow: 0 6px 22px rgba(56, 189, 248, 0.24);
+    @apply zodice-btn bg-gradient-to-r from-violet-500 via-indigo-500 to-cyan-400 text-white font-bold hover:brightness-110;
+    box-shadow: 0 6px 26px rgba(139, 92, 246, 0.36);
   }
 
   .zodice-btn-ghost {
-    @apply zodice-btn border border-white/[0.1] bg-white/[0.04] backdrop-blur-md text-slate-200 hover:border-cyan-300/35 hover:bg-white/[0.08] hover:text-white;
+    @apply zodice-btn border border-white/[0.16] bg-[#0d1326]/60 backdrop-blur-[12px] text-slate-100 hover:border-cyan-300/50 hover:bg-indigo-950/60 hover:text-white;
   }
 
   .zodice-input {
-    @apply rounded-xl border border-white/[0.11] bg-slate-950/60 backdrop-blur-md px-3 py-2 text-base lg:text-xs text-slate-100 placeholder:text-slate-500 transition-[border-color,box-shadow,background-color] duration-150 ease-out focus:border-cyan-300/55 focus:bg-slate-950/80 focus:outline-none focus:ring-2 focus:ring-cyan-400/20;
+    @apply rounded-xl border border-white/[0.18] bg-[#080d1e]/70 backdrop-blur-[12px] px-3 py-2 text-base lg:text-xs text-slate-50 placeholder:text-slate-400 transition-[border-color,box-shadow,background-color] duration-150 ease-out focus:border-cyan-300/65 focus:bg-[#0d1530]/80 focus:outline-none focus:ring-2 focus:ring-cyan-400/25;
   }
 
   .zodice-ambient-bg {
-    background:
-      radial-gradient(ellipse 75% 50% at 10% 0%, rgba(56, 189, 248, 0.14), transparent 60%),
-      radial-gradient(ellipse 65% 45% at 90% 10%, rgba(99, 102, 241, 0.13), transparent 62%),
-      radial-gradient(ellipse 60% 45% at 50% 100%, rgba(20, 184, 166, 0.08), transparent 60%),
-      #050811;
+    background: radial-gradient(circle at 50% 44%, #0d1226 0%, #060918 52%, #000000 100%);
+  }
+}
+
+/* ==================== UNIVERSAL GLASSMORPHISM & READABILITY HARMONIZATION ==================== */
+@layer utilities {
+  .bg-panel {
+    background-color: rgba(13, 19, 38, 0.58) !important;
+    backdrop-filter: blur(14px) saturate(145%);
+    -webkit-backdrop-filter: blur(14px) saturate(145%);
+    box-shadow:
+      0 10px 30px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  .bg-terminal {
+    background-color: rgba(8, 12, 28, 0.52) !important;
+    backdrop-filter: blur(10px) saturate(135%);
+    -webkit-backdrop-filter: blur(10px) saturate(135%);
+  }
+
+  .bg-panel\/70,
+  .bg-panel\/75,
+  .bg-panel\/80,
+  .bg-panel\/90 {
+    background-color: rgba(13, 19, 38, 0.56) !important;
+    backdrop-filter: blur(12px) saturate(140%);
+    -webkit-backdrop-filter: blur(12px) saturate(140%);
+  }
+
+  .bg-terminal\/60,
+  .bg-terminal\/70,
+  .bg-terminal\/75,
+  .bg-terminal\/80 {
+    background-color: rgba(8, 12, 28, 0.46) !important;
+    backdrop-filter: blur(10px) saturate(130%);
+    -webkit-backdrop-filter: blur(10px) saturate(130%);
+  }
+
+  .border-borderSubtle {
+    border-color: rgba(148, 163, 184, 0.17) !important;
+  }
+
+  /* Upgrade muted slate-500 labels for crisp WCAG readability on frosted dark glass */
+  .text-slate-500 {
+    color: #94a3b8;
+  }
+
+  /* High-contrast glass table treatment */
+  table thead {
+    background-color: rgba(13, 19, 38, 0.72);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+  }
+  table tbody tr {
+    transition: background-color 140ms ease-out;
+  }
+  table tbody tr:hover {
+    background-color: rgba(56, 189, 248, 0.08);
   }
 }
 
