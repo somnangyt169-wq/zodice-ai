@@ -76,60 +76,70 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
         />
       )}
 
-      {/* Toolbar */}
-      <div className="zodice-card flex flex-wrap items-center justify-between gap-3 p-3.5">
-        <div className="flex items-center gap-2">
-          <span className="text-xs font-bold text-gold">
-            {deskMode ? 'ZODICE DESK CHART — XAUUSD' : 'ZODICE CHART ANALYZER — XAUUSD'}
-          </span>
-          <div className="ml-2 flex gap-1">
-            {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((t) => (
+      {/* Mobile-First Fluid Chart Toolbar */}
+      <div className="zodice-glass flex flex-col gap-2.5 p-3 sm:p-3.5">
+        <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-bold text-cyan-200 truncate">
+              {deskMode ? 'ZODICE Desk Chart — XAUUSD' : 'ZODICE Chart Analyzer — XAUUSD'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setExpanded((v) => !v)}
+              title={expanded ? 'Exit Expanded Chart' : 'Expand Chart View'}
+              className="zodice-btn-ghost min-h-[48px] lg:min-h-[34px] px-3 text-xs text-cyan-300"
+            >
+              {expanded ? <Minimize2 className="h-4 w-4 lg:h-3.5 lg:w-3.5" /> : <Maximize2 className="h-4 w-4 lg:h-3.5 lg:w-3.5" />}
+              <span>{expanded ? 'Minimize' : 'Expand'}</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+            <div className="zodice-scroll-strip">
+              {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((t) => (
+                <button
+                  key={t}
+                  type="button"
+                  onClick={() => setTf(t)}
+                  className={`zodice-btn min-h-[48px] min-w-[48px] lg:min-h-[34px] lg:min-w-[42px] rounded-xl px-3 text-xs font-semibold ${
+                    tf === t
+                      ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/40'
+                      : 'bg-white/[0.04] text-slate-400 border border-white/[0.06] hover:text-white'
+                  }`}
+                >
+                  {t}
+                </button>
+              ))}
+            </div>
+
+            <div className="zodice-scroll-strip sm:border-l sm:border-white/[0.1] sm:pl-2">
               <button
-                key={t}
-                onClick={() => setTf(t)}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold transition-colors ${
-                  tf === t
-                    ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/40'
+                type="button"
+                onClick={() => setChartMode('ZODICE_SMC')}
+                className={`zodice-btn min-h-[48px] lg:min-h-[34px] rounded-xl px-3 text-xs font-bold ${
+                  chartMode === 'ZODICE_SMC'
+                    ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/40'
                     : 'bg-white/[0.04] text-slate-400 border border-white/[0.06] hover:text-white'
                 }`}
               >
-                {t}
+                ZODICE SMC
               </button>
-            ))}
-          </div>
-          <div className="ml-2 flex gap-1 border-l border-borderSubtle pl-2">
-            <button
-              onClick={() => setChartMode('ZODICE_SMC')}
-              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                chartMode === 'ZODICE_SMC'
-                  ? 'bg-gold/20 text-gold-bright border border-gold/40'
-                  : 'bg-terminal text-slate-400 hover:text-white'
-              }`}
-            >
-              ZODICE SMC
-            </button>
-            <button
-              onClick={() => setChartMode('TRADINGVIEW')}
-              className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
-                chartMode === 'TRADINGVIEW'
-                  ? 'bg-gold/20 text-gold-bright border border-gold/40'
-                  : 'bg-terminal text-slate-400 hover:text-white'
-              }`}
-            >
-              TradingView Live
-            </button>
-            <button
-              onClick={() => setExpanded((v) => !v)}
-              title={expanded ? 'Exit Expanded Chart' : 'Expand Chart View'}
-              className="ml-1 inline-flex items-center gap-1 rounded-lg border border-indigo-400/25 bg-terminal px-2.5 py-1 text-xs font-semibold text-cyan-300 hover:border-cyan-400/50 transition"
-            >
-              {expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />}
-              {expanded ? 'Minimize' : 'Expand'}
-            </button>
+              <button
+                type="button"
+                onClick={() => setChartMode('TRADINGVIEW')}
+                className={`zodice-btn min-h-[48px] lg:min-h-[34px] rounded-xl px-3 text-xs font-bold ${
+                  chartMode === 'TRADINGVIEW'
+                    ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/40'
+                    : 'bg-white/[0.04] text-slate-400 border border-white/[0.06] hover:text-white'
+                }`}
+              >
+                TradingView Live
+              </button>
+            </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="zodice-scroll-strip pt-1 border-t border-white/[0.07]">
           {(
             [
               ['orderBlocks', 'OBs'],
@@ -142,23 +152,25 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
           ).map(([key, label]) => (
             <button
               key={key}
+              type="button"
               onClick={() => toggleOverlay(key)}
-              className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border transition ${
+              className={`zodice-btn min-h-[48px] lg:min-h-[32px] rounded-lg px-3 text-[11px] font-semibold border ${
                 overlays[key]
-                  ? 'border-gold/50 bg-gold/15 text-gold-bright'
-                  : 'border-borderSubtle bg-terminal text-slate-500'
+                  ? 'border-cyan-300/45 bg-cyan-400/15 text-cyan-100'
+                  : 'border-white/[0.08] bg-white/[0.03] text-slate-400'
               }`}
             >
-              {overlays[key] ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+              {overlays[key] ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
               {label}
             </button>
           ))}
           <button
+            type="button"
             onClick={() => setShowAdvancedOverlays((v) => !v)}
-            className="inline-flex items-center gap-1 rounded border border-borderSubtle bg-terminal px-2 py-1 text-[11px] font-semibold text-slate-300 hover:text-white transition"
+            className="zodice-btn min-h-[48px] lg:min-h-[32px] rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 text-[11px] font-semibold text-slate-200 hover:text-white"
           >
-            <Layers className="h-3 w-3" />
-            {showAdvancedOverlays ? 'Hide Advanced' : 'Advanced Overlays'}
+            <Layers className="h-3.5 w-3.5" />
+            {showAdvancedOverlays ? 'Hide Advanced' : 'Advanced'}
           </button>
           {showAdvancedOverlays &&
             (
@@ -174,27 +186,34 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             ).map(([key, label]) => (
               <button
                 key={key}
+                type="button"
                 onClick={() => toggleOverlay(key)}
-                className={`inline-flex items-center gap-1 rounded px-2 py-1 text-[11px] font-semibold border transition ${
+                className={`zodice-btn min-h-[48px] lg:min-h-[32px] rounded-lg px-3 text-[11px] font-semibold border ${
                   overlays[key]
-                    ? 'border-gold/50 bg-gold/15 text-gold-bright'
-                    : 'border-borderSubtle bg-terminal text-slate-500'
+                    ? 'border-cyan-300/45 bg-cyan-400/15 text-cyan-100'
+                    : 'border-white/[0.08] bg-white/[0.03] text-slate-400'
                 }`}
               >
-                {overlays[key] ? <Eye className="h-3 w-3" /> : <EyeOff className="h-3 w-3" />}
+                {overlays[key] ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
                 {label}
               </button>
             ))}
         </div>
       </div>
 
-      {/* Main Chart */}
-      <div className={expanded ? 'fixed inset-4 z-50 zodice-card p-4 overflow-auto' : 'zodice-card p-3'}>
+      {/* Main Fluid Chart Container */}
+      <div
+        className={
+          expanded
+            ? 'fixed inset-2 sm:inset-4 z-50 zodice-glass p-3 sm:p-4 overflow-auto zodice-safe-top zodice-safe-bottom'
+            : 'zodice-glass p-2.5 sm:p-3.5 w-full min-w-0'
+        }
+      >
         {chartMode === 'TRADINGVIEW' ? (
           <TradingViewChart
             timeframe={tf}
             symbol="OANDA:XAUUSD"
-            height={expanded ? 440 : deskMode ? 300 : 280}
+            height={expanded ? 520 : deskMode ? 420 : 380}
           />
         ) : (
           <CandlestickChart
@@ -205,7 +224,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             signal={overview.latestSignal}
             sessions={overview.sessions}
             overlays={overlays}
-            height={expanded ? 440 : deskMode ? 300 : 280}
+            height={expanded ? 520 : deskMode ? 420 : 380}
           />
         )}
       </div>
@@ -242,7 +261,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
                   </span>
                 </div>
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <div className="zodice-fluid-kpi">
                 <div className="rounded bg-terminal p-2 border border-borderSubtle/60">
                   <div className="text-slate-500">Order Blocks</div>
                   <div className="font-bold text-white">{activeAnalysis.orderBlocks.length}</div>

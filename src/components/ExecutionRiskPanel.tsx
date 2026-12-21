@@ -194,15 +194,15 @@ export const ExecutionRiskPanel: React.FC<Props> = ({ overview }) => {
             <span className="text-slate-400 font-medium">Risk Per Trade</span>
             <span className="font-mono font-semibold text-cyan-300 tabular-nums">{riskPercent.toFixed(2)}%</span>
           </div>
-          <div className="flex items-center gap-1 pt-0.5">
+          <div className="grid grid-cols-4 gap-1.5 pt-0.5">
             {[0.25, 0.5, 1.0, 1.5].map((pct) => (
               <button
                 key={pct}
                 type="button"
                 onClick={() => handleRiskPctChange(pct)}
-                className={`flex-1 rounded-lg py-1.5 text-[11px] font-mono font-semibold transition-colors whitespace-nowrap ${
+                className={`zodice-tap rounded-xl py-2 lg:py-1.5 text-xs lg:text-[11px] font-mono font-semibold transition-colors whitespace-nowrap ${
                   Math.abs(riskPercent - pct) < 0.01
-                    ? 'bg-cyan-500/25 text-cyan-200 border border-cyan-400/50'
+                    ? 'bg-cyan-500/25 text-cyan-100 border border-cyan-400/50'
                     : 'bg-white/[0.04] text-slate-400 border border-white/[0.08] hover:text-white'
                 }`}
               >
@@ -226,7 +226,7 @@ export const ExecutionRiskPanel: React.FC<Props> = ({ overview }) => {
       </div>
 
       {/* Live Computed Position Sizing & Structural Invalidation */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 pt-2 border-t border-white/[0.08] font-mono text-xs">
+      <div className="zodice-fluid-kpi pt-2 border-t border-white/[0.08] font-mono text-xs">
         <div>
           <div className="text-[11px] font-sans text-slate-400">Position Size</div>
           <div className="mt-0.5 text-lg font-bold text-white tabular-nums">
@@ -269,7 +269,7 @@ export const ExecutionRiskPanel: React.FC<Props> = ({ overview }) => {
       </div>
 
       {/* Projected Take-Profit Targets */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-white/[0.08] text-xs font-mono">
+      <div className="zodice-fluid-grid-compact pt-2 border-t border-white/[0.08] text-xs font-mono">
         {[
           { label: 'TP1 Target (40%)', price: calc.tp1, metric: calc.r1 },
           { label: 'TP2 Target (40%)', price: calc.tp2, metric: calc.r2 },

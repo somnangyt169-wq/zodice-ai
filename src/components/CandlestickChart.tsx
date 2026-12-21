@@ -182,40 +182,46 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (!canvas || !container) return;
 
     const dpr = window.devicePixelRatio || 1;
-    const width = Math.max(300, container.clientWidth);
+    const width = Math.max(240, container.clientWidth);
+    const drawHeight =
+      width < 480
+        ? Math.max(260, Math.min(height, 340))
+        : width < 768
+          ? Math.max(290, Math.min(height, 400))
+          : height;
     canvas.width = width * dpr;
-    canvas.height = height * dpr;
+    canvas.height = drawHeight * dpr;
     canvas.style.width = `${width}px`;
-    canvas.style.height = `${height}px`;
+    canvas.style.height = `${drawHeight}px`;
 
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.scale(dpr, dpr);
 
     // Frosted obsidian canvas backdrop
-    const bgGrad = ctx.createLinearGradient(0, 0, 0, height);
+    const bgGrad = ctx.createLinearGradient(0, 0, 0, drawHeight);
     bgGrad.addColorStop(0, '#070b14');
     bgGrad.addColorStop(1, '#04070e');
     ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, width, height);
+    ctx.fillRect(0, 0, width, drawHeight);
 
     if (candles.length === 0) {
       ctx.fillStyle = '#94a3b8';
       ctx.font = '13px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'center';
       ctx.fillText(
-        `Waiting for ${timeframe} XAUUSD candles from live TradingView stream...`,
+        `Waiting for ${timeframe} XAUUSD candles...`,
         width / 2,
-        height / 2
+        drawHeight / 2
       );
       return;
     }
 
-    const padRight = 78;
-    const padTop = 22;
+    const padRight = width < 480 ? 58 : 78;
+    const padTop = width < 480 ? 36 : 24;
     const padBottom = 28;
     const chartW = width - padRight;
-    const chartH = height - padTop - padBottom;
+    const chartH = drawHeight - padTop - padBottom;
 
     const total = candles.length;
     const visibleCount = Math.max(MIN_VISIBLE, Math.min(total, viewRef.current.visibleCount));
@@ -516,7 +522,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     ctx.strokeStyle = 'rgba(148, 163, 184, 0.14)';
     ctx.beginPath();
     ctx.moveTo(chartW, padTop);
-    ctx.lineTo(chartW, height - padBottom);
+    ctx.lineTo(chartW, drawHeight - padBottom);
     ctx.stroke();
 
     // Right-axis tags for Trade Plan
@@ -580,21 +586,23 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         const tw = 96;
         const tx = Math.max(4, Math.min(chartW - tw - 4, hoverInfo.x - tw / 2));
         ctx.fillStyle = '#1e293b';
-        ctx.fillRect(tx, height - 22, tw, 18);
+        ctx.fillRect(tx, drawHeight - 22, tw, 18);
         ctx.fillStyle = '#e2e8f0';
         ctx.textAlign = 'center';
-        ctx.fillText(tLabel, tx + tw / 2, height - 9.5);
+        ctx.fillText(tLabel, tx + tw / 2, drawHeight - 9.5);
         ctx.textAlign = 'left';
       }
     }
   }, [candles, timeframe, indicators, analysis, signal, sessions, overlays, height, hoverInfo, renderTick]);
+
+  const getAxisWidth = (rectWidth: number) => (rectWidth < 480 ? 58 : 78);
 
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const x = e.clientX - rect.left;
-    const chartW = Math.max(1, rect.width - 78);
+    const chartW = Math.max(1, rect.width - getAxisWidth(rect.width));
 
     // Wheel over right price axis scales price vertically
     if (x >= chartW) {
@@ -612,7 +620,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const x = e.clientX - rect.left;
-    const chartW = rect.width - 78;
+    const chartW = rect.width - getAxisWidth(rect.width);
     dragRef.current = {
       mode: x >= chartW ? 'priceScale' : 'pan',
       startX: e.clientX,
@@ -631,7 +639,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     if (!rect) return;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
-    const chartW = Math.max(1, rect.width - 78);
+    const chartW = Math.max(1, rect.width - getAxisWidth(rect.width));
 
     if (dragRef.current.mode === 'pan') {
       const dx = e.clientX - dragRef.current.startX;
@@ -676,7 +684,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       const glide = () => {
         if (Math.abs(currentV) < 0.04 || dragRef.current.mode !== 'none') return;
         const rect = canvasRef.current?.getBoundingClientRect();
-        const chartW = Math.max(1, (rect?.width ?? 600) - 78);
+        const rw = rect?.width ?? 600;
+        const chartW = Math.max(1, rw - getAxisWidth(rw));
         const candlesPerPx = viewRef.current.visibleCount / chartW;
         const maxOffset = Math.max(0, candles.length - viewRef.current.visibleCount);
         viewRef.current.offsetFromEnd = Math.max(
@@ -714,7 +723,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const handleTouchMove = (e: React.TouchEvent) => {
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
-    const chartW = Math.max(1, rect.width - 78);
+    const chartW = Math.max(1, rect.width - getAxisWidth(rect.width));
 
     if (e.touches.length === 2 && pinchRef.current.active) {
       const dx = e.touches[0].clientX - e.touches[1].clientX;
@@ -740,10 +749,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   };
 
   return (
-    <div ref={containerRef} className="relative w-full select-none touch-none">
+    <div ref={containerRef} className="relative w-full min-w-0 select-none touch-none overflow-hidden rounded-2xl">
       {/* Glassmorphic OHLC & Indicator HUD */}
-      <div className="pointer-events-none absolute left-3 top-2.5 z-10 flex flex-wrap items-center gap-2.5 rounded-xl bg-[#070d1c]/80 backdrop-blur-md px-3 py-1.5 text-[11px] font-mono border border-white/[0.1] shadow-lg">
-        <span className="text-cyan-300 font-semibold">XAUUSD · {timeframe}</span>
+      <div className="pointer-events-none absolute left-2 top-2 sm:left-3 sm:top-2.5 z-10 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl bg-[#070d1c]/80 backdrop-blur-md px-2.5 py-1 text-[10px] sm:text-[11px] font-mono border border-white/[0.1] shadow-lg">
+        <span className="text-cyan-300 font-semibold whitespace-nowrap">XAUUSD · {timeframe}</span>
         {hoverInfo.candle ? (
           <>
             <span className="text-slate-400">O <strong className="text-slate-100 tabular-nums">{hoverInfo.candle.open.toFixed(2)}</strong></span>
@@ -754,8 +763,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ) : (
           indicators && (
             <>
-              {indicators.ema20 && <span className="text-sky-300 tabular-nums">EMA20 {indicators.ema20.toFixed(1)}</span>}
-              {indicators.ema50 && <span className="text-amber-300 tabular-nums">EMA50 {indicators.ema50.toFixed(1)}</span>}
+              {indicators.ema20 && <span className="text-sky-300 tabular-nums hidden sm:inline">EMA20 {indicators.ema20.toFixed(1)}</span>}
+              {indicators.ema50 && <span className="text-amber-300 tabular-nums hidden md:inline">EMA50 {indicators.ema50.toFixed(1)}</span>}
               {indicators.rsi14 && <span className="text-violet-300 tabular-nums">RSI {indicators.rsi14.toFixed(1)}</span>}
               {indicators.atr && <span className="text-slate-300 tabular-nums">ATR {indicators.atr.toFixed(2)}</span>}
             </>
@@ -763,40 +772,44 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         )}
       </div>
 
-      {/* Floating TradingView-like Smooth Zoom Controls */}
-      <div className="absolute right-[88px] bottom-9 z-10 flex items-center gap-1 rounded-xl bg-[#070d1c]/85 backdrop-blur-md p-1 border border-white/[0.1] shadow-lg">
+      {/* Responsive Floating Chart Controls (48x48px hit targets on mobile, compact on desktop) */}
+      <div className="mt-2 flex items-center justify-end gap-1 lg:mt-0 lg:absolute lg:right-[86px] lg:bottom-9 z-10 rounded-xl bg-[#070d1c]/85 backdrop-blur-md p-1 border border-white/[0.1] shadow-lg w-fit ml-auto">
         <button
           type="button"
           onClick={() => zoomByFactor(0.8)}
           title="Zoom In"
-          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/[0.08] hover:text-white transition-colors"
+          aria-label="Zoom In"
+          className="zodice-icon-btn inline-flex items-center justify-center rounded-lg p-1.5 lg:min-h-[34px] lg:min-w-[34px] text-slate-300 hover:bg-white/[0.08] hover:text-white transition-colors"
         >
-          <ZoomIn className="h-3.5 w-3.5" />
+          <ZoomIn className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
         </button>
         <button
           type="button"
           onClick={() => zoomByFactor(1.25)}
           title="Zoom Out"
-          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/[0.08] hover:text-white transition-colors"
+          aria-label="Zoom Out"
+          className="zodice-icon-btn inline-flex items-center justify-center rounded-lg p-1.5 lg:min-h-[34px] lg:min-w-[34px] text-slate-300 hover:bg-white/[0.08] hover:text-white transition-colors"
         >
-          <ZoomOut className="h-3.5 w-3.5" />
+          <ZoomOut className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
         </button>
-        <span className="px-1.5 text-[10px] font-mono text-slate-400 tabular-nums">{zoomPct}%</span>
+        <span className="px-1.5 text-[11px] font-mono text-slate-400 tabular-nums whitespace-nowrap">{zoomPct}%</span>
         <button
           type="button"
           onClick={fitAll}
           title="Fit All Candles"
-          className="rounded-lg p-1.5 text-slate-300 hover:bg-white/[0.08] hover:text-white transition-colors"
+          aria-label="Fit All Candles"
+          className="zodice-icon-btn inline-flex items-center justify-center rounded-lg p-1.5 lg:min-h-[34px] lg:min-w-[34px] text-slate-300 hover:bg-white/[0.08] hover:text-white transition-colors"
         >
-          <Maximize2 className="h-3.5 w-3.5" />
+          <Maximize2 className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
         </button>
         <button
           type="button"
           onClick={resetView}
           title="Reset View & Price Scale"
-          className="rounded-lg p-1.5 text-cyan-300 hover:bg-white/[0.08] hover:text-cyan-200 transition-colors"
+          aria-label="Reset View"
+          className="zodice-icon-btn inline-flex items-center justify-center rounded-lg p-1.5 lg:min-h-[34px] lg:min-w-[34px] text-cyan-300 hover:bg-white/[0.08] hover:text-cyan-200 transition-colors"
         >
-          <RotateCcw className="h-3.5 w-3.5" />
+          <RotateCcw className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
         </button>
       </div>
 

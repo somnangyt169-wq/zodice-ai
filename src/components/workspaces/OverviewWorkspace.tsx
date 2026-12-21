@@ -88,7 +88,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
 
       {/* ZODICE Hybrid Intelligence Engine Status Strip */}
       {overview.zodiceSummary?.hybridEngineStatus && (
-        <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 text-[11px] font-mono">
+        <div className="zodice-fluid-kpi text-[11px] font-mono">
           <div className="rounded-xl border border-gold/25 bg-panel/75 px-3 py-2">
             <div className="text-[10px] text-slate-400">CORE ENGINE</div>
             <div className="font-bold text-gold-bright truncate">{overview.zodiceSummary.hybridEngineStatus.coreEngine}</div>
@@ -121,10 +121,10 @@ export const OverviewWorkspace: React.FC<Props> = ({
       )}
 
       {/* XAUUSD Market Cosmic Strip + Today/7-Day Performance */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="zodice-fluid-grid-wide">
         <div className="zodice-card-gold p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-xs">
-            <span className="rounded-md bg-gold/20 border border-gold/40 px-2 py-0.5 font-black text-gold-bright">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="rounded-md bg-gold/20 border border-gold/40 px-2 py-0.5 font-black text-gold-bright shrink-0">
               {dict.common.goldMarket}
             </span>
             <span className="font-mono text-[11px] text-slate-300">
@@ -133,7 +133,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
               <strong className="text-gold-bright">{overview.zodiceSummary?.marketDirection ?? 'NEUTRAL'}</strong>
             </span>
           </div>
-          <div className="flex items-baseline justify-between">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
             <div className="text-2xl font-black font-mono text-white tabular-nums">
               {tick ? `$${tick.last.toFixed(2)}` : '--.--'}
             </div>
@@ -141,7 +141,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
               {latestSignal?.tradeDecision ?? latestSignal?.decision ?? 'WAIT'}
             </span>
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
             <span>
               Bid/Ask {tick ? `${tick.bid.toFixed(2)} / ${tick.ask.toFixed(2)}` : 'N/A'} · Spread {tick ? `${tick.spreadPoints} pts` : 'N/A'}
             </span>
@@ -150,7 +150,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
                 Direction: {overview.zodiceSummary.marketDirection}
               </span>
             )}
-            <button onClick={() => onNavigate('xauusd-intelligence')} className="text-gold-bright hover:underline">
+            <button onClick={() => onNavigate('xauusd-intelligence')} className="inline-flex min-h-[48px] lg:min-h-0 items-center text-gold-bright hover:underline whitespace-nowrap shrink-0">
               {dict.nav['xauusd-intelligence']} →
             </button>
           </div>
@@ -162,13 +162,13 @@ export const OverviewWorkspace: React.FC<Props> = ({
         </div>
 
         <div className="zodice-card p-4 flex flex-col justify-between gap-2">
-          <div className="flex items-center justify-between text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-black tracking-wider text-violet-200 uppercase">{dict.reports.historyTitle}</span>
-            <button onClick={() => onNavigate('weekly-report')} className="text-[11px] text-cyan-300 hover:underline">
+            <button onClick={() => onNavigate('weekly-report')} className="inline-flex min-h-[48px] lg:min-h-0 items-center text-[11px] text-cyan-300 hover:underline whitespace-nowrap shrink-0">
               {dict.nav['weekly-report']} →
             </button>
           </div>
-          <div className="grid grid-cols-3 gap-2 font-mono text-xs">
+          <div className="zodice-fluid-kpi font-mono text-xs">
             <div className="rounded-lg bg-terminal/70 p-2 border border-indigo-400/15">
               <div className="text-[10px] text-slate-500">{dict.reports.dailyTitle}</div>
               <div className="font-bold text-white">
@@ -194,9 +194,9 @@ export const OverviewWorkspace: React.FC<Props> = ({
               </div>
             </div>
           </div>
-          <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-400 border-t border-indigo-400/15 pt-2">
             <span>{overview.signalPerformance.resolvedSignals} closed trades · {signals.length} signals</span>
-            <button onClick={() => onNavigate('performance-tracker')} className="text-violet-300 hover:underline">
+            <button onClick={() => onNavigate('performance-tracker')} className="inline-flex min-h-[48px] lg:min-h-0 items-center text-violet-300 hover:underline whitespace-nowrap shrink-0">
               Timeframe Stats →
             </button>
           </div>
@@ -262,7 +262,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
             )}
           </div>
 
-          <div className="mt-3 grid grid-cols-3 gap-2 border-t border-borderSubtle pt-3 text-xs">
+          <div className="mt-3 zodice-fluid-kpi border-t border-borderSubtle pt-3 text-xs">
             <div>
               <div className="text-slate-500">BID</div>
               <div className="font-mono font-semibold text-slate-200 tabular-nums">
@@ -286,13 +286,13 @@ export const OverviewWorkspace: React.FC<Props> = ({
 
         {/* 5-Timeframe Top-Down Pipeline (4H → 1H → 30M → 15M → 5M) */}
         <div className="zodice-card-interactive p-5">
-          <div className="flex items-center justify-between text-xs text-slate-400">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
             <span className="flex items-center gap-1.5 font-semibold text-slate-200">
-              <Layers className="h-3.5 w-3.5 text-cyan-300" /> 5-TF Top-Down SMC (4H→5M)
+              <Layers className="h-3.5 w-3.5 text-cyan-300 shrink-0" /> 5-TF Top-Down SMC (4H→5M)
             </span>
             <span>{overview.symbolSpec.marketStatus}</span>
           </div>
-          <div className="mt-3 grid grid-cols-1 gap-1.5 text-[11px] sm:grid-cols-2">
+          <div className="mt-3 zodice-fluid-grid-compact text-[11px]">
             {(
               [
                 ['H4', '4H Swing'],
@@ -357,17 +357,17 @@ export const OverviewWorkspace: React.FC<Props> = ({
               {latestSignal?.explanation || 'Run analysis when TradingView feed is connected.'}
             </p>
           </div>
-          <div className="mt-3 flex gap-2">
+          <div className="mt-3 flex flex-wrap gap-2">
             <button
               onClick={onAnalyzeNow}
               disabled={analyzing}
-              className="flex-1 zodice-btn-gold px-3 py-2 text-xs"
+              className="flex-1 min-h-[48px] lg:min-h-[36px] zodice-btn-gold px-3 py-2 text-xs whitespace-nowrap"
             >
               {analyzing ? 'Analyzing...' : 'Run MTF Analysis'}
             </button>
             <button
               onClick={() => onNavigate('live-signals')}
-              className="zodice-btn-ghost px-3 py-2 text-xs"
+              className="min-h-[48px] lg:min-h-[36px] zodice-btn-ghost px-3 py-2 text-xs whitespace-nowrap shrink-0"
             >
               Details
             </button>
@@ -388,7 +388,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
       <InstitutionalIntelligencePanel overview={overview} />
 
       {/* Second Row: Trade Plan, News & Macro, Session & Status */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="zodice-fluid-grid">
         <div className="zodice-card-interactive p-5">
           <div className="flex items-center justify-between">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-slate-200">

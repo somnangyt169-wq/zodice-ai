@@ -9,6 +9,7 @@ import {
   Calendar,
   CalendarDays,
   CandlestickChart as ChartIcon,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Coins,
@@ -136,6 +137,60 @@ const NAV_ITEMS: { id: WorkspaceId; label: string; icon: React.FC<{ className?: 
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
+const MOBILE_NAV_GROUPS: {
+  id: string;
+  label: string;
+  items: { id: WorkspaceId; label: string; icon: React.FC<{ className?: string }> }[];
+}[] = [
+  {
+    id: 'command',
+    label: 'Command & Overview',
+    items: [
+      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+      { id: 'live-signals', label: 'Live Signals', icon: Zap },
+      { id: 'alerts', label: 'Alerts', icon: Bell },
+    ],
+  },
+  {
+    id: 'analysis',
+    label: 'Analysis & Charts',
+    items: [
+      { id: 'mtf-analysis', label: 'Market Analysis', icon: ChartIcon },
+      { id: 'chart-analyzer', label: 'Chart Analyzer', icon: Layers },
+      { id: 'indicators', label: 'Indicators', icon: Sparkles },
+    ],
+  },
+  {
+    id: 'macro',
+    label: 'News & Macro',
+    items: [
+      { id: 'news-signals', label: 'News & Macro', icon: Newspaper },
+      { id: 'market-scanner', label: 'Market Scanner', icon: Radar },
+      { id: 'macro-radar', label: 'Macro Radar', icon: Calendar },
+      { id: 'market-sessions', label: 'Market Sessions', icon: Activity },
+    ],
+  },
+  {
+    id: 'performance',
+    label: 'Performance & History',
+    items: [
+      { id: 'my-trades', label: 'Performance & History', icon: BookOpen },
+      { id: 'weekly-report', label: 'Reports & Review', icon: CalendarDays },
+      { id: 'performance-tracker', label: 'Risk & Analytics', icon: BarChart3 },
+    ],
+  },
+  {
+    id: 'system',
+    label: 'System & Settings',
+    items: [
+      { id: 'strategy-center', label: 'Strategy Center', icon: Cpu },
+      { id: 'api-management', label: 'System Diagnostics', icon: KeyRound },
+      { id: 'terminal', label: 'Terminal', icon: Terminal },
+      { id: 'settings', label: 'Settings', icon: Settings },
+    ],
+  },
+];
+
 const WorkspaceLoader: React.FC = () => (
   <GalaxyLoader compact message="Loading cosmic workspace..." />
 );
@@ -165,7 +220,32 @@ export default function App() {
   };
   const i18n = TRANSLATIONS[language];
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [openMobileGroups, setOpenMobileGroups] = useState<Record<string, boolean>>({
+    command: true,
+    analysis: true,
+    macro: false,
+    performance: false,
+    system: false,
+  });
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+
+  const toggleMobileGroup = (groupId: string) => {
+    setOpenMobileGroups((prev) => ({ ...prev, [groupId]: !prev[groupId] }));
+  };
+
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMenuOpen(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [mobileMenuOpen]);
   const [overview, setOverview] = useState<SystemOverviewPayload | null>(null);
   const [scanner, setScanner] = useState<MarketScannerPayload | null>(null);
   const [candlesByTf, setCandlesByTf] = useState<Record<Timeframe, Candle[]>>({
@@ -520,82 +600,167 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Mobile Top Bar */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-indigo-400/20 bg-[#060919]/85 backdrop-blur-md px-4 py-3 lg:hidden">
-        <div className="flex items-center gap-2.5">
+      {/* Mobile Top Bar (compact <=56px sticky header, 48x48px touch targets) */}
+      <header className="sticky top-0 z-30 flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.1] bg-[#060919]/90 backdrop-blur-xl px-3 py-1 zodice-safe-top lg:hidden">
+        <button
+          type="button"
+          onClick={() => handleSelectNav('overview')}
+          className="flex min-h-[48px] items-center gap-2 text-left min-w-0"
+        >
           <img
             src="/zodice-logo.jpg"
             alt="ZODICE AI"
-            className="h-8 w-8 rounded-lg object-cover border border-violet-400/50"
+            className="h-8 w-8 shrink-0 rounded-lg object-cover border border-cyan-400/40"
           />
-          <span className="text-sm font-black tracking-wide text-white">ZODICE AI</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <span className="rounded-md border border-gold/40 bg-gold/15 px-2 py-0.5 text-[10px] font-bold text-gold-bright">
-            XAUUSD
-          </span>
-          <span className="font-mono text-xs font-bold tabular-nums text-gold-bright">
-            {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
-          </span>
+          <div className="min-w-0 leading-tight">
+            <div className="text-sm font-bold tracking-tight text-white truncate">ZODICE AI</div>
+            <div className="font-mono text-[11px] font-semibold tabular-nums text-cyan-300 truncate">
+              XAU {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
+            </div>
+          </div>
+        </button>
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={handleToggleSound}
-            className="zodice-btn-ghost p-1.5"
+            className="zodice-btn-ghost zodice-touch-target rounded-xl p-0"
             aria-label={soundMuted ? 'Enable acoustic alerts' : 'Mute acoustic alerts'}
             title={soundMuted ? 'Enable acoustic alerts' : 'Mute acoustic alerts'}
           >
-            {soundMuted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-cyan-300" />}
+            {soundMuted ? <VolumeX className="h-5 w-5 text-slate-400" /> : <Volume2 className="h-5 w-5 text-cyan-300" />}
           </button>
           <button
+            type="button"
             onClick={() => setMobileMenuOpen((v) => !v)}
-            className="zodice-btn-ghost p-1.5"
-            aria-label="Toggle Menu"
+            className="zodice-btn-ghost zodice-touch-target rounded-xl p-0"
+            aria-label="Toggle Navigation Menu"
+            aria-expanded={mobileMenuOpen}
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
       </header>
 
-      {/* Mobile Drawer */}
+      {/* Collapsible Mobile Navigation Drawer (Grouped Accordions · 48x48px Touch Targets) */}
       {mobileMenuOpen && (
-        <div className="fixed inset-0 z-40 bg-[#03050d]/95 backdrop-blur-lg p-4 lg:hidden overflow-y-auto zodice-drawer-enter">
-          <div className="flex items-center justify-between mb-4 pb-3 border-b border-indigo-400/20">
-            <span className="text-sm font-black tracking-wide text-cyan-300">ZODICE GALAXY COMMAND</span>
-            <button
-              onClick={() => setMobileMenuOpen(false)}
-              className="zodice-btn-ghost p-1.5"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-          <div className="grid grid-cols-2 gap-2.5">
-            {NAV_ITEMS.map((item) => {
-              const Icon = item.icon;
-              return (
-                <button
-                  key={item.id}
-                  onClick={() => {
-                    handleSelectNav(item.id);
-                    setMobileMenuOpen(false);
-                  }}
-                  className={`zodice-btn justify-start p-3 text-xs ${
-                    activeTab === item.id
-                      ? 'border border-cyan-400/50 bg-cyan-500/15 text-cyan-200'
-                      : 'border border-indigo-400/20 bg-panel/70 text-slate-300'
-                  }`}
-                >
-                  <Icon className="h-4 w-4" />
-                  {tNav(language, item.id, item.label)}
-                </button>
-              );
-            })}
-          </div>
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Navigation Menu"
+        >
+          <div
+            className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            onClick={() => setMobileMenuOpen(false)}
+          />
+          <aside className="relative ml-auto flex h-full w-full max-w-[340px] flex-col border-l border-white/[0.12] bg-[#060a16]/95 backdrop-blur-xl shadow-2xl zodice-drawer-enter">
+            <div className="flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.1] px-4 py-2 zodice-safe-top">
+              <div className="min-w-0">
+                <div className="text-sm font-bold tracking-tight text-white truncate">Menu</div>
+                <div className="text-[11px] font-mono text-slate-400 truncate">
+                  {overview?.tvStatus.feedStatus || 'CONNECTING'} · 4H → 5M
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMenuOpen(false)}
+                className="zodice-btn-ghost zodice-touch-target rounded-xl p-0"
+                aria-label="Close Menu"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto overscroll-y-contain px-3 py-3 space-y-2">
+              {/* Quick Language Switch (48px targets) */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-white/[0.03] p-1">
+                {(['en', 'km'] as AppLanguage[]).map((lang) => (
+                  <button
+                    key={lang}
+                    type="button"
+                    onClick={() => handleSetLanguage(lang)}
+                    className={`min-h-[48px] rounded-lg text-xs font-semibold transition-colors ${
+                      language === lang
+                        ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/35'
+                        : 'text-slate-400 border border-transparent hover:text-white'
+                    }`}
+                  >
+                    {lang === 'en' ? 'English' : 'ភាសាខ្មែរ'}
+                  </button>
+                ))}
+              </div>
+
+              {/* Collapsible Accordion Groups */}
+              {MOBILE_NAV_GROUPS.map((group) => {
+                const isOpen = Boolean(openMobileGroups[group.id]);
+                const hasActiveChild = group.items.some((i) => i.id === activeTab);
+                return (
+                  <section
+                    key={group.id}
+                    className="rounded-xl border border-white/[0.08] bg-white/[0.025] overflow-hidden"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => toggleMobileGroup(group.id)}
+                      aria-expanded={isOpen}
+                      className={`flex min-h-[48px] w-full items-center justify-between gap-2 px-3.5 text-left text-xs font-semibold transition-colors ${
+                        hasActiveChild ? 'text-cyan-200' : 'text-slate-200'
+                      }`}
+                    >
+                      <span className="truncate">{group.label}</span>
+                      <ChevronDown
+                        className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
+                          isOpen ? 'rotate-180 text-cyan-300' : ''
+                        }`}
+                      />
+                    </button>
+                    {isOpen && (
+                      <div className="border-t border-white/[0.06] divide-y divide-white/[0.04]">
+                        {group.items.map((item) => {
+                          const Icon = item.icon;
+                          const isActive = activeTab === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                handleSelectNav(item.id);
+                                setMobileMenuOpen(false);
+                              }}
+                              className={`flex min-h-[48px] w-full items-center justify-between gap-3 px-4 text-left text-sm font-medium transition-colors ${
+                                isActive
+                                  ? 'bg-cyan-400/15 text-cyan-100'
+                                  : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
+                              }`}
+                            >
+                              <span className="flex items-center gap-3 min-w-0">
+                                <Icon className={`h-4 w-4 shrink-0 ${isActive ? 'text-cyan-300' : 'text-slate-400'}`} />
+                                <span className="truncate">{tNav(language, item.id, item.label)}</span>
+                              </span>
+                              {item.id === 'alerts' && unreadAlerts > 0 && (
+                                <span className="rounded-full bg-bear px-2 py-0.5 text-[11px] font-bold text-white">
+                                  {unreadAlerts}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                );
+              })}
+            </div>
+            <div className="zodice-safe-bottom border-t border-white/[0.08] px-4 py-2 text-[11px] font-mono text-slate-400">
+              News Risk: <strong className="text-slate-200">{overview?.newsRisk || 'UNKNOWN'}</strong>
+            </div>
+          </aside>
         </div>
       )}
 
       {/* Main Content */}
       <main
-        className={`relative z-10 flex-1 pb-24 lg:pb-8 transition-[padding] duration-200 ease-out ${
+        className={`relative z-10 flex-1 min-w-0 max-w-full pb-[calc(var(--mobile-nav-h)+var(--safe-bottom)+1rem)] lg:pb-8 transition-[padding] duration-200 ease-out ${
           sidebarCollapsed ? 'lg:pl-[74px]' : 'lg:pl-64'
         }`}
       >
@@ -666,21 +831,23 @@ export default function App() {
 
         {/* Live Alert Toast */}
         {toastAlert && (
-          <div className="fixed right-4 top-16 z-50 max-w-sm zodice-modal-enter zodice-card p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.65)]">
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-bold text-cyan-300">{toastAlert.title}</span>
+          <div className="fixed inset-x-3 sm:inset-x-auto sm:right-4 top-[calc(3.75rem+var(--safe-top))] z-50 sm:max-w-sm zodice-modal-enter zodice-card p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.65)]">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-cyan-300 truncate">{toastAlert.title}</span>
               <button
+                type="button"
                 onClick={() => setToastAlert(null)}
-                className="text-slate-400 hover:text-white text-xs"
+                aria-label="Dismiss Alert"
+                className="zodice-touch-target lg:min-h-[28px] lg:min-w-[28px] -mr-2 rounded-lg text-slate-400 hover:text-white text-sm"
               >
-                ✕
+                <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-1 text-[11px] text-slate-300 line-clamp-2">{toastAlert.message}</p>
+            <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">{toastAlert.message}</p>
           </div>
         )}
 
-        <div className="p-4 lg:p-6 max-w-[1600px] mx-auto">
+        <div className="zodice-shell-pad max-w-[1600px] mx-auto w-full min-w-0">
           {!overview ? (
             <GalaxyLoader message={i18n.connectingEngine} />
           ) : (
@@ -689,7 +856,7 @@ export default function App() {
                 <Suspense fallback={<GalaxyLoader compact message={i18n.loadingWorkspace} />}>
                 {/* Sub-tabs for consolidated Market Analysis */}
                 {(activeTab === 'mtf-analysis' || activeTab === 'chart-analyzer' || activeTab === 'smc-analysis' || activeTab === 'desk-chart' || activeTab === 'indicators' || activeTab === 'ai-workspace') && (
-                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                  <div className="zodice-scroll-strip mb-3 border-b border-white/[0.1] pb-2.5">
                     {([
                       ['mtf-analysis', 'SMC Chart & Top-Down'],
                       ['chart-analyzer', 'Full Chart Analyzer'],
@@ -698,9 +865,12 @@ export default function App() {
                     ] as [WorkspaceId, string][]).map(([id, label]) => (
                       <button
                         key={id}
+                        type="button"
                         onClick={() => setActiveTab(id)}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        className={`zodice-btn min-h-[48px] lg:min-h-[36px] rounded-xl px-4 lg:px-3 py-1.5 text-xs font-semibold ${
+                          activeTab === id
+                            ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/40'
+                            : 'bg-white/[0.04] text-slate-300 border border-white/[0.06] hover:text-white'
                         }`}
                       >
                         {label}
@@ -711,7 +881,7 @@ export default function App() {
 
                 {/* Sub-tabs for consolidated News & Macro */}
                 {(activeTab === 'news-signals' || activeTab === 'macro-radar' || activeTab === 'market-sessions' || activeTab === 'market-scanner') && (
-                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                  <div className="zodice-scroll-strip mb-3 border-b border-white/[0.1] pb-2.5">
                     {([
                       ['news-signals', 'News Radar & Calendar'],
                       ['macro-radar', 'Macro Intelligence'],
@@ -720,9 +890,12 @@ export default function App() {
                     ] as [WorkspaceId, string][]).map(([id, label]) => (
                       <button
                         key={id}
+                        type="button"
                         onClick={() => setActiveTab(id)}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        className={`zodice-btn min-h-[48px] lg:min-h-[36px] rounded-xl px-4 lg:px-3 py-1.5 text-xs font-semibold ${
+                          activeTab === id
+                            ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/40'
+                            : 'bg-white/[0.04] text-slate-300 border border-white/[0.06] hover:text-white'
                         }`}
                       >
                         {label}
@@ -733,7 +906,7 @@ export default function App() {
 
                 {/* Sub-tabs for consolidated Performance & History */}
                 {(activeTab === 'my-trades' || activeTab === 'daily-report' || activeTab === 'weekly-report' || activeTab === 'performance-tracker') && (
-                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                  <div className="zodice-scroll-strip mb-3 border-b border-white/[0.1] pb-2.5">
                     {([
                       ['my-trades', 'Trading History'],
                       ['daily-report', 'Daily Performance'],
@@ -742,9 +915,12 @@ export default function App() {
                     ] as [WorkspaceId, string][]).map(([id, label]) => (
                       <button
                         key={id}
+                        type="button"
                         onClick={() => setActiveTab(id)}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        className={`zodice-btn min-h-[48px] lg:min-h-[36px] rounded-xl px-4 lg:px-3 py-1.5 text-xs font-semibold ${
+                          activeTab === id
+                            ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/40'
+                            : 'bg-white/[0.04] text-slate-300 border border-white/[0.06] hover:text-white'
                         }`}
                       >
                         {label}
@@ -755,16 +931,19 @@ export default function App() {
 
                 {/* Sub-tabs for consolidated System Diagnostics */}
                 {(activeTab === 'api-management' || activeTab === 'terminal') && (
-                  <div className="mb-3 flex flex-wrap gap-1.5 border-b border-indigo-400/20 pb-2.5">
+                  <div className="zodice-scroll-strip mb-3 border-b border-white/[0.1] pb-2.5">
                     {([
                       ['api-management', 'API & Validation Status'],
                       ['terminal', 'Feed & WebSocket Terminal'],
                     ] as [WorkspaceId, string][]).map(([id, label]) => (
                       <button
                         key={id}
+                        type="button"
                         onClick={() => setActiveTab(id)}
-                        className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
-                          activeTab === id ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-300 hover:text-white'
+                        className={`zodice-btn min-h-[48px] lg:min-h-[36px] rounded-xl px-4 lg:px-3 py-1.5 text-xs font-semibold ${
+                          activeTab === id
+                            ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/40'
+                            : 'bg-white/[0.04] text-slate-300 border border-white/[0.06] hover:text-white'
                         }`}
                       >
                         {label}
@@ -890,39 +1069,44 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Bottom Navigation (6-Tab Zoqira-Inspired Flow) */}
-      <nav className="fixed bottom-0 inset-x-0 z-30 flex items-center justify-around border-t border-borderSubtle/80 bg-terminal/95 py-2 lg:hidden">
+      {/* Mobile Bottom Navigation (5-Tab Thumb-Zone Grid · 48x48px min hit targets) */}
+      <nav
+        aria-label="Primary Mobile Navigation"
+        className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-stretch border-t border-white/[0.1] bg-[#060919]/92 backdrop-blur-xl zodice-safe-bottom lg:hidden"
+      >
         {(
           [
-            ['overview', 'OVERVIEW', LayoutDashboard],
-            ['chart-analyzer', 'TERMINAL', ChartIcon],
-            ['ai-workspace', 'GENERATE', Sparkles],
-            ['live-signals', 'SIGNALS', Zap],
-            ['my-trades', 'MY TRADES', BookOpen],
+            ['overview', 'Home', LayoutDashboard],
+            ['chart-analyzer', 'Chart', ChartIcon],
+            ['live-signals', 'Signals', Zap],
+            ['my-trades', 'Trades', BookOpen],
           ] as [WorkspaceId, string, React.FC<{ className?: string }>][]
         ).map(([id, label, Icon]) => {
           const active = activeTab === id;
           return (
             <button
               key={id}
+              type="button"
               onClick={() => setActiveTab(id)}
-              className={`flex flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[9px] font-bold tracking-wide transition-[color,transform] duration-150 active:scale-95 ${
-                active ? 'text-gold-bright' : 'text-slate-400'
+              className={`flex min-h-[52px] min-w-[48px] flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-semibold tracking-tight transition-[color,transform] duration-150 active:scale-95 ${
+                active ? 'text-cyan-300' : 'text-slate-400'
               }`}
             >
-              <Icon className="h-4 w-4" />
-              {label}
+              <Icon className="h-5 w-5" />
+              <span className="truncate max-w-full">{label}</span>
             </button>
           );
         })}
         <button
+          type="button"
           onClick={() => setMobileMenuOpen((v) => !v)}
-          className={`flex flex-col items-center gap-0.5 rounded-xl px-2 py-1 text-[9px] font-bold tracking-wide transition-[color,transform] duration-150 active:scale-95 ${
+          className={`flex min-h-[52px] min-w-[48px] flex-col items-center justify-center gap-0.5 px-1 text-[10px] font-semibold tracking-tight transition-[color,transform] duration-150 active:scale-95 ${
             mobileMenuOpen ? 'text-cyan-300' : 'text-slate-400'
           }`}
+          aria-expanded={mobileMenuOpen}
         >
-          <Menu className="h-4 w-4" />
-          MORE
+          <Menu className="h-5 w-5" />
+          <span>Menu</span>
         </button>
       </nav>
     </div>

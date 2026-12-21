@@ -139,14 +139,14 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
         </div>
 
         {/* Connected Pipeline Flow */}
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-mono">
+        <div className="zodice-scroll-strip items-center gap-1.5 text-[11px] font-mono">
           {TF_CARD_META.map(({ tf }, idx) => {
             const mod = modules?.[tf];
             const dir = mod?.direction ?? 'WAIT';
             return (
               <React.Fragment key={tf}>
                 <div
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 ${
+                  className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1.5 ${
                     dir === 'BUY'
                       ? 'border-bull/40 bg-bull/10 text-bull-bright'
                       : dir === 'SELL'
@@ -157,7 +157,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
                   <span className="font-bold text-white">{tf === 'H4' ? '4H' : tf === 'H1' ? '1H' : tf.replace('M', '') + 'M'}</span>
                   <span>{mod?.outputLabel ?? 'WAIT'}</span>
                 </div>
-                {idx < TF_CARD_META.length - 1 && <span className="text-slate-500">→</span>}
+                {idx < TF_CARD_META.length - 1 && <span className="shrink-0 text-slate-500">→</span>}
               </React.Fragment>
             );
           })}
@@ -196,7 +196,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
       </div>
 
       {/* 4H · 1H · 30M · 15M · 5M Individual Cards */}
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-5">
+      <div className="zodice-fluid-grid-compact">
         {TF_CARD_META.map(({ tf, title, subtitle }) => {
           const mod = modules?.[tf];
           const ana = analysis[tf];
@@ -289,7 +289,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-5 text-[11px]">
+          <div className="zodice-fluid-grid-compact text-[11px]">
             <div className="rounded-lg bg-terminal p-2.5 border border-borderSubtle/70">
               <div className="text-slate-500">OVERALL BIAS</div>
               <div className="mt-0.5 font-bold text-slate-100">{report?.overallBias ?? modules?.H1.outputLabel ?? 'WAIT'}</div>
@@ -430,7 +430,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
               type="button"
               onClick={() => void handleRunInstitutionalAi()}
               disabled={aiLoading}
-              className="zodice-btn-gold px-3 py-1.5 text-[11px] whitespace-nowrap disabled:opacity-60"
+              className="zodice-btn-gold min-h-[48px] lg:min-h-[36px] px-3 py-1.5 text-[11px] whitespace-nowrap shrink-0 disabled:opacity-60"
             >
               {aiLoading ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Sparkles className="h-3.5 w-3.5" />}
               {aiLoading ? 'Analyzing...' : 'Deep Brief'}
@@ -702,10 +702,10 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
           <span className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gold">
             <Brain className="h-4 w-4" /> AI Reasoning &amp; Institutional Analysis Report
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setShowRawReport((v) => !v)}
-              className="zodice-btn-ghost px-2.5 py-1 text-[11px]"
+              className="zodice-btn-ghost min-h-[48px] lg:min-h-[36px] px-3 py-1.5 text-[11px] whitespace-nowrap shrink-0"
             >
               <Activity className="h-3.5 w-3.5" />
               {showRawReport ? 'Structured View' : 'Full Terminal Report'}
@@ -713,7 +713,7 @@ export const InstitutionalIntelligencePanel: React.FC<Props> = ({ overview }) =>
             {report?.formattedText && (
               <button
                 onClick={handleCopyReport}
-                className="zodice-btn-ghost px-2.5 py-1 text-[11px]"
+                className="zodice-btn-ghost min-h-[48px] lg:min-h-[36px] px-3 py-1.5 text-[11px] whitespace-nowrap shrink-0"
               >
                 {copied ? <Check className="h-3.5 w-3.5 text-bull-bright" /> : <Copy className="h-3.5 w-3.5" />}
                 {copied ? 'Copied' : 'Copy Report'}

@@ -162,7 +162,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
             <button
               onClick={handleRunBacktest}
               disabled={btRunning}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-gold/40 bg-terminal px-3 py-1.5 text-xs font-bold text-gold hover:bg-gold/10 disabled:opacity-50"
+              className="inline-flex min-h-[48px] lg:min-h-[36px] items-center gap-1.5 whitespace-nowrap shrink-0 rounded-lg border border-gold/40 bg-terminal px-3 py-1.5 text-xs font-bold text-gold hover:bg-gold/10 disabled:opacity-50"
             >
               <Play className="h-3.5 w-3.5" />
               {btRunning ? 'Backtesting...' : 'Run Historical Backtest'}
@@ -171,7 +171,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
           <button
             onClick={onAnalyzeNow}
             disabled={analyzing}
-            className="zodice-btn-gold px-4 py-2 text-xs disabled:opacity-60"
+            className="zodice-btn-gold min-h-[48px] lg:min-h-[36px] whitespace-nowrap shrink-0 px-4 py-2 text-xs disabled:opacity-60"
           >
             <Zap className={`h-3.5 w-3.5 ${analyzing ? 'animate-pulse' : ''}`} />
             {analyzing ? dict.common.analyzing : dict.common.analyzeNow}
@@ -724,26 +724,26 @@ export const SignalsWorkspace: React.FC<Props> = ({
 
       {/* Closed-Signal Ledger Filters */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-borderSubtle bg-panel px-4 py-2.5 text-xs">
-        <div className="flex items-center gap-1.5">
-          <span className="text-slate-400 font-semibold mr-1">Lane:</span>
+        <div className="zodice-scroll-strip max-w-full items-center gap-1.5">
+          <span className="shrink-0 text-slate-400 font-semibold mr-1">Lane:</span>
           {(['ALL', 'DESK', 'TERMINAL'] as const).map((lane) => (
             <button
               key={lane}
               onClick={() => setLaneFilter(lane)}
-              className={`rounded-lg px-2.5 py-1 font-bold ${laneFilter === lane ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
+              className={`min-h-[48px] lg:min-h-[34px] shrink-0 whitespace-nowrap rounded-lg px-3 py-1 font-bold ${laneFilter === lane ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
                 }`}
             >
               {lane === 'ALL' ? 'All lanes' : lane === 'DESK' ? 'Desk' : 'Terminal'}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1.5">
-          <span className="text-slate-400 font-semibold mr-1">Period:</span>
+        <div className="zodice-scroll-strip max-w-full items-center gap-1.5">
+          <span className="shrink-0 text-slate-400 font-semibold mr-1">Period:</span>
           {(['30D', '90D', 'ALL'] as const).map((p) => (
             <button
               key={p}
               onClick={() => setPeriodFilter(p)}
-              className={`rounded-lg px-2.5 py-1 font-bold ${periodFilter === p ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
+              className={`min-h-[48px] lg:min-h-[34px] shrink-0 whitespace-nowrap rounded-lg px-3 py-1 font-bold ${periodFilter === p ? 'bg-gold text-obsidian' : 'bg-terminal text-slate-400'
                 }`}
             >
               {p === '30D' ? 'Last 30 days' : p === '90D' ? 'Last 90 days' : 'All time'}
@@ -990,15 +990,15 @@ export const SignalsWorkspace: React.FC<Props> = ({
                   <div className="flex gap-2 pt-1 border-t border-borderSubtle/60">
                     <button
                       onClick={() => void handleMarkOutcome(s, 'WIN')}
-                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-bull/15 py-1.5 text-[11px] font-bold text-bull-bright hover:bg-bull/25"
+                      className="flex-1 min-h-[48px] lg:min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg bg-bull/15 py-1.5 text-[11px] font-bold text-bull-bright hover:bg-bull/25 whitespace-nowrap"
                     >
-                      <ThumbsUp className="h-3 w-3" /> Right
+                      <ThumbsUp className="h-3.5 w-3.5" /> Right
                     </button>
                     <button
                       onClick={() => void handleMarkOutcome(s, 'LOSS')}
-                      className="flex-1 inline-flex items-center justify-center gap-1 rounded-lg bg-bear/15 py-1.5 text-[11px] font-bold text-bear-bright hover:bg-bear/25"
+                      className="flex-1 min-h-[48px] lg:min-h-[34px] inline-flex items-center justify-center gap-1 rounded-lg bg-bear/15 py-1.5 text-[11px] font-bold text-bear-bright hover:bg-bear/25 whitespace-nowrap"
                     >
-                      <ThumbsDown className="h-3 w-3" /> Wrong
+                      <ThumbsDown className="h-3.5 w-3.5" /> Wrong
                     </button>
                   </div>
                 )}
@@ -1019,8 +1019,8 @@ export const SignalsWorkspace: React.FC<Props> = ({
             {filteredWaitCount > 0 ? ` · ${filteredWaitCount} WAIT suppressed` : ''}
           </span>
         </div>
-        <div className="max-h-72 overflow-auto">
-          <table className="w-full text-left text-xs font-mono">
+        <div className="zodice-table-wrap max-h-72 overflow-y-auto">
+          <table className="w-full min-w-[680px] text-left text-xs font-mono">
             <thead className="border-b border-white/[0.08] text-slate-400">
               <tr>
                 <th className="py-2 pr-3">Time</th>
@@ -1042,29 +1042,29 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 </tr>
               ) : actionableSignals.map((s) => (
                 <tr key={s.id} className="hover:bg-white/[0.03]">
-                  <td className="py-2 pr-3 text-slate-400">
+                  <td className="py-2 pr-3 text-slate-400 whitespace-nowrap">
                     {new Date(s.createdAt).toLocaleString()}
                   </td>
-                  <td className={`py-2 pr-3 font-bold ${s.decision === 'BUY' ? 'text-bull-bright' : 'text-bear-bright'}`}>{s.decision}</td>
-                  <td className="py-2 pr-3 text-gold">{s.status}</td>
-                  <td className="py-2 pr-3">{s.entryPrice > 0 ? s.entryPrice.toFixed(2) : '--'}</td>
-                  <td className="py-2 pr-3 text-bear-bright">{s.stopLoss > 0 ? s.stopLoss.toFixed(2) : '--'}</td>
-                  <td className="py-2 pr-3 text-bull-bright">
+                  <td className={`py-2 pr-3 font-bold whitespace-nowrap ${s.decision === 'BUY' ? 'text-bull-bright' : 'text-bear-bright'}`}>{s.decision}</td>
+                  <td className="py-2 pr-3 text-gold whitespace-nowrap">{s.status}</td>
+                  <td className="py-2 pr-3 whitespace-nowrap">{s.entryPrice > 0 ? s.entryPrice.toFixed(2) : '--'}</td>
+                  <td className="py-2 pr-3 text-bear-bright whitespace-nowrap">{s.stopLoss > 0 ? s.stopLoss.toFixed(2) : '--'}</td>
+                  <td className="py-2 pr-3 text-bull-bright whitespace-nowrap">
                     {s.tp1 > 0 ? `${s.tp1.toFixed(2)} / ${s.tp2.toFixed(2)}` : '--'}
                   </td>
-                  <td className="py-2 pr-3">{s.confidenceScore}/100</td>
+                  <td className="py-2 pr-3 whitespace-nowrap">{s.confidenceScore}/100</td>
                   <td className="py-2">
                     {(s.decision === 'BUY' || s.decision === 'SELL') && (
                       <div className="flex gap-1">
                         <button
                           onClick={() => void handleMarkOutcome(s, 'WIN')}
-                          className="inline-flex items-center gap-1 rounded bg-bull/20 px-2 py-0.5 text-[10px] font-bold text-bull-bright hover:bg-bull/30"
+                          className="inline-flex min-h-[48px] lg:min-h-[28px] items-center gap-1 whitespace-nowrap rounded bg-bull/20 px-2.5 py-0.5 text-[10px] font-bold text-bull-bright hover:bg-bull/30"
                         >
                           <ThumbsUp className="h-3 w-3" /> Right
                         </button>
                         <button
                           onClick={() => void handleMarkOutcome(s, 'LOSS')}
-                          className="inline-flex items-center gap-1 rounded bg-bear/20 px-2 py-0.5 text-[10px] font-bold text-bear-bright hover:bg-bear/30"
+                          className="inline-flex min-h-[48px] lg:min-h-[28px] items-center gap-1 whitespace-nowrap rounded bg-bear/20 px-2.5 py-0.5 text-[10px] font-bold text-bear-bright hover:bg-bear/30"
                         >
                           <ThumbsDown className="h-3 w-3" /> Wrong
                         </button>
