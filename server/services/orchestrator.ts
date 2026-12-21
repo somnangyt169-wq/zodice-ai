@@ -315,12 +315,18 @@ export class PlatformOrchestrator extends EventEmitter {
 
     const nowMs = Date.now();
     const activeSignals = this.db.getActiveSignals('XAUUSD');
-    const existingActive = activeSignals.find(
-      (s) =>
+    const existingActive = activeSignals.find((s) => {
+      const slDist = Math.abs(s.entryPrice - s.stopLoss);
+      const tp1Dist = Math.abs(s.tp1 - s.entryPrice);
+      return (
         (s.decision === 'BUY' || s.decision === 'SELL') &&
         (s.status === 'CONFIRMED' || s.status === 'LIVE') &&
+        slDist <= 10.0 &&
+        tp1Dist >= 10.0 &&
+        tp1Dist <= 15.0 &&
         nowMs - s.createdAt < 2 * 3600 * 1000
-    );
+      );
+    });
 
     // Always refresh live zodiceSummary so 5-TF cards & SMC/ICT state stay up to date on Analyze Now
     const evaluation = this.zodiceEngine.evaluate({
@@ -336,7 +342,13 @@ export class PlatformOrchestrator extends EventEmitter {
       marketValidation: xauValidation,
       newsBlackout: xauBlackout,
       goldIntelligence,
-      aiReasoningConfigured: Boolean(this.apiRegistry.getApiKey('AI_REASONING_API_KEY')),
+      aiReasoningConfigured: Boolean(
+        this.apiRegistry.getApiKey('AI_REASONING_API_KEY') ||
+          this.apiRegistry.getApiKey('OPENAI_API_KEY') ||
+          this.apiRegistry.getApiKey('GEMINI_API_KEY') ||
+          process.env.ANTHROPIC_API_KEY?.trim() ||
+          process.env.AI_WEBHOOK_URL?.trim()
+      ),
     });
     // Compute Daily Signal Counter (Target: 3+ distinct valid BUY/SELL signals per active day)
     const tzOffsetMs = prefs.timezone === 'GMT+7' ? 7 * 3600_000 : 0;
@@ -367,7 +379,7 @@ export class PlatformOrchestrator extends EventEmitter {
       wins,
       losses,
       targetReached,
-      statusNote: `Unlimited institutional scanning (Asian/London/NY) — ${todayValidSignals.length} valid LIMIT setups today (>= 80 score & >= 1:1.5R).`,
+      statusNote: `Unlimited institutional scanning (Asian/London/NY) — ${todayValidSignals.length} valid LIMIT setups today (>= 75 score, OB+FVG/IFVG, SL <= $10 & TP1 $10–$15).`,
     };
     this.zodiceSummary = evaluation.summary;
 
@@ -377,9 +389,21 @@ export class PlatformOrchestrator extends EventEmitter {
     } else {
       const candidate = evaluation.signal;
 
-      // STRICT LEDGER FILTERING: Only persist actionable BUY/SELL signals meeting validation gates.
-      // WAIT states stay strictly in memory to prevent Signal History Ledger clutter.
-      const isActionableTrade = candidate.decision === 'BUY' || candidate.decision === 'SELL';
+      // STRICT LEDGER FILTERING: Only persist actionable BUY/SELL signals with >= 75% confidence
+      // AND confirmed Order Block + (FVG or IFVG) overlap.
+      const hasConfirmedObFvg =
+        candidate.limitValidation?.obValidation === 'PASS' &&
+        candidate.limitValidation?.fvgValidation === 'PASS' &&
+        candidate.limitValidation?.obFvgOverlap === 'PASS';
+      const slDist = Math.abs(candidate.entryPrice - candidate.stopLoss);
+      const tp1Dist = Math.abs(candidate.tp1 - candidate.entryPrice);
+      const isActionableTrade =
+        (candidate.decision === 'BUY' || candidate.decision === 'SELL') &&
+        candidate.confidenceScore >= 75 &&
+        hasConfirmedObFvg &&
+        slDist <= 10.0 &&
+        tp1Dist >= 10.0 &&
+        tp1Dist <= 15.0;
 
       if (isActionableTrade) {
         this.db.saveSignal(candidate);

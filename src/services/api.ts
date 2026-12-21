@@ -38,9 +38,13 @@ const API_BASE =
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   const fullUrl = url.startsWith('http') ? url : `${API_BASE}${url}`;
+  const headers = new Headers(init?.headers);
+  if (init?.body !== undefined && !headers.has('Content-Type') && !(init.body instanceof FormData)) {
+    headers.set('Content-Type', 'application/json');
+  }
   const res = await fetch(fullUrl, {
-    headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
     ...init,
+    headers,
   });
   if (!res.ok) {
     const text = await res.text();

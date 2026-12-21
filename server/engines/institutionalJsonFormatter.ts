@@ -107,12 +107,18 @@ export function formatInstitutionalJson(overview: SystemOverviewPayload, now = D
         minutesToEvent <= 30
     );
 
+  const hasConfirmedObFvg =
+    sig?.limitValidation?.obValidation === 'PASS' &&
+    sig?.limitValidation?.fvgValidation === 'PASS' &&
+    sig?.limitValidation?.obFvgOverlap === 'PASS';
+
   const isExecutable =
     !isNewsHold &&
     sig &&
     (sig.decision === 'BUY' || sig.decision === 'SELL') &&
-    sig.confidenceScore >= 80 &&
-    sig.rr1 >= 1.5;
+    sig.confidenceScore >= 75 &&
+    hasConfirmedObFvg &&
+    sig.rr1 >= 1.0;
 
   const status: InstitutionalSignalJson['status'] = isNewsHold
     ? 'NEWS_HOLD'
@@ -274,6 +280,6 @@ export function formatInstitutionalJson(overview: SystemOverviewPayload, now = D
       sig?.explanation ??
       (isNewsHold
         ? `NEWS_HOLD: ${nextEvent?.title ?? 'High-impact USD release'} blackout active.`
-        : 'NO_TRADE: Waiting for >=80 confidence institutional Discount/Premium LIMIT setup.'),
+        : 'NO_TRADE: Waiting for >=75 confidence LIMIT setup with confirmed OB + (FVG or IFVG) overlap.'),
   };
 }

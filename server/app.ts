@@ -15,6 +15,7 @@ export function createApp(
   const app = express();
   app.use(cors());
   app.use(
+    '/api',
     express.json({
       limit: '12mb',
       verify: (req, _res, buf) => {
@@ -610,6 +611,67 @@ export function createApp(
     }
     const counts = orchestrator.db.restoreBackup(filePath);
     res.json({ ok: true, restored: counts });
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found' });
+  });
+
+  app.use((err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) {
+      next();
+      return;
+    }
+
+    const e = err as {
+      type?: string;
+      code?: string;
+      status?: number;
+      statusCode?: number;
+      message?: string;
+    };
+
+    const isAborted =
+      e.type === 'request.aborted' ||
+      e.code === 'ECONNABORTED' ||
+      (typeof e.message === 'string' && e.message.toLowerCase().includes('request aborted'));
+
+    if (isAborted) {
+      if (!res.headersSent && !res.writableEnded) {
+        res.status(499).end();
+      }
+      return;
+    }
+
+    if (res.headersSent || res.writableEnded) {
+      next(err);
+      return;
+    }
+
+    if (e.type === 'entity.parse.failed') {
+      res.status(400).json({ error: 'Invalid JSON request body' });
+      return;
+    }
+
+    if (e.type === 'entity.too.large' || e.status === 413 || e.statusCode === 413) {
+      res.status(413).json({ error: 'Request payload too large' });
+      return;
+    }
+
+    const status =
+      typeof e.status === 'number' && e.status >= 400 && e.status < 600
+        ? e.status
+        : typeof e.statusCode === 'number' && e.statusCode >= 400 && e.statusCode < 600
+          ? e.statusCode
+          : 500;
+
+    if (status >= 500) {
+      console.error('[API ERROR]', e.message || 'Internal server error');
+    }
+
+    res.status(status).json({
+      error: status >= 500 ? 'Internal server error' : e.message || 'Bad request',
+    });
   });
 
   // Serve built frontend in production

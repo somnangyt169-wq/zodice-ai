@@ -39,11 +39,11 @@ export function computeAdaptiveStopLoss(input: AdaptiveStopLossInput): AdaptiveS
   const minSl =
     symbol === 'BTCUSDT'
       ? Math.max(m5Atr * 1.5, entryPrice * 0.0025)
-      : Math.min(18.0, Math.max(m5Atr * 2.2, m15Atr * 1.4, 9.0));
+      : Math.min(8.5, Math.max(m5Atr * 1.5, 5.0));
   const maxSl =
     symbol === 'BTCUSDT'
       ? Math.max(m15Atr * 2.6, entryPrice * 0.025)
-      : Math.min(24.0, Math.max(m15Atr * 2.2, 16.0));
+      : 10.0;
 
   // Gather structural invalidation candidates within acceptable risk range (15M OB -> 5M OB -> 15M/5M Swing -> S/R)
   let structInvalidation: number | null = null;
@@ -118,7 +118,7 @@ export function computeAdaptiveStopLoss(input: AdaptiveStopLossInput): AdaptiveS
 
   if (structInvalidation !== null) {
     const rawDist = isBuy ? entryPrice - structInvalidation : structInvalidation - entryPrice;
-    if (rawDist > maxSl * 1.25) {
+    if (symbol !== 'XAUUSD' && rawDist > maxSl * 1.25) {
       return {
         approved: false,
         stopLoss: 0,
@@ -169,8 +169,14 @@ export function computeAdaptiveStopLoss(input: AdaptiveStopLossInput): AdaptiveS
     }
   }
 
+  // Hard cap: XAUUSD Stop Loss must never exceed $10.00
+  if (symbol === 'XAUUSD' && slDist > 10.0) {
+    slDist = 10.0;
+    candidateSl = Number((isBuy ? entryPrice - slDist : entryPrice + slDist).toFixed(2));
+  }
+
   const riskUnits = Number(Math.abs(entryPrice - candidateSl).toFixed(2));
-  const slJustification = `SL @ $${candidateSl.toFixed(2)} ($${riskUnits.toFixed(2)} risk, ${slMethod}) placed beyond ${structLabel} with ${m5Atr.toFixed(2)} M5 ATR + $${spread.toFixed(2)} spread buffer.`;
+  const slJustification = `SL @ $${candidateSl.toFixed(2)} ($${riskUnits.toFixed(2)} risk, max $${maxSl.toFixed(2)}, ${slMethod}) placed beyond ${structLabel} with ${m5Atr.toFixed(2)} M5 ATR + $${spread.toFixed(2)} spread buffer.`;
 
   return {
     approved: true,

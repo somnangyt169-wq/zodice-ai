@@ -95,7 +95,15 @@ export const OverviewWorkspace: React.FC<Props> = ({
           </div>
           <div className="rounded-xl border border-borderSubtle bg-panel/75 px-3 py-2">
             <div className="text-[10px] text-slate-400">AI REASONING</div>
-            <div className={`font-bold ${overview.zodiceSummary.hybridEngineStatus.aiReasoning === 'Connected' ? 'text-bull-bright' : 'text-slate-300'}`}>
+            <div
+              className={`font-bold ${
+                overview.zodiceSummary.hybridEngineStatus.aiReasoning === 'Connected'
+                  ? 'text-bull-bright'
+                  : overview.zodiceSummary.hybridEngineStatus.aiReasoning === 'Active (Local)'
+                    ? 'text-cyan-300'
+                    : 'text-slate-400'
+              }`}
+            >
               {overview.zodiceSummary.hybridEngineStatus.aiReasoning}
             </div>
           </div>

@@ -47,6 +47,46 @@ const ALERT_PATTERNS: Record<AcousticAlertType, ToneStep[]> = {
   ],
 };
 
+export interface AlertSoundPreset {
+  type: AcousticAlertType;
+  label: string;
+  description: string;
+  toneClass: string;
+}
+
+export const ALERT_SOUND_PRESETS: AlertSoundPreset[] = [
+  {
+    type: 'BUY_SIGNAL',
+    label: 'Buy Signal',
+    description: 'Ascending crystalline chord',
+    toneClass: 'border-bull/35 bg-bull/10 text-bull-bright hover:bg-bull/20',
+  },
+  {
+    type: 'SELL_SIGNAL',
+    label: 'Sell Signal',
+    description: 'Descending double pulse',
+    toneClass: 'border-bear/35 bg-bear/10 text-bear-bright hover:bg-bear/20',
+  },
+  {
+    type: 'TP_HIT',
+    label: 'Take Profit',
+    description: 'Uplifting arpeggio',
+    toneClass: 'border-cyan-400/35 bg-cyan-400/10 text-cyan-200 hover:bg-cyan-400/20',
+  },
+  {
+    type: 'SL_HIT',
+    label: 'Stop Loss',
+    description: 'Low double warning',
+    toneClass: 'border-orange-400/35 bg-orange-400/10 text-orange-200 hover:bg-orange-400/20',
+  },
+  {
+    type: 'FEED_WARNING',
+    label: 'Feed Warning',
+    description: 'Subtle radar ping',
+    toneClass: 'border-yellow-400/35 bg-yellow-400/10 text-yellow-200 hover:bg-yellow-400/20',
+  },
+];
+
 class SoundAlertsService {
   private ctx: AudioContext | null = null;
   private muted: boolean;
@@ -76,12 +116,32 @@ class SoundAlertsService {
         return null;
       }
     }
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {
-        // Ignore browser autoplay block until next user gesture
-      });
-    }
     return this.ctx;
+  }
+
+  private schedule(ctx: AudioContext, type: AcousticAlertType): void {
+    const steps = ALERT_PATTERNS[type];
+    const t0 = ctx.currentTime + 0.01;
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(Math.max(0.01, this.volume), t0);
+    masterGain.connect(ctx.destination);
+
+    for (const step of steps) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = step.wave || 'sine';
+      osc.frequency.setValueAtTime(step.freq, t0 + step.start);
+
+      const peak = step.gain ?? 0.2;
+      gain.gain.setValueAtTime(0.0001, t0 + step.start);
+      gain.gain.exponentialRampToValueAtTime(peak, t0 + step.start + 0.018);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + step.start + step.duration);
+
+      osc.connect(gain);
+      gain.connect(masterGain);
+      osc.start(t0 + step.start);
+      osc.stop(t0 + step.start + step.duration + 0.02);
+    }
   }
 
   public isMuted(): boolean {
@@ -117,28 +177,19 @@ class SoundAlertsService {
     const ctx = this.getContext();
     if (!ctx) return;
 
-    const steps = ALERT_PATTERNS[type];
-    const t0 = ctx.currentTime + 0.01;
-    const masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(Math.max(0.01, this.volume), t0);
-    masterGain.connect(ctx.destination);
-
-    for (const step of steps) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = step.wave || 'sine';
-      osc.frequency.setValueAtTime(step.freq, t0 + step.start);
-
-      const peak = step.gain ?? 0.2;
-      gain.gain.setValueAtTime(0.0001, t0 + step.start);
-      gain.gain.exponentialRampToValueAtTime(peak, t0 + step.start + 0.018);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + step.start + step.duration);
-
-      osc.connect(gain);
-      gain.connect(masterGain);
-      osc.start(t0 + step.start);
-      osc.stop(t0 + step.start + step.duration + 0.02);
+    if (ctx.state === 'suspended') {
+      void ctx
+        .resume()
+        .then(() => {
+          this.schedule(ctx, type);
+        })
+        .catch(() => {
+          // Ignore browser autoplay block until next user gesture
+        });
+      return;
     }
+
+    this.schedule(ctx, type);
   }
 }
 

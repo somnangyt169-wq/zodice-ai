@@ -78,8 +78,8 @@ export function classifySignalQuality(score: number): SignalQualityGrade {
   if (score >= 95) return 'EXCEPTIONAL';
   if (score >= 90) return 'VERY HIGH QUALITY';
   if (score >= 85) return 'HIGH QUALITY';
-  if (score >= 80) return 'GOOD';
-  if (score >= 70) return 'MODERATE';
+  if (score >= 75) return 'GOOD';
+  if (score >= 65) return 'MODERATE';
   return 'NO TRADE';
 }
 
@@ -516,27 +516,6 @@ export class ZodiceIntelligenceEngine {
       m5LatestBreak?.type === 'CHoCH' &&
       ((isBuy && m5LatestBreak.direction === 'BEARISH') || (!isBuy && m5LatestBreak.direction === 'BULLISH'));
 
-    // 2) Block chasing SELL in 15M/1H DISCOUNT into nearby opposing Support/Demand/Bullish-OB barrier (and BUY in PREMIUM into Resistance/Supply)
-    const inUnfavorableZone =
-      (m15.premiumDiscount &&
-        ((isBuy && m15.premiumDiscount.currentZone === 'PREMIUM') ||
-          (!isBuy && m15.premiumDiscount.currentZone === 'DISCOUNT'))) ||
-      (h1.premiumDiscount &&
-        ((isBuy && h1.premiumDiscount.currentZone === 'PREMIUM') ||
-          (!isBuy && h1.premiumDiscount.currentZone === 'DISCOUNT')));
-
-    const opposingWalls = [
-      ...(h1.srZones ?? []),
-      ...(m30?.srZones ?? []),
-      ...(m15.srZones ?? []),
-    ].filter((z) => (isBuy ? z.type === 'RESISTANCE' && z.bottom > liveEntry : z.type === 'SUPPORT' && z.top < liveEntry));
-    const nearOpposingWall = opposingWalls.find((z) =>
-      Math.abs((isBuy ? z.bottom : z.top) - liveEntry) <= m15Atr * 0.85
-    );
-    const opposingObsNearEntry = [...(h1.orderBlocks ?? []), ...(m30?.orderBlocks ?? []), ...(m15.orderBlocks ?? [])].filter(
-      (o) => !o.mitigated && (isBuy ? o.direction === 'BEARISH' && o.bottom > liveEntry && o.bottom - liveEntry <= m15Atr * 0.75 : o.direction === 'BULLISH' && o.top < liveEntry && liveEntry - o.top <= m15Atr * 0.75)
-    );
-
     const m15Adx = m15Ind?.adx?.adx ?? h1Ind?.adx?.adx;
     if (m5OpposingChoch) {
       const reason = `5M microstructure printed opposing ${m5LatestBreak?.direction} CHoCH — entry invalidated.`;
@@ -560,86 +539,65 @@ export class ZodiceIntelligenceEngine {
       });
     }
 
-    if (inUnfavorableZone && (nearOpposingWall || opposingObsNearEntry.length > 0) && (m15Adx ?? 20) < 28) {
-      const barrierDesc = nearOpposingWall
-        ? `${nearOpposingWall.type} @ $${(isBuy ? nearOpposingWall.bottom : nearOpposingWall.top).toFixed(2)}`
-        : `Opposing unmitigated ${isBuy ? 'BEARISH' : 'BULLISH'} OB`;
-      const reason = `${candidateDecision} blocked: chasing ${isBuy ? 'PREMIUM' : 'DISCOUNT'} zone directly into nearby ${barrierDesc} with ADX ${Math.round(m15Adx ?? 20)}.`;
-      conflictingFactors.push(reason);
-      rejectionReasons.push(reason);
-      return this.buildWaitResult({
-        input,
-        tradeDecision: 'NO TRADE',
-        marketRegime: 'WEAK_OR_UNSAFE',
-        marketRegimeClass: regimeAssessment.regime,
-        alignmentStatus: `${candidateDecision} IN ${isBuy ? 'PREMIUM' : 'DISCOUNT'} BARRIER`,
-        modules,
-        strategyRouterReport,
-        conflictReport,
-        missingConfirmations: [`Pullback to ${isBuy ? 'DISCOUNT' : 'PREMIUM'} or clean break past ${barrierDesc}`],
-        conflictingFactors,
-        riskWarnings,
-        rejectionReasons,
-        explanation: `NO TRADE: ${reason}`,
-        now,
-      });
-    }
-
     // Context Warnings
     if (m15Adx !== undefined && m15Adx < 16) {
       riskWarnings.push(`Low trend strength (15M ADX ${Math.round(m15Adx)} < 16): choppy market.`);
     }
-    if (m15.premiumDiscount) {
-      if (isBuy && m15.premiumDiscount.currentZone === 'PREMIUM' && (m15Adx ?? 20) < 25) {
-        riskWarnings.push(`BUY in 15M PREMIUM zone above EQ ${m15.premiumDiscount.equilibrium}.`);
-      }
-      if (!isBuy && m15.premiumDiscount.currentZone === 'DISCOUNT' && (m15Adx ?? 20) < 25) {
-        riskWarnings.push(`SELL in 15M DISCOUNT zone below EQ ${m15.premiumDiscount.equilibrium}.`);
-      }
-    }
 
-    const m15Obs = m15.orderBlocks.filter(
-      (ob) => !ob.mitigated && ob.direction === (isBuy ? 'BULLISH' : 'BEARISH')
-    );
-    const m15Fvgs = m15.fvgs.filter((f) => f.direction === (isBuy ? 'BULLISH' : 'BEARISH'));
+    const targetDir = isBuy ? 'BULLISH' : 'BEARISH';
     const drInfo = m15.premiumDiscount ?? analyses.H1?.premiumDiscount ?? analyses.H4?.premiumDiscount ?? null;
-    const limitValidation = validateLimitEntryZone({
+    const candidateTfs: Array<{ label: string; analysis: TimeframeAnalysis | null | undefined }> = [
+      { label: '15M', analysis: m15 },
+      { label: '30M', analysis: m30 },
+      { label: '5M', analysis: m5 },
+    ];
+
+    let limitValidation = validateLimitEntryZone({
       direction: candidateDecision,
-      obs: m15Obs,
-      fvgs: m15Fvgs,
+      obs: m15.orderBlocks.filter((ob) => !ob.mitigated && ob.direction === targetDir),
+      fvgs: m15.fvgs.filter((f) => f.direction === targetDir),
       equilibrium: drInfo?.equilibrium ?? null,
       rangeHigh: drInfo?.rangeHigh ?? null,
       rangeLow: drInfo?.rangeLow ?? null,
+      sourceTimeframe: '15M',
     });
+
+    if (limitValidation.finalEligibility === 'BLOCKED') {
+      for (const item of candidateTfs.slice(1)) {
+        if (!item.analysis) continue;
+        const obs = item.analysis.orderBlocks.filter((ob) => !ob.mitigated && ob.direction === targetDir);
+        const fvgs = item.analysis.fvgs.filter((f) => f.direction === targetDir);
+        if (obs.length === 0 || fvgs.length === 0) continue;
+        const nextCheck = validateLimitEntryZone({
+          direction: candidateDecision,
+          obs,
+          fvgs,
+          equilibrium: drInfo?.equilibrium ?? null,
+          rangeHigh: drInfo?.rangeHigh ?? null,
+          rangeLow: drInfo?.rangeLow ?? null,
+          sourceTimeframe: item.label,
+        });
+        if (
+          nextCheck.finalEligibility !== 'BLOCKED' &&
+          nextCheck.obValidation === 'PASS' &&
+          nextCheck.fvgValidation === 'PASS' &&
+          nextCheck.obFvgOverlap === 'PASS'
+        ) {
+          limitValidation = nextCheck;
+          break;
+        }
+      }
+    }
 
     if (
       limitValidation.finalEligibility === 'BLOCKED' ||
+      limitValidation.obValidation !== 'PASS' ||
+      limitValidation.fvgValidation !== 'PASS' ||
+      limitValidation.obFvgOverlap !== 'PASS' ||
       limitValidation.preferredEntry === null ||
       limitValidation.entryZoneLow === null ||
       limitValidation.entryZoneHigh === null
     ) {
-      // If OB itself is in wrong P/D zone, report P/D WAIT explicitly
-      const obMid = m15Obs[0] ? (m15Obs[0].top + m15Obs[0].bottom) / 2 : liveEntry;
-      const pdFallback = evaluatePremiumDiscountGate({ decision: candidateDecision, entryPrice: obMid, analyses });
-      if (!pdFallback.passed) {
-        return this.buildWaitResult({
-          input,
-          tradeDecision: 'WAIT',
-          marketRegime: 'PARTIAL_ALIGNMENT',
-          marketRegimeClass: regimeAssessment.regime,
-          alignmentStatus: `P/D WAIT (${pdFallback.zone} · ${pdFallback.rangePct ?? 50}%)`,
-          modules,
-          strategyRouterReport,
-          conflictReport,
-          smcIctReport,
-          missingConfirmations: [isBuy ? 'Discount pullback below 50% EQ' : 'Premium rally above 50% EQ'],
-          conflictingFactors: [pdFallback.reason ?? 'Outside P/D zone'],
-          riskWarnings,
-          rejectionReasons: [pdFallback.reason ?? 'Outside P/D zone'],
-          explanation: `WAIT: ${pdFallback.reason ?? 'Outside P/D zone'}`,
-          now,
-        });
-      }
       rejectionReasons.push(limitValidation.reason);
       return this.buildWaitResult({
         input,
@@ -651,7 +609,7 @@ export class ZodiceIntelligenceEngine {
         strategyRouterReport,
         conflictReport,
         smcIctReport,
-        missingConfirmations: ['Valid unmitigated OB + FVG overlap in ' + (isBuy ? 'Discount' : 'Premium')],
+        missingConfirmations: ['Valid unmitigated OB + (FVG or IFVG) overlap'],
         conflictingFactors,
         riskWarnings,
         rejectionReasons,
@@ -665,34 +623,12 @@ export class ZodiceIntelligenceEngine {
     const entryZoneLow = limitValidation.entryZoneLow;
     const entryZoneHigh = limitValidation.entryZoneHigh;
 
-    // Strict ICT Premium / Discount & 50% Equilibrium Gate evaluated on ACTUAL LIMIT ENTRY PRICE (never spot price!)
+    // Informational dealing range metadata only (Discount/Premium blocking disabled)
     const pdGate = evaluatePremiumDiscountGate({
       decision: candidateDecision,
       entryPrice,
       analyses,
     });
-    if (!pdGate.passed) {
-      const reason = pdGate.reason ?? `${candidateDecision} rejected by Premium/Discount rule (${pdGate.zone}).`;
-      conflictingFactors.push(reason);
-      rejectionReasons.push(reason);
-      return this.buildWaitResult({
-        input,
-        tradeDecision: 'WAIT',
-        marketRegime: 'PARTIAL_ALIGNMENT',
-        marketRegimeClass: regimeAssessment.regime,
-        alignmentStatus: `P/D WAIT (${pdGate.zone} · ${pdGate.rangePct ?? 50}%)`,
-        modules,
-        strategyRouterReport,
-        conflictReport,
-        smcIctReport,
-        missingConfirmations: [isBuy ? 'Discount pullback below 50% EQ' : 'Premium rally above 50% EQ'],
-        conflictingFactors,
-        riskWarnings,
-        rejectionReasons,
-        explanation: `WAIT: ${reason}`,
-        now,
-      });
-    }
 
     // Adaptive Stop Loss Engine (swings, OB invalidation, ATR, liquidity pools, spread)
     const adaptiveSl = computeAdaptiveStopLoss({
@@ -734,6 +670,7 @@ export class ZodiceIntelligenceEngine {
       entryZoneLow,
       entryZoneHigh,
       stopLoss: finalStopLoss,
+      livePrice: liveEntry,
       spreadCost: tick.spread,
       tickSize: input.symbolSpec.tickSize,
       analyses,
@@ -762,7 +699,7 @@ export class ZodiceIntelligenceEngine {
         alignmentStatus,
         modules,
         conflictReport,
-        missingConfirmations: ['Pullback to Discount/Premium LIMIT entry zone before TP1 is reached'],
+        missingConfirmations: ['Fresh OB + (FVG or IFVG) entry with clear room to TP1'],
         conflictingFactors,
         riskWarnings,
         rejectionReasons,
@@ -800,11 +737,14 @@ export class ZodiceIntelligenceEngine {
     riskReport.netRr1 = netRr1;
     riskWarnings.push(...riskReport.warnings);
 
-    const effectiveMinRr = Math.max(1.5, preferences.minRiskReward || 1.5);
+    const slRiskDist = Math.abs(entryPrice - finalStopLoss);
+    const tp1DistCheck = Math.abs(tp1 - entryPrice);
+    const fitsUserBounds = slRiskDist <= 10.0 && tp1DistCheck >= 10.0 && tp1DistCheck <= 15.0;
+    const effectiveMinRr = fitsUserBounds ? 0.9 : Math.max(1.0, preferences.minRiskReward || 1.0);
     if (!riskReport.approved || !smartExitReport.validationPassed || netRr1 < effectiveMinRr) {
       if (!smartExitReport.validationPassed || netRr1 < effectiveMinRr) {
         rejectionReasons.push(
-          `Net R:R (${netRr1}R after $${(smartExitReport.totalExecutionCostUnits ?? tick.spread).toFixed(2)} cost, gross ${rr1}R) below minimum (1:${effectiveMinRr}).`
+          `SL ($${slRiskDist.toFixed(2)}, max $10) / TP1 ($${tp1DistCheck.toFixed(2)}, target $10–$15) / Net R:R (${netRr1}R, gross ${rr1}R) failed minimum (${effectiveMinRr}R).`
         );
       }
       rejectionReasons.push(...riskReport.blockReasons);
@@ -886,14 +826,14 @@ export class ZodiceIntelligenceEngine {
       regimeOk: !regimeAssessment.isHighRiskVolatility && (m15Adx === undefined || m15Adx >= 14 || Boolean(m15.displacementDetected)),
       regimeLabel: regimeAssessment.regime,
       liquidityClear: !falseSignalReport.triggers.some((t) => t.toLowerCase().includes('liquidity')),
-      premiumDiscountOk: !inUnfavorableZone || (!nearOpposingWall && opposingObsNearEntry.length === 0),
+      premiumDiscountOk: true,
       momentumOk: !m5OpposingChoch && !falseSignalReport.triggers.some((t) => t.toLowerCase().includes('momentum')),
       stopLoss: finalStopLoss,
       tpValid: smartExitReport.validationPassed,
       tpDetail: smartExitReport.tp1.marketLevel,
       rr1,
       netRr1,
-      minRiskReward: preferences.minRiskReward,
+      minRiskReward: 1.0,
       spreadValid,
       newsRisk,
       riskReport,
@@ -964,12 +904,12 @@ export class ZodiceIntelligenceEngine {
         : freqMode === 'ACTIVE_SCANNING'
           ? 'HIGH_ACTIVITY'
           : preferences.activityProfile ?? 'HIGH_ACTIVITY';
-    const profileBase = profile === 'STRICT' ? 85 : 80;
+    const profileBase = profile === 'STRICT' ? 80 : 75;
     const ultraPrecision = preferences.ultraPrecisionMode !== false;
-    const baseThreshold = Math.max(80, profileBase);
-    const newsAdjustedThreshold = newsRisk === 'HIGH' ? Math.max(baseThreshold, 85) : baseThreshold;
+    const baseThreshold = Math.max(75, profileBase);
+    const newsAdjustedThreshold = newsRisk === 'HIGH' ? Math.max(baseThreshold, 80) : baseThreshold;
     const healthBoost = dirHealth.restricted ? 5 : 0;
-    const minScoreThreshold = Math.max(80, newsAdjustedThreshold, adaptive.requiredConfidence ?? 0) + healthBoost;
+    const minScoreThreshold = Math.max(75, newsAdjustedThreshold, adaptive.requiredConfidence ?? 0) + healthBoost;
 
     // Enforce minimum score threshold (Below threshold = WAIT / NO TRADE)
     if (confidenceBreakdown.total < minScoreThreshold) {
@@ -1208,7 +1148,11 @@ export class ZodiceIntelligenceEngine {
       marketDirection: candidateDecision === 'BUY' ? 'BULLISH' : candidateDecision === 'SELL' ? 'BEARISH' : 'NEUTRAL',
       hybridEngineStatus: {
         coreEngine: 'ACTIVE (4H → 1H → 30M → 15M → 5M SMC)',
-        aiReasoning: input.aiReasoningConfigured ? 'Connected' : 'Disabled',
+        aiReasoning: input.aiReasoningConfigured
+          ? 'Connected'
+          : analysisMode === 'DATA UNAVAILABLE'
+            ? 'Disabled'
+            : 'Active (Local)',
         newsIntelligence: input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
         signalValidation: 'Passed',
       },
@@ -2061,7 +2005,11 @@ export class ZodiceIntelligenceEngine {
           waitAnalysisMode === 'DATA UNAVAILABLE'
             ? 'PAUSED (DATA UNAVAILABLE)'
             : 'ACTIVE (4H → 1H → 30M → 15M → 5M SMC)',
-        aiReasoning: params.input.aiReasoningConfigured ? 'Connected' : 'Disabled',
+        aiReasoning: params.input.aiReasoningConfigured
+          ? 'Connected'
+          : waitAnalysisMode === 'DATA UNAVAILABLE'
+            ? 'Disabled'
+            : 'Active (Local)',
         newsIntelligence: params.input.newsConditions.includes('unavailable') ? 'Delayed' : 'Connected',
         signalValidation: params.tradeDecision === 'NO TRADE' ? 'Rejected' : 'Waiting',
       },

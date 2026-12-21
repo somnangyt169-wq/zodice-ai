@@ -53,22 +53,24 @@ export class FalseSignalFilter {
       warnings.push('High-impact USD news approaching — monitor for whipsaw.');
     }
 
-    // 4. Poor R:R
-    if (input.rr1 > 0 && input.rr1 < input.preferences.minRiskReward) {
-      triggers.push(`Poor R:R (1:${input.rr1} < minimum 1:${input.preferences.minRiskReward}).`);
+    // 4. Poor R:R (allow >= 1.0R to support SL <= $10 / TP1 $10–$15)
+    const minRrFloor = Math.min(input.preferences.minRiskReward || 1.0, 1.0);
+    if (input.rr1 > 0 && input.rr1 < minRrFloor) {
+      triggers.push(`Poor R:R (1:${input.rr1} < minimum 1:${minRrFloor}).`);
     }
 
     // 5. Overextended price / Late entry (> 2.0x ATR beyond 5M EMA20 — block chasing!)
     //    AND Falling-knife / counter-momentum guard (do not MARKET BUY below 5M EMA20 or against 5M momentum)
     const ema20 = input.m5Ind?.ema20;
     if (ema20 !== null && ema20 !== undefined && input.atr > 0) {
-      const ext = isBuy ? input.entryPrice - ema20 : ema20 - input.entryPrice;
-      if (ext > input.atr * 2.0) {
-        triggers.push(`Chasing extended move (${ext.toFixed(2)} > 2.0x ATR from 5M EMA20) — wait for pullback.`);
+      const liveExt = isBuy ? input.livePrice - ema20 : ema20 - input.livePrice;
+      const entryExt = isBuy ? input.entryPrice - ema20 : ema20 - input.entryPrice;
+      if (entryExt > input.atr * 2.0) {
+        triggers.push(`Chasing extended move (${entryExt.toFixed(2)} > 2.0x ATR from 5M EMA20) — wait for pullback.`);
       }
-      if (ext < -input.atr * 0.25) {
+      if (liveExt < -input.atr * 0.25) {
         triggers.push(
-          `Counter-trend 5M price (${input.entryPrice.toFixed(2)} vs 5M EMA20 ${ema20.toFixed(2)}) — wait for 5M reclaim.`
+          `Counter-trend 5M price (${input.livePrice.toFixed(2)} vs 5M EMA20 ${ema20.toFixed(2)}) — wait for 5M reclaim.`
         );
       }
     }
@@ -91,21 +93,7 @@ export class FalseSignalFilter {
       triggers.push(`Liquidity trap blocked: ${nearbyTarget.label} is < 0.45x ATR ahead.`);
     }
 
-    // 6b. Premium / Discount extreme chasing guard (block buying tops >80% or selling bottoms <20% unless ADX >= 28)
     const m15Adx = input.m15Ind?.adx?.adx ?? 20;
-    const pd = input.m15.premiumDiscount;
-    if (pd && pd.rangeHigh > pd.rangeLow) {
-      const rangePos = (input.livePrice - pd.rangeLow) / (pd.rangeHigh - pd.rangeLow);
-      if (m15Adx < 28 && isBuy && rangePos > 0.8) {
-        triggers.push(`Chasing BUY in deep 15M PREMIUM (>80% of range, EQ ${pd.equilibrium}) — wait for pullback.`);
-      } else if (m15Adx < 28 && !isBuy && rangePos < 0.2) {
-        triggers.push(`Chasing SELL in deep 15M DISCOUNT (<20% of range, EQ ${pd.equilibrium}) — wait for pullback.`);
-      } else if (isBuy && pd.currentZone === 'PREMIUM' && m15Adx < 26) {
-        warnings.push(`BUY in 15M PREMIUM zone (EQ ${pd.equilibrium}) — monitor pullback risk.`);
-      } else if (!isBuy && pd.currentZone === 'DISCOUNT' && m15Adx < 26) {
-        warnings.push(`SELL in 15M DISCOUNT zone (EQ ${pd.equilibrium}) — monitor pullback risk.`);
-      }
-    }
 
     // 6c. Opposing unmitigated Order Block wall directly blocking the path to TP1
     const opposingObs = [...input.m15.orderBlocks, ...input.h1.orderBlocks].filter(

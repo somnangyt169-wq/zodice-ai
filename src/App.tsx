@@ -284,6 +284,8 @@ export default function App() {
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const analyzingMarketRef = useRef<MarketSymbol | null>(null);
 
+  const [testingSound, setTestingSound] = useState(false);
+
   const handleToggleSound = () => {
     const nextMuted = !soundMuted;
     setSoundMuted(nextMuted);
@@ -291,6 +293,12 @@ export default function App() {
     if (!nextMuted) {
       soundAlerts.play('BUY_SIGNAL', true);
     }
+  };
+
+  const handleTestSound = () => {
+    setTestingSound(true);
+    soundAlerts.play('BUY_SIGNAL', true);
+    window.setTimeout(() => setTestingSound(false), 600);
   };
 
   const loadAll = useCallback(async () => {
@@ -622,6 +630,15 @@ export default function App() {
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
+            onClick={handleTestSound}
+            className={`zodice-btn-ghost zodice-touch-target rounded-xl p-0 ${testingSound ? 'border-cyan-400/50 bg-cyan-400/15' : ''}`}
+            aria-label="Test alert sound"
+            title="Test alert sound"
+          >
+            <Bell className={`h-5 w-5 ${testingSound ? 'text-cyan-200 animate-pulse' : 'text-gold'}`} />
+          </button>
+          <button
+            type="button"
             onClick={handleToggleSound}
             className="zodice-btn-ghost zodice-touch-target rounded-xl p-0"
             aria-label={soundMuted ? 'Enable acoustic alerts' : 'Mute acoustic alerts'}
@@ -781,6 +798,15 @@ export default function App() {
             <span className="text-slate-400 whitespace-nowrap">4H → 1H → 30M → 15M → 5M</span>
           </div>
           <div className="flex items-center gap-3 font-mono text-[11px]">
+            <button
+              type="button"
+              onClick={handleTestSound}
+              title="Test alert sound"
+              className={`zodice-btn-ghost px-2.5 py-1 text-[11px] ${testingSound ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-100' : 'text-gold border-gold/30'}`}
+            >
+              <Bell className={`h-3.5 w-3.5 ${testingSound ? 'animate-pulse' : ''}`} />
+              {testingSound ? 'Playing' : 'Test Sound'}
+            </button>
             <button
               type="button"
               onClick={handleToggleSound}
@@ -1049,7 +1075,12 @@ export default function App() {
                   <TradesWorkspace trades={trades} stats={tradeStats} onReload={loadAll} />
                 )}
                 {activeTab === 'alerts' && (
-                  <AlertsWorkspace alerts={alerts} onReload={loadAll} />
+                  <AlertsWorkspace
+                    alerts={alerts}
+                    onReload={loadAll}
+                    soundMuted={soundMuted}
+                    onToggleSound={handleToggleSound}
+                  />
                 )}
                 {activeTab === 'macro-radar' && <MacroRadarWorkspace macro={overview.macro} />}
                 {activeTab === 'market-sessions' && (

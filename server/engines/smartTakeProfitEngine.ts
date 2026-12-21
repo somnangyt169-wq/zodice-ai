@@ -15,6 +15,7 @@ export interface SmartTpInput {
   entryZoneLow: number;
   entryZoneHigh: number;
   stopLoss: number;
+  livePrice?: number;
   spreadCost: number;
   tickSize?: number;
   analyses: Record<Timeframe, TimeframeAnalysis | null>;
@@ -232,6 +233,7 @@ export class SmartTakeProfitEngine {
       entryZoneLow,
       entryZoneHigh,
       stopLoss,
+      livePrice,
       spreadCost,
       tickSize = 0.01,
       analyses,
@@ -241,6 +243,14 @@ export class SmartTakeProfitEngine {
       preferences,
       historicalSignals,
     } = input;
+
+    // Never treat an already-broken level behind livePrice as a pending TP or intact barrier
+    const targetRefPrice =
+      typeof livePrice === 'number' && livePrice > 0
+        ? isBuy
+          ? Math.max(entryPrice, livePrice)
+          : Math.min(entryPrice, livePrice)
+        : entryPrice;
 
     const m5Atr = indicators.M5?.atr ?? 3.0;
     const m15Atr = indicators.M15?.atr ?? m5Atr * 1.4;
@@ -273,37 +283,32 @@ export class SmartTakeProfitEngine {
     const commissionCostPerUnit = Number((((preferences.commissionPerLot ?? 7) / 100)).toFixed(3));
     const totalExecutionCostUnits = Number((spreadCost + slippageCost + commissionCostPerUnit).toFixed(3));
 
-    // Inspect ALL opposing barriers (M5, M15, M30, H1, H4 S/R + Supply/Demand + unmitigated OB)
+    // Inspect ALL opposing barriers strictly BEYOND both entryPrice and livePrice (skip already-broken levels)
     const allBarriers = this.collectTargets(
       isBuy,
-      entryPrice,
+      targetRefPrice,
       ['M5', 'M15', 'M30', 'H1', 'H4'],
       analyses,
       spreadCost
     ).filter((c) => c.isBarrier && (c.tf === 'M15' || c.tf === 'M30' || c.tf === 'H1' || c.tf === 'H4'));
     const nearestMajorBarrier = allBarriers[0] ?? null;
 
-    // 1. TP1 — Nearest realistic target (>= minRiskReward net when free of barriers; NEVER artificially pushed past major barrier)
-    const minTp1Dist = Math.max(
-      (riskUnits + slippageCost) * preferences.minRiskReward + totalExecutionCostUnits,
-      Math.min(18.0, Math.max(m5Atr * 1.5, spreadCost * 4, 6.0))
-    );
-    const maxTp1Dist = Math.min(28.0, Math.max(minTp1Dist + 4.0, m15Atr * 1.8, 16.0));
-    const tp1Candidates = this.collectTargets(isBuy, entryPrice, ['M5', 'M15', 'M30'], analyses, spreadCost).filter(
+    // 1. TP1 — Strictly constrained to $10.00–$15.00 from entryPrice
+    const TP1_MIN_DIST = 10.0;
+    const TP1_MAX_DIST = 15.0;
+    const tp1Candidates = this.collectTargets(isBuy, targetRefPrice, ['M5', 'M15', 'M30', 'H1'], analyses, spreadCost).filter(
       (c) => {
         const d = Math.abs(c.price - entryPrice);
-        return d >= riskUnits * Math.min(1.0, preferences.minRiskReward * 0.7) && d <= maxTp1Dist;
+        return d >= TP1_MIN_DIST && d <= TP1_MAX_DIST;
       }
     );
 
-    const tp1QualifiedCandidates = tp1Candidates.filter((c) => Math.abs(c.price - entryPrice) >= minTp1Dist);
-    const firstBarrier = tp1QualifiedCandidates.find((c) => c.isBarrier);
-    const preferredTp1 =
-      (firstBarrier &&
-        tp1QualifiedCandidates[0] &&
-        Math.abs(firstBarrier.price - entryPrice) < Math.abs(tp1QualifiedCandidates[0].price - entryPrice) * 1.15
-        ? firstBarrier
-        : tp1QualifiedCandidates[0]) ?? tp1Candidates[0];
+    const preferredTp1 = tp1Candidates[0];
+    const tp1InRangeBarriers = allBarriers.filter((b) => {
+      const d = Math.abs(b.price - entryPrice);
+      return d >= TP1_MIN_DIST && d <= TP1_MAX_DIST;
+    });
+    const nearestInRangeBarrier = tp1InRangeBarriers[0] ?? null;
 
     let tp1Price: number;
     let tp1Level: string;
@@ -312,43 +317,39 @@ export class SmartTakeProfitEngine {
     let tp1Method = 'STRUCTURE_TARGET';
     let tp1CappedByBarrier = false;
 
-    if (nearestMajorBarrier) {
-      const barrierDist = Math.abs(nearestMajorBarrier.price - entryPrice);
-      const plannedTargetDist = preferredTp1 ? Math.abs(preferredTp1.price - entryPrice) : minTp1Dist;
-      if (barrierDist < plannedTargetDist) {
-        tp1Price = this.roundPrice(nearestMajorBarrier.price, tickSize);
-        tp1Level = nearestMajorBarrier.label;
-        tp1Tf = nearestMajorBarrier.tf;
-        tp1Method = 'BARRIER_CAPPED_STRUCTURE';
-        tp1CappedByBarrier = true;
-        tp1Reason = `Capped ahead of opposing barrier ${nearestMajorBarrier.label} ($${barrierDist.toFixed(2)}) — never pushing TP1 past S/R.`;
-      } else if (preferredTp1) {
-        tp1Price = this.roundPrice(preferredTp1.price, tickSize);
-        tp1Level = preferredTp1.label;
-        tp1Tf = preferredTp1.tf;
-        tp1Method = preferredTp1.isBarrier ? 'OPPOSING_ZONE_FRONT_RUN' : 'LIQUIDITY_TARGET';
-        tp1Reason = `Nearest realistic ${preferredTp1.tf} objective (${preferredTp1.label}) ahead of ${nearestMajorBarrier.label}.`;
-      } else {
-        const atrDist = Math.min(maxTp1Dist, barrierDist, Math.max(minTp1Dist, m15Atr * 1.6));
-        tp1Price = this.roundPrice(isBuy ? entryPrice + atrDist : entryPrice - atrDist, tickSize);
-        tp1Level = `ATR Dynamic Target (${(atrDist / Math.max(0.1, m15Atr)).toFixed(1)}x 15M ATR)`;
-        tp1Tf = 'ATR';
-        tp1Method = 'ATR_CALIBRATED_TARGET';
-        tp1Reason = `No clean 5M/15M structural level before barrier; volatility-calibrated to ${(atrDist / Math.max(0.1, m15Atr)).toFixed(1)}x 15M ATR.`;
-      }
+    if (nearestInRangeBarrier && (!preferredTp1 || Math.abs(nearestInRangeBarrier.price - entryPrice) <= Math.abs(preferredTp1.price - entryPrice))) {
+      const barrierDist = Math.abs(nearestInRangeBarrier.price - entryPrice);
+      tp1Price = this.roundPrice(nearestInRangeBarrier.price, tickSize);
+      tp1Level = nearestInRangeBarrier.label;
+      tp1Tf = nearestInRangeBarrier.tf;
+      tp1Method = 'BARRIER_CAPPED_STRUCTURE';
+      tp1CappedByBarrier = true;
+      tp1Reason = `Aligned to ${nearestInRangeBarrier.label} ($${barrierDist.toFixed(2)}, inside $10–$15 TP1 range).`;
     } else if (preferredTp1) {
+      const dist = Math.abs(preferredTp1.price - entryPrice);
       tp1Price = this.roundPrice(preferredTp1.price, tickSize);
       tp1Level = preferredTp1.label;
       tp1Tf = preferredTp1.tf;
       tp1Method = preferredTp1.isBarrier ? 'OPPOSING_ZONE_FRONT_RUN' : 'LIQUIDITY_TARGET';
-      tp1Reason = `Nearest realistic ${preferredTp1.tf} objective (${preferredTp1.label}) within ${maxTp1Dist.toFixed(1)} ATR horizon.`;
+      tp1Reason = `${preferredTp1.tf} objective (${preferredTp1.label}, $${dist.toFixed(2)} inside $10–$15 TP1 range).`;
     } else {
-      const atrDist = Math.min(maxTp1Dist, Math.max(minTp1Dist, m15Atr * 1.6, riskUnits * Math.min(1.5, preferences.minRiskReward) + totalExecutionCostUnits));
-      tp1Price = this.roundPrice(isBuy ? entryPrice + atrDist : entryPrice - atrDist, tickSize);
-      tp1Level = `ATR Dynamic Target (${(atrDist / Math.max(0.1, m15Atr)).toFixed(1)}x 15M ATR)`;
+      const targetDist = Number(
+        Math.min(TP1_MAX_DIST, Math.max(TP1_MIN_DIST, riskUnits * 1.35, m15Atr * 1.6)).toFixed(2)
+      );
+      tp1Price = this.roundPrice(isBuy ? entryPrice + targetDist : entryPrice - targetDist, tickSize);
+      tp1Level = `Target Zone ($${targetDist.toFixed(2)} · $10–$15 TP1 rule)`;
       tp1Tf = 'ATR';
-      tp1Method = 'ATR_CALIBRATED_TARGET';
-      tp1Reason = `No clean 5M/15M structural level in window; volatility-calibrated to ${(atrDist / Math.max(0.1, m15Atr)).toFixed(1)}x 15M ATR.`;
+      tp1Method = 'BOUNDED_TP1_TARGET';
+      tp1Reason = `Volatility-calibrated TP1 at $${targetDist.toFixed(2)} (strictly within $10–$15 range).`;
+    }
+
+    // Final hard clamp to guarantee $10.00 <= |TP1 - entry| <= $15.00
+    const rawTp1Dist = Math.abs(tp1Price - entryPrice);
+    if (rawTp1Dist < TP1_MIN_DIST || rawTp1Dist > TP1_MAX_DIST) {
+      const clampedDist = Math.min(TP1_MAX_DIST, Math.max(TP1_MIN_DIST, rawTp1Dist));
+      tp1Price = this.roundPrice(isBuy ? entryPrice + clampedDist : entryPrice - clampedDist, tickSize);
+      tp1Level = `Target Zone ($${clampedDist.toFixed(2)} · $10–$15 TP1 rule)`;
+      tp1Reason = `Clamped to $${clampedDist.toFixed(2)} to enforce strict $10–$15 TP1 rule.`;
     }
 
     const tp1Dist = Math.abs(tp1Price - entryPrice);
@@ -356,16 +357,17 @@ export class SmartTakeProfitEngine {
     const tp1NetRr = Number(
       (Math.max(0, tp1Dist - totalExecutionCostUnits) / Math.max(0.5, riskUnits + slippageCost)).toFixed(2)
     );
-    if (tp1NetRr < preferences.minRiskReward) {
+    const minRequiredGrossRr = 1.0;
+    if (tp1Rr < minRequiredGrossRr) {
       warnings.push(
-        `Net R:R to realistic TP1 ($${tp1Price.toFixed(2)}) is ${tp1NetRr}R (gross ${tp1Rr}R minus $${totalExecutionCostUnits.toFixed(2)} cost) < min 1:${preferences.minRiskReward} — rejecting trade rather than stretching TP.`
+        `Gross R:R to TP1 ($${tp1Price.toFixed(2)}) is ${tp1Rr}R (net ${tp1NetRr}R) < min 1:${minRequiredGrossRr}.`
       );
     }
 
     // 2. TP2 — Secondary structural target (15M / 30M, ~2.05R–2.5R)
     const minTp2Dist = Math.max(tp1Dist + 3.5, riskUnits * 2.05);
     const maxTp2Dist = Math.min(32.0, Math.max(minTp2Dist + 5.0, m15Atr * 2.1, 22.0));
-    const tp2Candidates = this.collectTargets(isBuy, entryPrice, ['M15', 'M30'], analyses, spreadCost).filter(
+    const tp2Candidates = this.collectTargets(isBuy, targetRefPrice, ['M15', 'M30'], analyses, spreadCost).filter(
       (c) => {
         const d = Math.abs(c.price - entryPrice);
         return d >= minTp2Dist && d <= maxTp2Dist;
@@ -400,7 +402,7 @@ export class SmartTakeProfitEngine {
     if (strongMomentum && newsRisk !== 'EXTREME') {
       const minTp3Dist = Math.max(tp2Dist + 5.0, riskUnits * 2.8);
       const maxTp3Dist = Math.min(42.0, Math.max(minTp3Dist + 6.0, m30Atr * 2.0, 28.0));
-      const tp3Candidates = this.collectTargets(isBuy, entryPrice, ['M30', 'H1'], analyses, spreadCost).filter(
+      const tp3Candidates = this.collectTargets(isBuy, targetRefPrice, ['M30', 'H1'], analyses, spreadCost).filter(
         (c) => {
           const d = Math.abs(c.price - entryPrice);
           return d >= minTp3Dist && d <= maxTp3Dist;
@@ -531,7 +533,7 @@ export class SmartTakeProfitEngine {
       nearestResistance,
       nearestSupport,
       liquidityTarget: tp1Level,
-      validationPassed: tp1NetRr >= preferences.minRiskReward,
+      validationPassed: tp1Dist >= TP1_MIN_DIST && tp1Dist <= TP1_MAX_DIST && tp1Rr >= 1.0 && riskUnits <= 10.0,
       warnings,
       breakevenRule,
       partialConfig: {

@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://zodice.ai/sitemap.xml
+Sitemap: https://zodice-ai.pages.dev/sitemap.xml

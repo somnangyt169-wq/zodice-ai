@@ -885,7 +885,7 @@ export interface ThreeMetricQuality {
 
 export interface HybridEngineStatus {
   coreEngine: string;
-  aiReasoning: 'Connected' | 'Disabled' | 'Error';
+  aiReasoning: 'Connected' | 'Active (Local)' | 'Disabled' | 'Error';
   newsIntelligence: 'Connected' | 'Delayed' | 'Disabled';
   signalValidation: 'Passed' | 'Rejected' | 'Waiting';
 }

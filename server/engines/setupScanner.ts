@@ -86,9 +86,6 @@ export function scanTwelveSetupModels(params: {
     if (newsRisk === 'EXTREME') {
       category = 'REJECTED';
       reason = `Rejected: Extreme news volatility active (${reasonText})`;
-    } else if (dir !== 'NEUTRAL' && !pdCheck.passed) {
-      category = 'REJECTED';
-      reason = pdCheck.reason ?? `Rejected: ${dir} outside valid P/D zone (${pdCheck.zone})`;
     } else if (readyConfirm && (dir === 'BUY' || dir === 'SELL')) {
       category = 'CONFIRMED';
     }
