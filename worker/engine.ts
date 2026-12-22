@@ -11,6 +11,7 @@ import type {
   MarketSessionsState,
   MarketSymbol,
   NewsBlackoutAssessment,
+  NewsSignalCard,
   ResearchItem,
   SignalRecord,
   SymbolSpec,
@@ -43,6 +44,7 @@ import {
   fetchTradingViewCalendarEvents,
   refreshEventStateAtClock,
 } from '../server/services/newsIntelligenceEngine.js';
+import { buildNewsSignals } from '../server/services/newsSignalService.js';
 import {
   MultiSourceNewsService,
   evaluateNewsBlackout,
@@ -883,6 +885,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       preferences: this.preferences,
       newsBlackout: xauBlackout,
       goldIntelligence: this.lastGoldIntel,
+      upcomingEvents: upcomingUsd,
       aiReasoningConfigured: Boolean(this.apiRegistry.getApiKey('AI_REASONING_API_KEY')),
     });
 
@@ -914,15 +917,47 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.zodiceSummary = evaluation.summary;
     this.lastSuccessfulAnalysisAt = Date.now();
 
-    // Expire stale active signal if past expiresAt without resetting it
-    if (
-      this.latestSignal &&
-      (this.latestSignal.status === 'CONFIRMED' || this.latestSignal.status === 'WATCHING') &&
-      nowMs >= this.latestSignal.expiresAt
-    ) {
-      this.latestSignal = { ...this.latestSignal, status: 'EXPIRED', updatedAt: nowMs };
-      this.signals = [this.latestSignal, ...this.signals.filter((s) => s.id !== this.latestSignal!.id)].slice(0, 250);
-      this.ctx.waitUntil(this.d1.saveSignal(this.latestSignal));
+    // Enforce 1-hour expiry, LIMIT fill, cancel-if-TP1-before-fill, and TP1-close (SL disabled)
+    if (this.latestSignal && (this.latestSignal.decision === 'BUY' || this.latestSignal.decision === 'SELL')) {
+      const sig = this.latestSignal;
+      const isBuy = sig.decision === 'BUY';
+      const oneHourLimit = sig.createdAt + 3600_000;
+      const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
+
+      if ((sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING') && nowMs >= effectiveExpiry) {
+        this.latestSignal = {
+          ...sig,
+          status: 'EXPIRED',
+          updatedAt: nowMs,
+          invalidationReason: 'Signal expired automatically (unreached within 1 hour).',
+        };
+        this.signals = [this.latestSignal, ...this.signals.filter((s) => s.id !== sig.id)].slice(0, 250);
+        this.ctx.waitUntil(this.d1.saveSignal(this.latestSignal));
+        this.broadcast('signal_update', this.latestSignal);
+      } else if (this.tick && (sig.status === 'CONFIRMED' || sig.status === 'LIVE')) {
+        const price = isBuy ? this.tick.bid : this.tick.ask;
+        let nextSig: SignalRecord | null = null;
+        if (sig.status === 'CONFIRMED') {
+          if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
+            nextSig = { ...sig, status: 'CANCELLED', updatedAt: nowMs, invalidationReason: 'TP1 reached before pending entry filled; plan cancelled.' };
+          } else if (price >= sig.entryZoneLow && price <= sig.entryZoneHigh) {
+            nextSig = { ...sig, status: 'LIVE', updatedAt: nowMs };
+          }
+        } else if (sig.status === 'LIVE') {
+          // Once TP1 is reached, close trade as win and disable SL (never hunt TP2/TP3)
+          if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
+            nextSig = { ...sig, status: 'TP1 HIT', updatedAt: nowMs, invalidationReason: 'TP1 reached — trade closed successfully (SL disabled).' };
+          } else if ((isBuy && price <= sig.stopLoss) || (!isBuy && price >= sig.stopLoss)) {
+            nextSig = { ...sig, status: 'STOP LOSS HIT', updatedAt: nowMs, invalidationReason: 'Price hit Stop Loss.' };
+          }
+        }
+        if (nextSig) {
+          this.latestSignal = nextSig;
+          this.signals = [nextSig, ...this.signals.filter((s) => s.id !== nextSig!.id)].slice(0, 250);
+          this.ctx.waitUntil(this.d1.saveSignal(nextSig));
+          this.broadcast('signal_update', nextSig);
+        }
+      }
     }
 
     const hasActiveTradePlan =
@@ -978,7 +1013,20 @@ export class ZodiceEngine extends DurableObject<Env> {
       newsRisk,
       upcomingEvents,
       goldIntelligence: this.lastGoldIntel,
+      newsSignals: this.getNewsSignals(),
     };
+  }
+
+  private getNewsSignals(now = Date.now()): NewsSignalCard[] {
+    const liveEvents = this.events.map((e) => refreshEventStateAtClock(e, now));
+    return buildNewsSignals({
+      events: liveEvents,
+      tick: this.tick,
+      analyses: { ...this.analysis },
+      indicators: { ...this.indicators },
+      macro: this.macro,
+      now,
+    });
   }
 
   public async alarm(): Promise<void> {
@@ -1062,7 +1110,16 @@ export class ZodiceEngine extends DurableObject<Env> {
         status: this.getNewsStatus(now),
         newsRisk: this.getNewsRisk(now),
         events: liveEvents,
+        newsSignals: this.getNewsSignals(now),
         nextAutoPollMs: computeAdaptiveNewsPollIntervalMs(liveEvents, now),
+      });
+    }
+    if (url.pathname === '/internal/news/signals' && request.method === 'GET') {
+      const now = Date.now();
+      return Response.json({
+        status: this.getNewsStatus(now),
+        newsRisk: this.getNewsRisk(now),
+        newsSignals: this.getNewsSignals(now),
       });
     }
     if (url.pathname === '/internal/news/refresh' && request.method === 'POST') {
@@ -1072,6 +1129,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         status,
         newsRisk: this.getNewsRisk(now),
         events: this.events,
+        newsSignals: this.getNewsSignals(now),
         nextAutoPollMs: computeAdaptiveNewsPollIntervalMs(this.events, now),
       });
     }

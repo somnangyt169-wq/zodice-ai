@@ -349,6 +349,10 @@ export default {
         return forwardToEngine(env, '/internal/news');
       }
 
+      if (pathname === '/api/news/signals' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/news/signals');
+      }
+
       if (pathname === '/api/news/refresh' && request.method === 'POST') {
         return forwardToEngine(env, '/internal/news/refresh', { method: 'POST' });
       }
