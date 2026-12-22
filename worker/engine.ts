@@ -245,8 +245,9 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (this.initialized) return;
     this.initialized = true;
     try {
-      const [prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
+      const [storedPrefs, prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
         await Promise.all([
+          this.ctx.storage.get<UserPreferences>('preferences'),
           this.d1.getPreferences(),
           this.d1.getSignals(100, 'XAUUSD', true),
           this.d1.getEconomicEvents(100),
@@ -263,7 +264,20 @@ export class ZodiceEngine extends DurableObject<Env> {
           this.d1.getLatestMacro(),
         ]);
 
-      this.preferences = prefs;
+      const mergedPrefs: UserPreferences = {
+        ...prefs,
+        ...(storedPrefs ?? {}),
+        galaxy: {
+          ...WORKER_DEFAULT_PREFERENCES.galaxy!,
+          ...(prefs.galaxy ?? {}),
+          ...(storedPrefs?.galaxy ?? {}),
+        },
+        indicators: {
+          ...prefs.indicators,
+          ...(storedPrefs?.indicators ?? {}),
+        },
+      };
+      this.preferences = mergedPrefs;
       this.signals = sigs;
       this.latestSignal = sigs[0] ?? null;
       this.events = evs;
@@ -1277,9 +1291,25 @@ export class ZodiceEngine extends DurableObject<Env> {
       await this.refreshMacroAndProviders(false);
       return Response.json(this.getV3Bundle());
     }
+    if (url.pathname === '/internal/settings' && request.method === 'GET') {
+      return Response.json({ ok: true, preferences: this.preferences });
+    }
     if (url.pathname === '/internal/settings' && request.method === 'PUT') {
       const body = (await request.json()) as Partial<UserPreferences>;
-      this.preferences = { ...this.preferences, ...body };
+      this.preferences = {
+        ...this.preferences,
+        ...body,
+        galaxy: {
+          ...WORKER_DEFAULT_PREFERENCES.galaxy!,
+          ...(this.preferences.galaxy ?? {}),
+          ...(body.galaxy ?? {}),
+        },
+        indicators: {
+          ...this.preferences.indicators,
+          ...(body.indicators ?? {}),
+        },
+      };
+      await this.ctx.storage.put('preferences', this.preferences);
       await this.d1.savePreferences(this.preferences);
       this.runAnalysisCycle(false);
       return Response.json({ ok: true, preferences: this.preferences });

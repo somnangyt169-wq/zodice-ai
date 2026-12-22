@@ -544,22 +544,39 @@ export default {
       }
 
       if (pathname === '/api/settings' && request.method === 'GET') {
-        const [preferences, logs] = await Promise.all([
-          d1.getPreferences(),
+        const [enginePrefRes, logs] = await Promise.all([
+          getEngineStub(env)
+            .fetch('https://zodice-engine/internal/settings')
+            .then((r) => (r.ok ? (r.json() as Promise<{ preferences?: UserPreferences }>) : null))
+            .catch(() => null),
           d1.getLogs(50),
         ]);
+        const preferences = enginePrefRes?.preferences ?? (await d1.getPreferences()) ?? WORKER_DEFAULT_PREFERENCES;
         return jsonResponse({
-          preferences: preferences ?? WORKER_DEFAULT_PREFERENCES,
+          preferences,
           logs,
           storageDegraded: isD1QuotaCooldownActive(),
         });
       }
       if (pathname === '/api/settings' && request.method === 'PUT') {
         const body = (await request.json()) as Partial<UserPreferences>;
-        const current = await d1.getPreferences();
+        const enginePrefRes = await getEngineStub(env)
+          .fetch('https://zodice-engine/internal/settings')
+          .then((r) => (r.ok ? (r.json() as Promise<{ preferences?: UserPreferences }>) : null))
+          .catch(() => null);
+        const current = enginePrefRes?.preferences ?? (await d1.getPreferences());
         const updated: UserPreferences = {
           ...current,
           ...body,
+          galaxy: {
+            ...WORKER_DEFAULT_PREFERENCES.galaxy!,
+            ...(current.galaxy ?? {}),
+            ...(body.galaxy ?? {}),
+          },
+          indicators: {
+            ...current.indicators,
+            ...(body.indicators ?? {}),
+          },
           language: body.language === 'km' ? 'km' : body.language === 'en' ? 'en' : current.language ?? 'en',
         };
         return forwardToEngine(env, '/internal/settings', {
@@ -569,7 +586,11 @@ export default {
       }
 
       if (pathname === '/api/risk/acknowledge' && request.method === 'POST') {
-        const current = await d1.getPreferences();
+        const enginePrefRes = await getEngineStub(env)
+          .fetch('https://zodice-engine/internal/settings')
+          .then((r) => (r.ok ? (r.json() as Promise<{ preferences?: UserPreferences }>) : null))
+          .catch(() => null);
+        const current = enginePrefRes?.preferences ?? (await d1.getPreferences());
         const ackAt = Date.now();
         const updated: UserPreferences = { ...current, riskReviewAcknowledgedAt: ackAt };
         await forwardToEngine(env, '/internal/settings', {

@@ -31,17 +31,25 @@ interface Props {
   settings?: GalaxyAppearanceSettings;
 }
 
+function isMobileDevice(): boolean {
+  if (typeof window === 'undefined') return false;
+  const coarse =
+    typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  return coarse || window.innerWidth < 1024;
+}
+
 /**
  * Cinematic 4K Cosmic Galaxy & Rotating Black Hole Background:
- * - High-res generated spiral galaxy + black hole artwork with subtle slow drift
+ * - High-res generated spiral galaxy + black hole artwork with subtle slow drift on desktop
  * - Soft dark cosmic scrim & radial vignette for crisp glassmorphism readability
- * - Multi-layered pure CSS twinkling starfields (screen-blended over backdrop)
- * - Fine luminous cosmic dust particles drifting slowly across the foreground for depth
- * Respects prefers-reduced-motion, visibilitychange pause, and capped DPR (<= 1.5).
+ * - Multi-layered pure CSS twinkling starfields
+ * - Pre-baked luminous cosmic dust particles (zero per-frame gradient allocations)
+ * Automatically scales down GPU passes on mobile phones to keep scrolling smooth and cool.
  */
 export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
   const cfg = settings ?? DEFAULT_GALAXY_SETTINGS;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const mobile = isMobileDevice();
 
   useEffect(() => {
     const glowVal = cfg.galaxyEnabled ? cfg.glowIntensity : 0.25;
@@ -75,13 +83,16 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
     };
     mediaQuery?.addEventListener?.('change', handleMediaChange);
 
+    let isMob = isMobileDevice();
     let width = window.innerWidth;
     let height = window.innerHeight;
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    let dpr = isMob ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
 
     const resize = () => {
+      isMob = isMobileDevice();
       width = window.innerWidth;
       height = window.innerHeight;
+      dpr = isMob ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -94,7 +105,9 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
       cfg.animationIntensity === 'HIGH' ? 1.3 : cfg.animationIntensity === 'LOW' ? 0.65 : 1.0;
 
     const areaFactor = Math.min(1.35, Math.max(0.55, (width * height) / (1440 * 900)));
-    const dustCount = Math.round(86 * areaFactor * intensityScale);
+    const dustCount = isMob
+      ? Math.max(12, Math.round(20 * intensityScale))
+      : Math.round(80 * areaFactor * intensityScale);
 
     // Palette harmonized with the deep blue, purple, cyan, and warm orange galaxy
     const palette = [
@@ -106,6 +119,28 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
       '103, 232, 249', // luminous cyan
     ];
 
+    // Pre-render one tiny radial-glow sprite per hue once (eliminates thousands of gradients/sec)
+    const spriteSize = 32;
+    const halfSprite = spriteSize / 2;
+    const glowSprites = new Map<string, HTMLCanvasElement>();
+    if (!isMob && typeof document !== 'undefined') {
+      for (const hue of palette) {
+        const off = document.createElement('canvas');
+        off.width = spriteSize;
+        off.height = spriteSize;
+        const octx = off.getContext('2d');
+        if (octx) {
+          const grad = octx.createRadialGradient(halfSprite, halfSprite, 0, halfSprite, halfSprite, halfSprite);
+          grad.addColorStop(0, `rgba(${hue}, 0.65)`);
+          grad.addColorStop(0.4, `rgba(${hue}, 0.2)`);
+          grad.addColorStop(1, `rgba(${hue}, 0)`);
+          octx.fillStyle = grad;
+          octx.fillRect(0, 0, spriteSize, spriteSize);
+          glowSprites.set(hue, off);
+        }
+      }
+    }
+
     const particles: DustParticle[] = [];
     for (let i = 0; i < dustCount; i++) {
       const depth: 1 | 2 | 3 = i % 7 === 0 ? 3 : i % 3 === 0 ? 2 : 1;
@@ -115,10 +150,10 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
         y: Math.random() * height,
         r:
           depth === 3
-            ? 1.7 + Math.random() * 1.4
+            ? 1.7 + Math.random() * 1.3
             : depth === 2
-              ? 1.0 + Math.random() * 0.9
-              : 0.55 + Math.random() * 0.65,
+              ? 1.0 + Math.random() * 0.85
+              : 0.55 + Math.random() * 0.6,
         baseAlpha:
           depth === 3
             ? 0.34 + Math.random() * 0.34
@@ -136,10 +171,19 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
 
     let rafId = 0;
     let lastTs = performance.now();
+    let lastDrawTs = 0;
     let isPaused = document.hidden;
+    const minFrameMs = isMob ? 50 : 16; // ~20fps on mobile phones to stay cool & fluid
 
     const renderFrame = (now: number) => {
-      const dt = Math.min(0.05, (now - lastTs) / 1000);
+      if (now - lastDrawTs < minFrameMs) {
+        if (!cfg.reducedMotion && !isOsReduced && !isPaused) {
+          rafId = window.requestAnimationFrame(renderFrame);
+        }
+        return;
+      }
+      lastDrawTs = now;
+      const dt = Math.min(0.08, (now - lastTs) / 1000);
       lastTs = now;
       const t = now * 0.001;
       const animateMotion = !cfg.reducedMotion && !isOsReduced;
@@ -164,23 +208,21 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
             : 0.85;
         const alpha = Math.min(0.95, p.baseAlpha * twinkle * brightness);
 
-        // Soft luminous outer halo for mid/foreground cosmic dust
-        if (p.depth >= 2 && cfg.glowIntensity > 0.1) {
-          const glowR = p.r * (p.depth === 3 ? 4.2 : 2.9) * Math.max(0.7, cfg.glowIntensity);
-          const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, glowR);
-          grad.addColorStop(0, `rgba(${p.hue}, ${(alpha * 0.55).toFixed(3)})`);
-          grad.addColorStop(0.4, `rgba(${p.hue}, ${(alpha * 0.18).toFixed(3)})`);
-          grad.addColorStop(1, `rgba(${p.hue}, 0)`);
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, glowR, 0, Math.PI * 2);
-          ctx.fillStyle = grad;
-          ctx.fill();
+        // Soft pre-baked luminous outer halo (desktop only for cool mobile battery life)
+        if (!isMob && p.depth >= 2 && cfg.glowIntensity > 0.1) {
+          const sprite = glowSprites.get(p.hue);
+          if (sprite) {
+            const glowR = p.r * (p.depth === 3 ? 4.2 : 2.9) * Math.max(0.7, cfg.glowIntensity);
+            ctx.globalAlpha = alpha;
+            ctx.drawImage(sprite, p.x - glowR, p.y - glowR, glowR * 2, glowR * 2);
+            ctx.globalAlpha = 1;
+          }
         }
 
         // Crisp luminous particle core
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${p.hue}, ${alpha.toFixed(3)})`;
+        ctx.fillStyle = `rgba(${p.hue}, ${alpha.toFixed(2)})`;
         ctx.fill();
       }
 
@@ -233,7 +275,7 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
     );
   }
 
-  const animateNebula = cfg.nebulaAnimation && !cfg.reducedMotion;
+  const animateNebula = !mobile && cfg.nebulaAnimation && !cfg.reducedMotion;
   const imgBrightness = Math.max(0.45, Math.min(1.15, cfg.brightness * 0.88));
 
   return (
@@ -251,13 +293,15 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
         }`}
         style={{
           opacity: Math.min(0.96, 0.82 * cfg.brightness),
-          filter: `brightness(${imgBrightness}) saturate(1.12) contrast(1.06)`,
+          ...(mobile
+            ? {}
+            : { filter: `brightness(${imgBrightness}) saturate(1.12) contrast(1.06)` }),
         }}
       />
 
       {/* Layer 2: Soft Atmospheric Blue / Purple / Orange Nebula Pulse */}
       <div
-        className="absolute inset-0 mix-blend-screen"
+        className={`absolute inset-0 ${mobile ? '' : 'mix-blend-screen'}`}
         style={{
           opacity: animateNebula ? 0.36 : 0.2,
           background:
@@ -274,23 +318,30 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
         }}
       />
 
-      {/* Layer 4: Multi-Layered Pure CSS Twinkling Starfields */}
+      {/* Layer 4: Multi-Layered Pure CSS Twinkling Starfields (lighter layer count on mobile) */}
       <div
-        className="zodice-starfield zodice-starfield-xs mix-blend-screen"
+        className={`zodice-starfield zodice-starfield-xs ${mobile ? '' : 'mix-blend-screen'}`}
         style={{ opacity: Math.min(0.9, 0.65 * cfg.brightness) }}
       />
-      <div
-        className="zodice-starfield zodice-starfield-sm mix-blend-screen"
-        style={{ opacity: Math.min(0.95, 0.78 * cfg.brightness) }}
-      />
-      <div
-        className="zodice-starfield zodice-starfield-md mix-blend-screen"
-        style={{ opacity: Math.min(0.95, 0.8 * cfg.brightness) }}
-      />
+      {!mobile && (
+        <>
+          <div
+            className="zodice-starfield zodice-starfield-sm mix-blend-screen"
+            style={{ opacity: Math.min(0.95, 0.78 * cfg.brightness) }}
+          />
+          <div
+            className="zodice-starfield zodice-starfield-md mix-blend-screen"
+            style={{ opacity: Math.min(0.95, 0.8 * cfg.brightness) }}
+          />
+        </>
+      )}
 
       {/* Layer 5: Fine Luminous Cosmic Dust Particles Drifting Slowly Across Foreground */}
       {cfg.particleAnimation && (
-        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full mix-blend-screen" />
+        <canvas
+          ref={canvasRef}
+          className={`absolute inset-0 h-full w-full ${mobile ? '' : 'mix-blend-screen'}`}
+        />
       )}
     </div>
   );

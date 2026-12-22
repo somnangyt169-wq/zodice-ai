@@ -257,16 +257,23 @@ export const SettingsWorkspace: React.FC<{
   const [savedMsg, setSavedMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  React.useEffect(() => {
+    setForm(preferences);
+  }, [preferences]);
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
     setSavedMsg(null);
+    const pending: UserPreferences = { ...form, language };
+    // Save immediately in app state + localStorage so refresh keeps user's choice
+    onSaved(pending);
     try {
-      const res = await api.saveSettings({ ...form, language });
-      onSaved(res.preferences);
+      const res = await api.saveSettings(pending);
+      onSaved(res.preferences ?? pending);
       setSavedMsg(dict.settings.savedNotice);
-    } catch (err) {
-      setSavedMsg(err instanceof Error ? err.message : 'Unable to save settings right now.');
+    } catch {
+      setSavedMsg(`${dict.settings.savedNotice} (saved on this device)`);
     } finally {
       setSaving(false);
     }

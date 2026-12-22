@@ -26,6 +26,12 @@
   --glass-blur: 14px;
 }
 
+@media (max-width: 1023px), (pointer: coarse) {
+  :root {
+    --glass-blur: 6px;
+  }
+}
+
 @layer base {
   *,
   *::before,
@@ -73,6 +79,9 @@
   }
 
   @media (max-width: 1023px) {
+    html {
+      background-attachment: scroll;
+    }
     input,
     select,
     textarea {
@@ -602,6 +611,10 @@
   }
 
   @media (max-width: 1023px), (pointer: coarse) {
+    .zodice-cosmos-drift {
+      animation: none !important;
+      transform: none !important;
+    }
     .zodice-btn,
     .zodice-input,
     .zodice-tap {
@@ -610,6 +623,11 @@
     .zodice-icon-btn {
       min-width: var(--touch-target-min);
       min-height: var(--touch-target-min);
+    }
+    .zodice-btn-ghost,
+    .zodice-input {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
     }
   }
 

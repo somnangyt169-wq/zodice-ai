@@ -83,6 +83,51 @@ const FALLBACK_PREFERENCES: UserPreferences = {
   },
 };
 
+const STORAGE_PREFS_KEY = 'zodice_user_preferences_v1';
+
+function mergePreferences(
+  base: UserPreferences,
+  patch?: Partial<UserPreferences> | null
+): UserPreferences {
+  if (!patch) return base;
+  return {
+    ...base,
+    ...patch,
+    galaxy: {
+      ...(base.galaxy ?? DEFAULT_GALAXY_SETTINGS),
+      ...(patch.galaxy ?? {}),
+    },
+    indicators: {
+      ...base.indicators,
+      ...(patch.indicators ?? {}),
+    },
+  };
+}
+
+function loadStoredPreferences(): UserPreferences | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_PREFS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UserPreferences>;
+    return mergePreferences(FALLBACK_PREFERENCES, parsed);
+  } catch {
+    return null;
+  }
+}
+
+function saveStoredPreferences(prefs: UserPreferences): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STORAGE_PREFS_KEY, JSON.stringify(prefs));
+    if (prefs.language) {
+      window.localStorage.setItem('zodice_lang', normalizeLanguage(prefs.language));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 const MarketScannerWorkspace = lazy(() =>
   import('./components/workspaces/MarketScannerWorkspace').then((m) => ({
     default: m.MarketScannerWorkspace,
@@ -243,7 +288,11 @@ export default function App() {
     const normalized = normalizeLanguage(lang);
     setLanguage(normalized);
     if (typeof window !== 'undefined') window.localStorage.setItem('zodice_lang', normalized);
-    setPreferences((prev) => (prev ? { ...prev, language: normalized } : prev));
+    setPreferences((prev) => {
+      const next = mergePreferences(prev ?? FALLBACK_PREFERENCES, { language: normalized });
+      saveStoredPreferences(next);
+      return next;
+    });
     void api.saveSettings({ language: normalized }).catch(() => {
       // keep local language active even if offline
     });
@@ -306,7 +355,17 @@ export default function App() {
   const [alerts, setAlerts] = useState<AlertRecord[]>([]);
   const [toastAlert, setToastAlert] = useState<AlertRecord | null>(null);
   const [researchItems, setResearchItems] = useState<ResearchItem[]>([]);
-  const [preferences, setPreferences] = useState<UserPreferences | null>(null);
+  const [preferences, setPreferences] = useState<UserPreferences | null>(() =>
+    loadStoredPreferences()
+  );
+  const persistPreferences = useCallback((next: UserPreferences) => {
+    const merged = mergePreferences(FALLBACK_PREFERENCES, next);
+    setPreferences(merged);
+    saveStoredPreferences(merged);
+    if (merged.language) {
+      setLanguage(normalizeLanguage(merged.language));
+    }
+  }, []);
   const [analyzing, setAnalyzing] = useState(false);
   const [soundMuted, setSoundMuted] = useState<boolean>(() => soundAlerts.isMuted());
   const [lastAnalyzedAt, setLastAnalyzedAt] = useState<number | null>(null);
@@ -384,18 +443,24 @@ export default function App() {
       if (altRes.status === 'fulfilled') setAlerts(altRes.value.alerts);
       if (resRes.status === 'fulfilled') setResearchItems(resRes.value.items);
       if (setRes.status === 'fulfilled') {
-        setPreferences(setRes.value.preferences);
-        if (setRes.value.preferences?.language) {
-          const dbLang = normalizeLanguage(setRes.value.preferences.language);
-          setLanguage(dbLang);
-          if (typeof window !== 'undefined') window.localStorage.setItem('zodice_lang', dbLang);
+        const localSaved = loadStoredPreferences();
+        const serverPrefs = setRes.value.preferences;
+        const serverDegraded = Boolean(
+          (setRes.value as { storageDegraded?: boolean }).storageDegraded
+        );
+        if (serverDegraded && localSaved) {
+          setPreferences(localSaved);
+          setLanguage(normalizeLanguage(localSaved.language));
+        } else if (serverPrefs) {
+          const merged = mergePreferences(FALLBACK_PREFERENCES, serverPrefs);
+          persistPreferences(merged);
         }
       }
     } catch (err) {
       console.error('Failed to load initial workspace data:', err);
       window.setTimeout(() => void loadAll(), 5000);
     }
-  }, []);
+  }, [persistPreferences]);
 
   useEffect(() => {
     void loadAll();
@@ -1080,7 +1145,9 @@ export default function App() {
                     overview={overview}
                     config={(preferences ?? FALLBACK_PREFERENCES).indicators}
                     onConfigSaved={(cfg) =>
-                      setPreferences((p) => ({ ...(p ?? FALLBACK_PREFERENCES), indicators: cfg }))
+                      persistPreferences(
+                        mergePreferences(preferences ?? FALLBACK_PREFERENCES, { indicators: cfg })
+                      )
                     }
                   />
                 )}
@@ -1136,7 +1203,7 @@ export default function App() {
                 {activeTab === 'settings' && (
                   <SettingsWorkspace
                     preferences={preferences ?? FALLBACK_PREFERENCES}
-                    onSaved={setPreferences}
+                    onSaved={persistPreferences}
                   />
                 )}
                 </Suspense>
