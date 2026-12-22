@@ -19,7 +19,7 @@ export interface ReferencePriceQuote {
 /**
  * Market Data Verification Engine (Section 2).
  * Cross-checks primary TradingView data against authorized public reference APIs
- * (Binance Spot / Futures for BTCUSDT; TradingView Scanner / GoldAPI when configured for XAUUSD).
+ * (TradingView Scanner / GoldAPI when configured for XAUUSD).
  * Never averages unrelated prices; returns DATA CONFLICT when discrepancy exceeds tolerance.
  */
 export class MarketDataVerificationService {

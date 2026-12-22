@@ -442,7 +442,6 @@ export class PerformanceEngine {
       let maxDdR = 0;
 
       const xau = { closed: 0, wins: 0, winRate: 0, realizedR: 0 };
-      const btc = { closed: 0, wins: 0, winRate: 0, realizedR: 0 };
       const stratMap = new Map<string, { closed: number; wins: number }>();
 
       for (const s of closedForTf) {
@@ -473,7 +472,6 @@ export class PerformanceEngine {
       }
 
       xau.winRate = xau.closed > 0 ? Number(((xau.wins / xau.closed) * 100).toFixed(1)) : 0;
-      btc.winRate = btc.closed > 0 ? Number(((btc.wins / btc.closed) * 100).toFixed(1)) : 0;
 
       const closedCount = closedForTf.length;
       const netR = grossWinR - grossLossR;
@@ -493,7 +491,6 @@ export class PerformanceEngine {
           grossLossR > 0 ? Number((grossWinR / grossLossR).toFixed(2)) : grossWinR > 0 ? 99.99 : 0,
         maxDrawdownR: Number(maxDdR.toFixed(2)),
         xauusd: xau,
-        btcusdt: btc,
         topStrategies: Array.from(stratMap.entries())
           .map(([strategyId, v]) => ({
             strategyId,
@@ -651,7 +648,6 @@ export class PerformanceEngine {
     const buys = completed.filter((e) => e.direction === 'BUY');
     const sells = completed.filter((e) => e.direction === 'SELL');
     const xaus = completed.filter((e) => e.symbol === 'XAUUSD');
-    const btcs: typeof completed = [];
 
     return {
       date: targetDate,
@@ -673,8 +669,6 @@ export class PerformanceEngine {
       sellTotal: sells.length,
       xauusdWins: xaus.filter((e) => e.outcome === 'WIN').length,
       xauusdTotal: xaus.length,
-      btcusdtWins: btcs.filter((e) => e.outcome === 'WIN').length,
-      btcusdtTotal: btcs.length,
       tp1Hits: completed.filter((e) => e.status === 'TP1 HIT').length,
       tp2Hits: completed.filter((e) => e.status === 'TP2 HIT').length,
       tp3Hits: completed.filter((e) => e.status === 'TP3 HIT').length,
@@ -824,7 +818,6 @@ export class PerformanceEngine {
         ? { date: worstDay.date, dayName: worstDay.dayName, realizedR: worstDay.realizedR }
         : null,
       xauusd: bucketStats(entries.filter((e) => e.symbol === 'XAUUSD')),
-      btcusdt: bucketStats([]),
       buyStats: bucketStats(entries.filter((e) => e.direction === 'BUY')),
       sellStats: bucketStats(entries.filter((e) => e.direction === 'SELL')),
       equityCurve,

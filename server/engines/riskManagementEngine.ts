@@ -237,7 +237,7 @@ export class RiskManagementEngine {
       ).length;
     if (totalOpenPlatform >= maxSimultaneousExposure) {
       blockReasons.push(
-        `Maximum simultaneous platform exposure reached (${totalOpenPlatform}/${maxSimultaneousExposure} active pre-TP1 positions across XAUUSD/BTCUSDT).`
+        `Maximum simultaneous platform exposure reached (${totalOpenPlatform}/${maxSimultaneousExposure} active pre-TP1 XAUUSD positions).`
       );
     }
 

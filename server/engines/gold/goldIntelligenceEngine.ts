@@ -12,7 +12,7 @@ import { evaluateNewsBlackout } from '../../services/multiSourceNewsService.js';
 
 /**
  * Specialized XAUUSD Gold Intelligence Engine (Section 3).
- * Analyzes Gold independently from BTC using DXY, US10Y Yields, Silver cross-confirmation,
+ * Analyzes Gold using DXY, US10Y Yields, Silver cross-confirmation,
  * London/NY session sweeps, false breakouts, and USD macroeconomic event risk.
  */
 export class GoldIntelligenceEngine {

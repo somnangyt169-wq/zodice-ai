@@ -207,7 +207,6 @@ export function createApp(
     res.json({
       providers: orchestrator.apiRegistry.getAllStatuses(),
       xauValidation: orchestrator.getOverview().marketValidation ?? null,
-      btcValidation: null,
     });
   });
 

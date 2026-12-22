@@ -34,7 +34,7 @@ function histStatsForModel(
 }
 
 /**
- * 12-Model SMC + ICT Setup Scanner (XAUUSD & BTCUSDT).
+ * 12-Model SMC + ICT Setup Scanner (XAUUSD).
  * Evaluates independent setup models and separates:
  * - CONFIRMED (passes structure + P/D + confirmation)
  * - WATCHLIST (forming, awaiting final trigger or P/D pullback)

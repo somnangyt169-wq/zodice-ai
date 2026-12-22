@@ -660,13 +660,6 @@
       inset 0 1px 0 rgba(253, 224, 71, 0.18);
   }
 
-  .zodice-card-btc {
-    @apply zodice-card border-sky-300/35 hover:border-cyan-300/55;
-    box-shadow:
-      0 14px 38px rgba(0, 0, 0, 0.54),
-      inset 0 1px 0 rgba(125, 211, 252, 0.18);
-  }
-
   .zodice-signal-buy {
     @apply zodice-card border-emerald-400/45;
     box-shadow:

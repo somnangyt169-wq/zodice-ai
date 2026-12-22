@@ -1,5 +1,4 @@
 import type {
-  BtcNewsItem,
   EconomicEvent,
   MarketSymbol,
   MultiSourceNewsReport,
@@ -93,7 +92,7 @@ function scoreHeadline(title: string, now: number, publishedAt: number): {
 
 /**
  * Configurable event blackout detector (Section 11).
- * Evaluates major USD & crypto macro announcements separately for Gold and Bitcoin
+ * Evaluates major USD macro announcements for XAUUSD
  * without blindly blocking every minor calendar item.
  */
 export function evaluateNewsBlackout(
@@ -149,8 +148,8 @@ export function evaluateNewsBlackout(
 
 /**
  * Multi-Source News Research & Deduplication Engine (Section 5).
- * Combines ForexFactory Economic Events, BtcNewsEngine articles, public Crypto RSS feeds,
- * and optional Finnhub news when FINNHUB_API_KEY is present in backend env vars.
+ * Combines ForexFactory Economic Events and optional Finnhub forex news
+ * when FINNHUB_API_KEY is present in backend env vars.
  */
 export class MultiSourceNewsService {
   private lastReport: MultiSourceNewsReport = {
@@ -158,7 +157,6 @@ export class MultiSourceNewsService {
     unavailableReason: 'News scan not yet executed',
     lastUpdatedAt: null,
     goldNews: [],
-    btcNews: [],
     centralBankNews: [],
     disagreementWarnings: [],
     deduplicatedRemovedCount: 0,
@@ -173,7 +171,6 @@ export class MultiSourceNewsService {
 
   public async refresh(
     economicEvents: EconomicEvent[],
-    btcEngineNews: BtcNewsItem[],
     now = Date.now()
   ): Promise<MultiSourceNewsReport> {
     const rawArticles: NewsIntelligenceArticle[] = [];
@@ -221,91 +218,6 @@ export class MultiSourceNewsService {
       freshness: economicEvents.length > 0 ? 'REALTIME' : 'UNAVAILABLE',
     });
 
-    // 2. Existing BtcNewsEngine articles
-    for (const item of btcEngineNews.slice(0, 15)) {
-      rawArticles.push({
-        id: `btc_${item.id}`,
-        headline: item.title,
-        headlineKm: `${item.title} (${item.category})`,
-        publisher: item.source,
-        publishedAt: item.publishedAt,
-        url: item.url,
-        category: item.category === 'FED_MACRO' ? 'CENTRAL_BANK' : item.category === 'REGULATION' ? 'REGULATION' : 'BITCOIN',
-        reliability: item.verified ? 'VERIFIED_MEDIA' : 'UNCONFIRMED',
-        impact: item.impact === 'HIGH' ? 'HIGH IMPACT' : item.impact === 'MEDIUM' ? 'MEDIUM IMPACT' : 'LOW IMPACT',
-        sentiment: item.sentiment,
-        instruments: ['XAUUSD'],
-        consensusCount: 1,
-        pricedInAssessment: 'Compare headline sentiment against spot/futures volume & M15 reaction.',
-        summaryEn: item.summary,
-        summaryKm: `${item.source}: ${item.relevanceToBtc}`,
-      });
-    }
-    sourceSummaries.push({
-      source: 'BTC News Aggregator',
-      ok: btcEngineNews.length > 0,
-      count: btcEngineNews.length,
-      freshness: btcEngineNews.length > 0 ? 'REALTIME' : 'UNAVAILABLE',
-    });
-
-    // 3. Public Multi-Source Crypto & Macro RSS (CoinDesk / Cointelegraph)
-    const rssRes = await this.registry.fetchWithCache(
-      'crypto_rss_multi',
-      'news:crypto_rss_multi',
-      async () => {
-        const feeds = [
-          { publisher: 'CoinDesk', url: 'https://www.coindesk.com/arc/outboundfeeds/rss/' },
-          { publisher: 'Cointelegraph', url: 'https://cointelegraph.com/rss' },
-        ];
-        const collected: NewsIntelligenceArticle[] = [];
-        const results = await Promise.allSettled(
-          feeds.map(async (f) => {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 5000);
-            try {
-              const res = await fetch(f.url, { signal: controller.signal });
-              if (!res.ok) return [];
-              const xml = await res.text();
-              return parseRssItems(xml, f.publisher).map((r) => ({ ...r, publisher: f.publisher }));
-            } finally {
-              clearTimeout(timer);
-            }
-          })
-        );
-        for (const r of results) {
-          if (r.status !== 'fulfilled') continue;
-          for (const item of r.value.slice(0, 8)) {
-            const scored = scoreHeadline(item.title, now, item.publishedAt);
-            collected.push({
-              id: `rss_${item.publisher}_${Math.abs(item.title.length * item.publishedAt)}`,
-              headline: item.title,
-              headlineKm: `${item.title} (${item.publisher})`,
-              publisher: item.publisher,
-              publishedAt: item.publishedAt,
-              url: item.url,
-              category: scored.category,
-              reliability: 'VERIFIED_MEDIA',
-              impact: scored.impact,
-              sentiment: scored.sentiment,
-              instruments: scored.instruments,
-              consensusCount: 1,
-              pricedInAssessment: 'Distinguish headline interpretation from verified candle reaction.',
-              summaryEn: `${item.publisher}: ${item.title}`,
-              summaryKm: `ប្រភព ${item.publisher}: ${item.title} (ត្រូវផ្ទៀងផ្ទាត់ជាមួយចលនាតម្លៃពិត)។`,
-            });
-          }
-        }
-        if (collected.length === 0) throw new Error('Public RSS feeds returned 0 articles');
-        return collected;
-      },
-      300000
-    );
-    if (rssRes.ok) {
-      rawArticles.push(...rssRes.data);
-      sourceSummaries.push({ source: 'CoinDesk / Cointelegraph RSS', ok: true, count: rssRes.data.length, freshness: 'REALTIME' });
-    } else {
-      sourceSummaries.push({ source: 'CoinDesk / Cointelegraph RSS', ok: false, count: 0, freshness: 'UNAVAILABLE' });
-    }
 
     // 4. Optional Finnhub News API when FINNHUB_API_KEY is configured in backend env
     const finnhubKey = this.registry.getApiKey('FINNHUB_API_KEY');
@@ -368,8 +280,7 @@ export class MultiSourceNewsService {
     }
 
     const sorted = unique.sort((a, b) => b.publishedAt - a.publishedAt);
-    const goldNews = sorted.filter((a) => a.instruments.includes('XAUUSD') && a.category !== 'BITCOIN').slice(0, 15);
-    const btcNews: NewsIntelligenceArticle[] = [];
+    const goldNews = sorted.filter((a) => a.instruments.includes('XAUUSD')).slice(0, 15);
     const centralBankNews = sorted.filter((a) => a.category === 'CENTRAL_BANK' || a.category === 'MACRO').slice(0, 12);
 
     // Detect contradicting directional claims across recent high/medium sources
@@ -383,7 +294,6 @@ export class MultiSourceNewsService {
       }
     };
     checkConflict('XAUUSD', goldNews);
-    checkConflict('BTCUSDT', btcNews);
 
     const available = sorted.length > 0;
     this.lastReport = {
@@ -391,7 +301,6 @@ export class MultiSourceNewsService {
       unavailableReason: available ? null : 'NEWS DATA UNAVAILABLE — All configured news feeds returned empty or offline.',
       lastUpdatedAt: available ? now : this.lastReport.lastUpdatedAt,
       goldNews,
-      btcNews,
       centralBankNews,
       disagreementWarnings,
       deduplicatedRemovedCount: removed,

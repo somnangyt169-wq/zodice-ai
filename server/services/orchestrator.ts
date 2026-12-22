@@ -142,7 +142,7 @@ export class PlatformOrchestrator extends EventEmitter {
     try {
       const [xauRef] = await Promise.all([
         this.marketVerification.fetchReferenceQuote('XAUUSD'),
-        this.multiSourceNews.refresh(this.forexFactory.getEvents(50), []),
+        this.multiSourceNews.refresh(this.forexFactory.getEvents(50)),
       ]);
       this.lastXauRef = xauRef;
 
@@ -524,9 +524,7 @@ export class PlatformOrchestrator extends EventEmitter {
     return {
       updatedAt: Date.now(),
       xauValidation: this.lastXauValidation,
-      btcValidation: null,
       goldIntelligence: this.lastGoldIntel,
-      btcIntelligence: null,
       multiSourceNews: this.multiSourceNews.getLatestReport(),
       lossReplays: xauReplay.slice(0, 10),
       providers: this.apiRegistry.getAllStatuses(),

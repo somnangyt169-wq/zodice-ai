@@ -743,10 +743,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.apiRegistry.markFailure('tv_macro_scanner', err instanceof Error ? err.message : 'Macro error', 'DEGRADED');
     }
 
-    const multiReport = await this.multiNewsService.refresh(this.events, [], now);
-    if (multiReport.available) {
-      this.apiRegistry.markSuccess('crypto_rss_multi', 110, 'REALTIME');
-    }
+    await this.multiNewsService.refresh(this.events, now);
   }
 
   public async pollMarketData(): Promise<boolean> {
@@ -1206,7 +1203,6 @@ export class ZodiceEngine extends DurableObject<Env> {
       return Response.json({
         providers: this.apiRegistry.getAllStatuses(),
         xauValidation: null,
-        btcValidation: null,
       });
     }
     if (url.pathname === '/internal/v3') {
@@ -1451,10 +1447,8 @@ export class ZodiceEngine extends DurableObject<Env> {
       updatedAt: Date.now(),
       providers: this.apiRegistry.getAllStatuses(),
       xauValidation: null,
-      btcValidation: null,
       multiSourceNews: this.multiNewsService.getLatestReport(),
       goldIntelligence: this.lastGoldIntel,
-      btcIntelligence: null,
       lossReplays: [],
     };
   }

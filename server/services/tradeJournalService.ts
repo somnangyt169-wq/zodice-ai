@@ -63,8 +63,8 @@ export class TradeJournalService {
       trade.direction === 'BUY'
         ? exitPrice - trade.entryPrice
         : trade.entryPrice - exitPrice;
-    // XAUUSD: 1.00 lot = 100 oz -> $100 per $1 move; BTCUSDT: 1.0 BTC = $1 per $1 move
-    const multiplier = (trade.symbol as string) === 'BTCUSDT' ? 1 : 100;
+    // XAUUSD: 1.00 lot = 100 oz -> $100 per $1 move
+    const multiplier = 100;
     const pnl = Number((diff * trade.lotSize * multiplier).toFixed(2));
     const risk = Math.abs(trade.entryPrice - trade.stopLoss);
     const realizedRR = risk > 0 ? Number((diff / risk).toFixed(2)) : null;

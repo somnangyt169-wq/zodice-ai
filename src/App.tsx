@@ -3,7 +3,6 @@ import {
   Activity,
   BarChart3,
   Bell,
-  Bitcoin,
   BookOpen,
   Bot,
   Calendar,

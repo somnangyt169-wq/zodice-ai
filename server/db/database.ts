@@ -24,7 +24,6 @@ export const DEFAULT_PREFERENCES: UserPreferences = {
   timezone: 'GMT+7',
   language: 'en',
   tradingViewXauSymbol: 'OANDA:XAUUSD',
-  tradingViewBtcSymbol: 'BINANCE:BTCUSDT',
   maxSpreadPoints: 55,
   minRiskReward: 1.5,
   signalExpirationMinutes: 60,

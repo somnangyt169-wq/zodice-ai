@@ -99,9 +99,8 @@ export const ReportsReviewWorkspace: React.FC<Props> = ({ initialMode, timezone 
             onChange={(e) => setSymbolFilter(e.target.value as 'ALL' | MarketSymbol)}
             className="zodice-input py-1.5"
           >
-            <option value="ALL">{dict.common.all} (XAUUSD / BTCUSDT)</option>
+            <option value="ALL">{dict.common.all} (XAUUSD)</option>
             <option value="XAUUSD">{dict.common.goldMarket}</option>
-            <option value="BTCUSDT">{dict.common.btcMarket}</option>
           </select>
           <select
             value={dirFilter}
@@ -172,9 +171,9 @@ export const ReportsReviewWorkspace: React.FC<Props> = ({ initialMode, timezone 
               <div className="text-[10px] text-slate-500">Avg R:R 1:{daily.averageRR}</div>
             </div>
             <div className="zodice-card p-3.5">
-              <div className="text-[10px] text-slate-400">XAU / BTC</div>
+              <div className="text-[10px] text-slate-400">XAUUSD</div>
               <div className="mt-1 font-mono font-bold text-white">
-                X:{daily.xauusdWins}/{daily.xauusdTotal} · B:{daily.btcusdtWins}/{daily.btcusdtTotal}
+                X:{daily.xauusdWins}/{daily.xauusdTotal}
               </div>
               <div className="text-[10px] text-slate-500">Max DD -{daily.maxDrawdownR}R</div>
             </div>

@@ -111,7 +111,6 @@ export type CandleFreshnessState = 'CONFIRMED' | 'LIVE' | 'FORMING' | 'DELAYED' 
 export type WorkspaceId =
   | 'overview'
   | 'xauusd-intelligence'
-  | 'btc-intelligence'
   | 'terminal'
   | 'chart-analyzer'
   | 'mtf-analysis'
@@ -739,7 +738,6 @@ export interface SignalRecord {
   marketValidation?: MarketDataValidationResult | null;
   newsBlackoutActive?: boolean;
   goldIntelligence?: GoldIntelligenceReport | null;
-  btcIntelligence?: BtcIntelligenceReport | null;
   // Institutional 4-TF Intelligence extensions
   tradeDecision?: TradeDecision;
   marketRegimeClass?: MarketRegimeClass;
@@ -1063,7 +1061,6 @@ export interface LossAnalysisItem {
   marketValidation?: MarketDataValidationResult | null;
   newsBlackoutActive?: boolean;
   goldIntelligence?: GoldIntelligenceReport | null;
-  btcIntelligence?: BtcIntelligenceReport | null;
 }
 
 export interface LossAnalysisReport {
@@ -1419,7 +1416,6 @@ export interface UserPreferences {
   timezone: 'UTC' | 'GMT+7';
   language?: AppLanguage;
   tradingViewXauSymbol?: string;
-  tradingViewBtcSymbol?: string;
   maxSpreadPoints: number;
   minRiskReward: number;
   signalExpirationMinutes: number;
@@ -1544,84 +1540,6 @@ export interface SystemOverviewPayload {
   newsSignals?: NewsSignalCard[];
 }
 
-// ==================== BTCUSDT MULTI-ASSET TYPES ====================
-
-export type BtcNewsSentiment = 'BULLISH' | 'BEARISH' | 'NEUTRAL';
-export type BtcNewsCategory = 'BTC' | 'ETF' | 'FED_MACRO' | 'REGULATION' | 'EXCHANGE' | 'BLOCKCHAIN';
-
-export interface BtcNewsItem {
-  id: string;
-  title: string;
-  publishedAt: number; // Unix ms
-  source: string;
-  url: string;
-  category: BtcNewsCategory;
-  impact: 'HIGH' | 'MEDIUM' | 'LOW';
-  sentiment: BtcNewsSentiment;
-  verified: boolean; // true = verified primary/official or multi-source; false = unconfirmed/rumor
-  relevanceToBtc: string;
-  summary: string;
-}
-
-export interface BtcNewsStatus {
-  available: boolean;
-  lastFetchAt: number | null;
-  sourceUsed: string;
-  errorMessage: string | null;
-  isStale: boolean;
-  overallSentiment: BtcNewsSentiment;
-  highImpactCount: number;
-}
-
-export type BtcFeedStatus = TradingViewStatus;
-
-export interface BtcRiskMetrics {
-  approved: boolean;
-  entryPrice: number;
-  stopLoss: number;
-  tp1: number;
-  tp2: number;
-  tp3: number;
-  atrDistance: number;
-  stopDistanceUsd: number;
-  stopDistancePct: number;
-  riskReward1: number;
-  netRiskReward1?: number;
-  riskReward2: number;
-  riskReward3: number;
-  estimatedFeeAndSlippagePct: number;
-  executionCostUsd?: number;
-  slMethod?: string;
-  tpMethod?: string;
-  riskPercent: number;
-  configuredAccountBalanceUsd: number | null;
-  riskAmountUsd: number | null;
-  recommendedBtcQty: number | null;
-  recommendedNotionalUsd: number | null;
-  warnings: string[];
-  blockReasons: string[];
-}
-
-export interface BtcOverviewPayload {
-  symbol: 'BTCUSDT';
-  feedStatus: TradingViewStatus;
-  tick: TickData | null;
-  symbolSpec: SymbolSpec;
-  indicators: Record<Timeframe, IndicatorSnapshot | null>;
-  analysis: Record<Timeframe, TimeframeAnalysis | null>;
-  latestSignal: SignalRecord | null;
-  zodiceSummary: ZodiceDecisionSummary | null;
-  signalPerformance: SignalPerformanceStats;
-  btcNews: BtcNewsItem[];
-  btcNewsStatus: BtcNewsStatus;
-  btcRisk: BtcRiskMetrics | null;
-  lastSuccessfulAnalysisAt: number | null;
-  marketValidation?: MarketDataValidationResult | null;
-  btcIntelligence?: BtcIntelligenceReport | null;
-  multiSourceNews?: MultiSourceNewsReport | null;
-  apiProviders?: ApiProviderStatus[];
-}
-
 export interface MarketScannerRow {
   symbol: MarketSymbol;
   name: string;
@@ -1682,7 +1600,6 @@ export interface ReportTradeEntry {
   marketValidation?: MarketDataValidationResult | null;
   newsBlackoutActive?: boolean;
   goldIntelligence?: GoldIntelligenceReport | null;
-  btcIntelligence?: BtcIntelligenceReport | null;
 }
 
 export interface DailyReportPayload {
@@ -1705,8 +1622,6 @@ export interface DailyReportPayload {
   sellTotal: number;
   xauusdWins: number;
   xauusdTotal: number;
-  btcusdtWins: number;
-  btcusdtTotal: number;
   tp1Hits: number;
   tp2Hits: number;
   tp3Hits: number;
@@ -1756,7 +1671,6 @@ export interface WeeklyReportPayload {
   bestDay: { date: string; dayName: string; realizedR: number } | null;
   worstDay: { date: string; dayName: string; realizedR: number } | null;
   xauusd: { total: number; wins: number; winRate: number; realizedR: number };
-  btcusdt: { total: number; wins: number; winRate: number; realizedR: number };
   buyStats: { total: number; wins: number; winRate: number; realizedR: number };
   sellStats: { total: number; wins: number; winRate: number; realizedR: number };
   equityCurve: Array<{ date: string; cumulativeR: number }>;
@@ -1867,7 +1781,6 @@ export interface TimeframePerformanceItem {
   profitFactor: number;
   maxDrawdownR: number;
   xauusd: { closed: number; wins: number; winRate: number; realizedR: number };
-  btcusdt: { closed: number; wins: number; winRate: number; realizedR: number };
   topStrategies: Array<{ strategyId: string; closed: number; wins: number; winRate: number }>;
 }
 
@@ -1887,7 +1800,7 @@ export interface TimeframePerformanceReport {
   note: string;
 }
 
-// ==================== V3 API, VALIDATION, GOLD/BTC & NEWS INTELLIGENCE ====================
+// ==================== V3 API, VALIDATION, GOLD & NEWS INTELLIGENCE ====================
 
 export type ApiProviderCategory =
   | 'MARKET_DATA'
@@ -1966,27 +1879,6 @@ export interface GoldIntelligenceReport {
   updatedAt: number;
 }
 
-export interface BtcIntelligenceReport {
-  market: 'BTCUSDT';
-  bias: 'BULLISH' | 'BEARISH' | 'NEUTRAL' | 'HIGH RISK' | 'WAIT';
-  score: number; // 0-100 evidence quality
-  spotPrice: number | null;
-  futuresMarkPrice: number | null;
-  indexPrice: number | null;
-  spotFuturesBasisPct: number | null;
-  fundingRatePct: number | null;
-  openInterestBtc: number | null;
-  orderBookImbalancePct: number | null;
-  liquidationRisk: 'LONG_SQUEEZE_RISK' | 'SHORT_SQUEEZE_RISK' | 'BALANCED' | 'UNAVAILABLE';
-  weekendCondition: boolean;
-  eventBlackoutActive: boolean;
-  blackoutReason: string | null;
-  drivers: string[];
-  reasoningEn: string;
-  reasoningKm: string;
-  updatedAt: number;
-}
-
 export interface NewsIntelligenceArticle {
   id: string;
   headline: string;
@@ -1995,7 +1887,7 @@ export interface NewsIntelligenceArticle {
   publishedAt: number;
   eventTime?: number;
   url: string;
-  category: 'GOLD' | 'BITCOIN' | 'MACRO' | 'CENTRAL_BANK' | 'REGULATION';
+  category: 'GOLD' | 'MACRO' | 'CENTRAL_BANK' | 'REGULATION';
   reliability: 'PRIMARY' | 'VERIFIED_MEDIA' | 'AGGREGATOR' | 'UNCONFIRMED';
   impact: 'HIGH IMPACT' | 'MEDIUM IMPACT' | 'LOW IMPACT' | 'UNCONFIRMED' | 'OUTDATED';
   sentiment: 'BULLISH' | 'BEARISH' | 'NEUTRAL';
@@ -2011,7 +1903,6 @@ export interface MultiSourceNewsReport {
   unavailableReason: string | null;
   lastUpdatedAt: number | null;
   goldNews: NewsIntelligenceArticle[];
-  btcNews: NewsIntelligenceArticle[];
   centralBankNews: NewsIntelligenceArticle[];
   disagreementWarnings: string[];
   deduplicatedRemovedCount: number;
@@ -2052,9 +1943,7 @@ export interface LossReplayDiagnosis {
 export interface V3IntelligenceBundle {
   updatedAt: number;
   xauValidation: MarketDataValidationResult | null;
-  btcValidation: MarketDataValidationResult | null;
   goldIntelligence: GoldIntelligenceReport | null;
-  btcIntelligence: BtcIntelligenceReport | null;
   multiSourceNews: MultiSourceNewsReport;
   lossReplays: LossReplayDiagnosis[];
   providers: ApiProviderStatus[];

@@ -25,7 +25,7 @@ export function localizeDecisionLabel(decision: TradeDecision | string, lang: Ap
 
 /**
  * Generates an accurate Khmer explanation for any SignalRecord without altering any numbers,
- * prices, entry/SL/TP values, R:R figures, or market symbols (XAUUSD / BTCUSDT).
+ * prices, entry/SL/TP values, R:R figures, or market symbol (XAUUSD).
  */
 export function buildKhmerSignalExplanation(signal: SignalRecord): string {
   const dirLabel = localizeDecisionLabel(signal.tradeDecision ?? signal.decision, 'km');

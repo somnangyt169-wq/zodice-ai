@@ -58,7 +58,7 @@ export interface TradingViewServiceOptions {
 
 /**
  * Unified TradingView-Only Market Data Engine.
- * Supports completely independent instances for XAUUSD and BTCUSDT.
+ * Dedicated live TradingView market feed for XAUUSD.
  * Zero MT5 dependencies, zero silent fallbacks to non-TradingView brokers.
  */
 export class TradingViewMarketService extends EventEmitter {

@@ -324,7 +324,6 @@ export const api = {
     request<{
       providers: ApiProviderStatus[];
       xauValidation: MarketDataValidationResult | null;
-      btcValidation: MarketDataValidationResult | null;
     }>('/api/providers'),
   refreshProviders: () =>
     request<V3IntelligenceBundle>('/api/providers/refresh', { method: 'POST' }),

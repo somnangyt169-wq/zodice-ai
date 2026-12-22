@@ -6,7 +6,7 @@ import type {
 } from '../../shared/types.js';
 
 export interface AdaptiveStopLossInput {
-  symbol: 'XAUUSD' | 'BTCUSDT';
+  symbol: 'XAUUSD';
   isBuy: boolean;
   entryPrice: number;
   spread: number;
@@ -31,19 +31,13 @@ export interface AdaptiveStopLossResult {
  * Rejects the trade if technically valid SL requires excessive risk.
  */
 export function computeAdaptiveStopLoss(input: AdaptiveStopLossInput): AdaptiveStopLossResult {
-  const { symbol, isBuy, entryPrice, spread, analyses, indicators } = input;
-  const m5Atr = indicators.M5?.atr ?? (symbol === 'BTCUSDT' ? Math.max(entryPrice * 0.0025, 80) : 4.0);
+  const { isBuy, entryPrice, spread, analyses, indicators } = input;
+  const m5Atr = indicators.M5?.atr ?? 4.0;
   const m15Atr = indicators.M15?.atr ?? m5Atr * 1.7;
   const m15 = analyses.M15;
 
-  const minSl =
-    symbol === 'BTCUSDT'
-      ? Math.max(m5Atr * 1.5, entryPrice * 0.0025)
-      : Math.min(8.5, Math.max(m5Atr * 1.5, 5.0));
-  const maxSl =
-    symbol === 'BTCUSDT'
-      ? Math.max(m15Atr * 2.6, entryPrice * 0.025)
-      : 10.0;
+  const minSl = Math.min(8.5, Math.max(m5Atr * 1.5, 5.0));
+  const maxSl = 10.0;
 
   // Gather structural invalidation candidates within acceptable risk range (15M OB -> 5M OB -> 15M/5M Swing -> S/R)
   let structInvalidation: number | null = null;
@@ -118,17 +112,6 @@ export function computeAdaptiveStopLoss(input: AdaptiveStopLossInput): AdaptiveS
 
   if (structInvalidation !== null) {
     const rawDist = isBuy ? entryPrice - structInvalidation : structInvalidation - entryPrice;
-    if (symbol !== 'XAUUSD' && rawDist > maxSl * 1.25) {
-      return {
-        approved: false,
-        stopLoss: 0,
-        riskUnits: 0,
-        invalidationLevel: structInvalidation,
-        slMethod,
-        slJustification: `Rejected: ${structLabel} requires $${rawDist.toFixed(2)} SL (> max $${maxSl.toFixed(2)}).`,
-        rejectionReason: `Technically valid SL ($${rawDist.toFixed(2)}) exceeds maximum acceptable risk ($${maxSl.toFixed(2)}).`,
-      };
-    }
     if (rawDist >= minSl) {
       slDist = Math.min(maxSl, rawDist + liqBuffer);
     }
@@ -170,7 +153,7 @@ export function computeAdaptiveStopLoss(input: AdaptiveStopLossInput): AdaptiveS
   }
 
   // Hard cap: XAUUSD Stop Loss must never exceed $10.00
-  if (symbol === 'XAUUSD' && slDist > 10.0) {
+  if (slDist > 10.0) {
     slDist = 10.0;
     candidateSl = Number((isBuy ? entryPrice - slDist : entryPrice + slDist).toFixed(2));
   }
