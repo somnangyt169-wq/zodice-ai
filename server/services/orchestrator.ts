@@ -314,6 +314,12 @@ export class PlatformOrchestrator extends EventEmitter {
       : 'No immediate USD high-impact events';
 
     const nowMs = Date.now();
+    // Auto-expire any unreached pending signals older than 1 hour even without incoming ticks
+    const expiredSignals = this.zodiceEngine.expireUnreachedSignals(nowMs);
+    for (const sig of expiredSignals) {
+      this.emit('signal_update', sig);
+    }
+
     const activeSignals = this.db.getActiveSignals('XAUUSD');
     const existingActive = activeSignals.find((s) => {
       const slDist = Math.abs(s.entryPrice - s.stopLoss);
@@ -324,7 +330,7 @@ export class PlatformOrchestrator extends EventEmitter {
         slDist <= 10.0 &&
         tp1Dist >= 10.0 &&
         tp1Dist <= 15.0 &&
-        nowMs - s.createdAt < 2 * 3600 * 1000
+        nowMs - s.createdAt < 3600 * 1000
       );
     });
 
@@ -383,22 +389,22 @@ export class PlatformOrchestrator extends EventEmitter {
     };
     this.zodiceSummary = evaluation.summary;
 
-    // Lock active BUY/SELL signal while fresh (< 2h) and before TP1 HIT — prevents spam while allowing 5+ setups/day!
+    // Lock active BUY/SELL signal while fresh (< 1h) and before TP1 HIT
     if (existingActive) {
       this.latestSignal = existingActive;
     } else {
       const candidate = evaluation.signal;
 
-      // STRICT LEDGER FILTERING: Only persist actionable BUY/SELL signals with >= 75% confidence
-      // AND confirmed Order Block + (FVG or IFVG) overlap.
+      // STRICT LEDGER FILTERING: Check full institutional OB+FVG/IFVG qualification
       const hasConfirmedObFvg =
         candidate.limitValidation?.obValidation === 'PASS' &&
         candidate.limitValidation?.fvgValidation === 'PASS' &&
         candidate.limitValidation?.obFvgOverlap === 'PASS';
       const slDist = Math.abs(candidate.entryPrice - candidate.stopLoss);
       const tp1Dist = Math.abs(candidate.tp1 - candidate.entryPrice);
+      const isBuyOrSell = candidate.decision === 'BUY' || candidate.decision === 'SELL';
       const isActionableTrade =
-        (candidate.decision === 'BUY' || candidate.decision === 'SELL') &&
+        isBuyOrSell &&
         candidate.confidenceScore >= 75 &&
         hasConfirmedObFvg &&
         slDist <= 10.0 &&
@@ -406,6 +412,7 @@ export class PlatformOrchestrator extends EventEmitter {
         tp1Dist <= 15.0;
 
       if (isActionableTrade) {
+        // Persist to database immediately before exposing on UI or WebSocket
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         this.emit('signal_update', candidate);
@@ -418,6 +425,11 @@ export class PlatformOrchestrator extends EventEmitter {
           undefined,
           300000
         );
+      } else if (isBuyOrSell) {
+        // Ensure any BUY/SELL signal rendered on screen is persisted in DB first
+        this.db.saveSignal(candidate);
+        this.latestSignal = candidate;
+        this.emit('signal_update', candidate);
       } else {
         this.filteredWaitCount += 1;
         this.latestSignal = candidate;

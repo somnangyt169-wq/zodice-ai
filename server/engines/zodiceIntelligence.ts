@@ -1207,18 +1207,53 @@ export class ZodiceIntelligenceEngine {
     return { signal: attachLocalizedExplanation(signal, preferences.language), summary };
   }
 
+  private static readonly MAX_SIGNAL_LIFETIME_MS = 60 * 60 * 1000;
+
+  public expireUnreachedSignals(now = Date.now()): SignalRecord[] {
+    const active = this.db.getActiveSignals('XAUUSD');
+    const expired: SignalRecord[] = [];
+
+    for (const sig of active) {
+      if (sig.decision !== 'BUY' && sig.decision !== 'SELL') continue;
+      if (sig.status !== 'CONFIRMED' && sig.status !== 'WATCHING' && sig.status !== 'ANALYZING') continue;
+
+      const oneHourLimit = sig.createdAt + ZodiceIntelligenceEngine.MAX_SIGNAL_LIFETIME_MS;
+      const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
+
+      if (now >= effectiveExpiry) {
+        const reason = 'Signal expired automatically (unreached within 1 hour).';
+        this.db.updateSignalStatus(sig.id, 'EXPIRED', reason);
+        expired.push({ ...sig, status: 'EXPIRED', updatedAt: now, invalidationReason: reason });
+      }
+    }
+
+    return expired;
+  }
+
   public updateActiveSignals(tick: TickData, now = Date.now()): SignalRecord[] {
     const active = this.db.getActiveSignals('XAUUSD');
     const updated: SignalRecord[] = [];
 
     for (const sig of active) {
       if (sig.decision !== 'BUY' && sig.decision !== 'SELL') continue;
+
+      // Once TP1 is reached, the trade is a closed win — SL is disabled and we never hunt TP2/TP3.
+      if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT' || sig.status === 'TP3 HIT') {
+        continue;
+      }
+
       const isBuy = sig.decision === 'BUY';
       const price = isBuy ? tick.bid : tick.ask;
+      const oneHourLimit = sig.createdAt + ZodiceIntelligenceEngine.MAX_SIGNAL_LIFETIME_MS;
+      const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
 
-      if (sig.status === 'CONFIRMED' && now >= sig.expiresAt) {
-        this.db.updateSignalStatus(sig.id, 'EXPIRED', 'Pending entry expired before fill.');
-        updated.push({ ...sig, status: 'EXPIRED', invalidationReason: 'Pending entry expired before fill.' });
+      if (
+        (sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING') &&
+        now >= effectiveExpiry
+      ) {
+        const reason = 'Signal expired automatically (unreached within 1 hour).';
+        this.db.updateSignalStatus(sig.id, 'EXPIRED', reason);
+        updated.push({ ...sig, status: 'EXPIRED', updatedAt: now, invalidationReason: reason });
         continue;
       }
 
@@ -1226,43 +1261,37 @@ export class ZodiceIntelligenceEngine {
         if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
           const reason = 'TP1 reached before pending entry filled; plan cancelled.';
           this.db.updateSignalStatus(sig.id, 'CANCELLED', reason);
-          updated.push({ ...sig, status: 'CANCELLED', invalidationReason: reason });
+          updated.push({ ...sig, status: 'CANCELLED', updatedAt: now, invalidationReason: reason });
           continue;
         }
         if (price >= sig.entryZoneLow && price <= sig.entryZoneHigh) {
           this.db.updateSignalStatus(sig.id, 'LIVE');
-          updated.push({ ...sig, status: 'LIVE' });
+          updated.push({ ...sig, status: 'LIVE', updatedAt: now });
         }
         continue;
       }
 
+      if (sig.status !== 'LIVE') continue;
+
       if (isBuy) {
-        if (price <= sig.stopLoss) {
-          this.db.updateSignalStatus(sig.id, 'STOP LOSS HIT', 'Price hit Stop Loss.');
-          updated.push({ ...sig, status: 'STOP LOSS HIT' });
-        } else if (price >= sig.tp3 && sig.status !== 'TP3 HIT') {
-          this.db.updateSignalStatus(sig.id, 'TP3 HIT');
-          updated.push({ ...sig, status: 'TP3 HIT' });
-        } else if (price >= sig.tp2 && sig.status !== 'TP2 HIT' && sig.status !== 'TP3 HIT') {
-          this.db.updateSignalStatus(sig.id, 'TP2 HIT');
-          updated.push({ ...sig, status: 'TP2 HIT' });
-        } else if (price >= sig.tp1 && sig.status === 'LIVE') {
-          this.db.updateSignalStatus(sig.id, 'TP1 HIT');
-          updated.push({ ...sig, status: 'TP1 HIT' });
+        if (price >= sig.tp1) {
+          const reason = 'TP1 reached — trade closed successfully (SL disabled).';
+          this.db.updateSignalStatus(sig.id, 'TP1 HIT', reason);
+          updated.push({ ...sig, status: 'TP1 HIT', updatedAt: now, invalidationReason: reason });
+        } else if (price <= sig.stopLoss) {
+          const reason = 'Price hit Stop Loss.';
+          this.db.updateSignalStatus(sig.id, 'STOP LOSS HIT', reason);
+          updated.push({ ...sig, status: 'STOP LOSS HIT', updatedAt: now, invalidationReason: reason });
         }
       } else {
-        if (price >= sig.stopLoss) {
-          this.db.updateSignalStatus(sig.id, 'STOP LOSS HIT', 'Price hit Stop Loss.');
-          updated.push({ ...sig, status: 'STOP LOSS HIT' });
-        } else if (price <= sig.tp3 && sig.status !== 'TP3 HIT') {
-          this.db.updateSignalStatus(sig.id, 'TP3 HIT');
-          updated.push({ ...sig, status: 'TP3 HIT' });
-        } else if (price <= sig.tp2 && sig.status !== 'TP2 HIT' && sig.status !== 'TP3 HIT') {
-          this.db.updateSignalStatus(sig.id, 'TP2 HIT');
-          updated.push({ ...sig, status: 'TP2 HIT' });
-        } else if (price <= sig.tp1 && sig.status === 'LIVE') {
-          this.db.updateSignalStatus(sig.id, 'TP1 HIT');
-          updated.push({ ...sig, status: 'TP1 HIT' });
+        if (price <= sig.tp1) {
+          const reason = 'TP1 reached — trade closed successfully (SL disabled).';
+          this.db.updateSignalStatus(sig.id, 'TP1 HIT', reason);
+          updated.push({ ...sig, status: 'TP1 HIT', updatedAt: now, invalidationReason: reason });
+        } else if (price >= sig.stopLoss) {
+          const reason = 'Price hit Stop Loss.';
+          this.db.updateSignalStatus(sig.id, 'STOP LOSS HIT', reason);
+          updated.push({ ...sig, status: 'STOP LOSS HIT', updatedAt: now, invalidationReason: reason });
         }
       }
     }
@@ -1821,7 +1850,7 @@ export class ZodiceIntelligenceEngine {
       livePrice: tick?.bid ?? 0,
       createdAt: params.now,
       updatedAt: params.now,
-      expiresAt: params.now + preferences.signalExpirationMinutes * 60 * 1000,
+      expiresAt: params.now + Math.min(preferences.signalExpirationMinutes || 60, 60) * 60 * 1000,
       entryType: 'MARKET',
       entryZoneLow: 0,
       entryZoneHigh: 0,

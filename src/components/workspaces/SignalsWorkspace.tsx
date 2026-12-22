@@ -101,10 +101,17 @@ export const SignalsWorkspace: React.FC<Props> = ({
     void loadLearning();
   }, [signals.length, activeMarket]);
 
-  // Strict ledger filter: only actionable BUY / SELL signals are displayed
-  const actionableSignals = signals.filter(
-    (s) => s.decision === 'BUY' || s.decision === 'SELL'
-  );
+  // Strict ledger filter: only actionable BUY / SELL signals, newest first
+  const actionableSignals = [...signals]
+    .filter((s) => s.decision === 'BUY' || s.decision === 'SELL')
+    .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt);
+
+  const statusBadge = (status: string) => {
+    if (status === 'TP1 HIT' || status === 'TP2 HIT' || status === 'TP3 HIT') return 'zodice-status-win';
+    if (status === 'STOP LOSS HIT') return 'zodice-status-loss';
+    if (status === 'EXPIRED' || status === 'CANCELLED' || status === 'INVALIDATED') return 'zodice-status-expired';
+    return 'zodice-status-active';
+  };
 
   const handleMarkOutcome = async (
     sig: SignalRecord,
@@ -121,9 +128,9 @@ export const SignalsWorkspace: React.FC<Props> = ({
   };
 
   const badge = (decision: string) => {
-    if (decision === 'BUY') return 'bg-bull/20 text-bull-bright border-bull/40';
-    if (decision === 'SELL') return 'bg-bear/20 text-bear-bright border-bear/40';
-    return 'bg-yellow-500/15 text-yellow-300 border-yellow-500/40';
+    if (decision === 'BUY') return 'zodice-badge-buy';
+    if (decision === 'SELL') return 'zodice-badge-sell';
+    return 'zodice-badge-wait';
   };
 
   const handleRunBacktest = async () => {
@@ -641,7 +648,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
           </div>
           {signalPerformance.latestClosed.length === 0 ? (
             <div className="text-xs text-slate-500">
-              No closed signal outcomes yet. Outcomes appear automatically when TP1/TP2/TP3 or SL is hit.
+              No closed signal outcomes yet. Outcomes close automatically when TP1 or SL is hit, or expire after 1 hour if unreached.
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-5 text-xs font-mono">
@@ -859,7 +866,9 @@ export const SignalsWorkspace: React.FC<Props> = ({
             return (
               <div
                 key={s.id}
-                className="zodice-card-interactive p-4 space-y-3"
+                className={`p-4 space-y-3 transition-[border-color,transform,box-shadow] duration-200 ease-out lg:hover:-translate-y-0.5 ${
+                  isBuy ? 'zodice-signal-buy' : isSell ? 'zodice-signal-sell' : 'zodice-signal-wait'
+                }`}
               >
                 {/* Header */}
                 <div className="flex items-center justify-between">
@@ -891,7 +900,15 @@ export const SignalsWorkspace: React.FC<Props> = ({
                   >
                     ● {s.decision}
                   </span>
-                  <span className="rounded-full border border-bull/40 bg-terminal px-2.5 py-0.5 text-[10px] font-bold text-bull-bright">
+                  <span
+                    className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                      isBuy
+                        ? 'zodice-badge-buy'
+                        : isSell
+                          ? 'zodice-badge-sell'
+                          : 'zodice-badge-wait'
+                    }`}
+                  >
                     ZODICE DESK
                   </span>
                 </div>
@@ -921,7 +938,9 @@ export const SignalsWorkspace: React.FC<Props> = ({
                 {/* Conviction Dropdown */}
                 <button
                   onClick={() => setExpandedCardId(expanded ? null : s.id)}
-                  className="inline-flex items-center gap-1.5 rounded-full border border-bull/40 bg-bull/10 px-3 py-1 text-[11px] font-semibold text-bull-bright"
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold ${
+                    isBuy ? 'zodice-badge-buy' : isSell ? 'zodice-badge-sell' : 'zodice-badge-wait'
+                  }`}
                 >
                   ● {conviction}
                   {expanded ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
@@ -981,7 +1000,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
                   <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 font-semibold text-white">
                     Auto (AI picks best)
                   </span>
-                  <span className="rounded-full border border-borderSubtle bg-terminal px-2.5 py-0.5 text-slate-400">
+                  <span className={`rounded-full border px-2.5 py-0.5 font-semibold ${statusBadge(s.status)}`}>
                     {s.invalidationReason || s.status}
                   </span>
                 </div>
@@ -1045,8 +1064,16 @@ export const SignalsWorkspace: React.FC<Props> = ({
                   <td className="py-2 pr-3 text-slate-400 whitespace-nowrap">
                     {new Date(s.createdAt).toLocaleString()}
                   </td>
-                  <td className={`py-2 pr-3 font-bold whitespace-nowrap ${s.decision === 'BUY' ? 'text-bull-bright' : 'text-bear-bright'}`}>{s.decision}</td>
-                  <td className="py-2 pr-3 text-gold whitespace-nowrap">{s.status}</td>
+                  <td className="py-2 pr-3 whitespace-nowrap">
+                    <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${badge(s.decision)}`}>
+                      {s.decision}
+                    </span>
+                  </td>
+                  <td className="py-2 pr-3 whitespace-nowrap">
+                    <span className={`rounded-md border px-2 py-0.5 text-[10px] font-bold ${statusBadge(s.status)}`}>
+                      {s.status}
+                    </span>
+                  </td>
                   <td className="py-2 pr-3 whitespace-nowrap">{s.entryPrice > 0 ? s.entryPrice.toFixed(2) : '--'}</td>
                   <td className="py-2 pr-3 text-bear-bright whitespace-nowrap">{s.stopLoss > 0 ? s.stopLoss.toFixed(2) : '--'}</td>
                   <td className="py-2 pr-3 text-bull-bright whitespace-nowrap">

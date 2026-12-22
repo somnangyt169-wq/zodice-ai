@@ -257,7 +257,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             ? 'zodice-signal-buy'
             : decision === 'SELL'
               ? 'zodice-signal-sell'
-              : 'zodice-card'
+              : 'zodice-signal-wait'
         }`}
       >
         {/* Top Row: Decision + Symbol + Clickable 4H/1H/30M/15M/5M + Live Price */}
@@ -570,7 +570,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   </div>
                 ) : (
                   <div className="text-[11px] text-slate-500">
-                    Monitoring live ticks for TP1 / TP2 / TP3 or SL result. Closed results and exact result times appear here automatically.
+                    Monitoring live ticks for TP1 (win close, SL disabled) or SL result, with 1-hour auto-expiry if unreached.
                   </div>
                 )}
               </div>
@@ -617,7 +617,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   <div className="rounded-lg border border-borderSubtle bg-terminal/70 p-2.5">
                     <div className="text-[10px] text-gold font-bold">TRADE MANAGEMENT</div>
                     <div className="mt-1 text-slate-300">
-                      Partial TP1 (40%) → Move SL to BE → Trail TP2/TP3
+                      Close at TP1 (WIN) · SL disabled once TP1 reached · Auto-expires in 1h if unreached
                     </div>
                   </div>
                   <div className="rounded-lg border border-bear/30 bg-bear/5 p-2.5">

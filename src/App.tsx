@@ -284,8 +284,6 @@ export default function App() {
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const analyzingMarketRef = useRef<MarketSymbol | null>(null);
 
-  const [testingSound, setTestingSound] = useState(false);
-
   const handleToggleSound = () => {
     const nextMuted = !soundMuted;
     setSoundMuted(nextMuted);
@@ -293,12 +291,6 @@ export default function App() {
     if (!nextMuted) {
       soundAlerts.play('BUY_SIGNAL', true);
     }
-  };
-
-  const handleTestSound = () => {
-    setTestingSound(true);
-    soundAlerts.play('BUY_SIGNAL', true);
-    window.setTimeout(() => setTestingSound(false), 600);
   };
 
   const loadAll = useCallback(async () => {
@@ -345,7 +337,11 @@ export default function App() {
         M1: [],
       });
       if (sigRes.status === 'fulfilled') {
-        setSignals(sigRes.value.signals.filter((s) => s.decision === 'BUY' || s.decision === 'SELL'));
+        setSignals(
+          sigRes.value.signals
+            .filter((s) => s.decision === 'BUY' || s.decision === 'SELL')
+            .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)
+        );
       }
       if (newsRes.status === 'fulfilled') {
         setEvents(newsRes.value.events);
@@ -373,6 +369,7 @@ export default function App() {
 
   useEffect(() => {
     void loadAll();
+    soundAlerts.bindUnlock();
   }, [loadAll]);
 
   // Incremental WebSocket updates (never refreshes the whole dashboard)
@@ -411,16 +408,19 @@ export default function App() {
           } else if (msg.type === 'signal_update') {
             const sig = msg.payload as SignalRecord;
             if (sig.decision === 'BUY' || sig.decision === 'SELL') {
-              setSignals((prev) => [sig, ...prev.filter((s) => s.id !== sig.id)].slice(0, 100));
+              // Trigger audio immediately before scheduling React re-render
               if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT' || sig.status === 'TP3 HIT') {
                 soundAlerts.play('TP_HIT');
               } else if (sig.status === 'STOP LOSS HIT') {
                 soundAlerts.play('SL_HIT');
-              } else if (sig.decision === 'BUY') {
-                soundAlerts.play('BUY_SIGNAL');
-              } else {
-                soundAlerts.play('SELL_SIGNAL');
+              } else if (sig.status === 'CONFIRMED' || sig.status === 'LIVE') {
+                soundAlerts.play(sig.decision === 'BUY' ? 'BUY_SIGNAL' : 'SELL_SIGNAL');
               }
+              setSignals((prev) =>
+                [sig, ...prev.filter((s) => s.id !== sig.id)]
+                  .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)
+                  .slice(0, 100)
+              );
             }
           } else if (msg.type === 'alert') {
             const alt = msg.payload as AlertRecord;
@@ -468,7 +468,11 @@ export default function App() {
       if (controller.signal.aborted) return;
       setLastAnalyzedAt(res.analyzedAt ?? Date.now());
       if (res.signal.decision === 'BUY' || res.signal.decision === 'SELL') {
-        setSignals((prev) => [res.signal, ...prev.filter((s) => s.id !== res.signal.id)]);
+        setSignals((prev) =>
+          [res.signal, ...prev.filter((s) => s.id !== res.signal.id)].sort(
+            (a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt
+          )
+        );
       }
       if (res.overview) {
         setOverview(res.overview);
@@ -630,12 +634,15 @@ export default function App() {
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={handleTestSound}
-            className={`zodice-btn-ghost zodice-touch-target rounded-xl p-0 ${testingSound ? 'border-cyan-400/50 bg-cyan-400/15' : ''}`}
-            aria-label="Test alert sound"
-            title="Test alert sound"
+            onClick={() => handleSelectNav('alerts')}
+            className={`relative zodice-btn-ghost zodice-touch-target rounded-xl p-0 ${activeTab === 'alerts' ? 'border-cyan-400/50 bg-cyan-400/15' : ''}`}
+            aria-label="Open Alerts"
+            title="Alerts"
           >
-            <Bell className={`h-5 w-5 ${testingSound ? 'text-cyan-200 animate-pulse' : 'text-gold'}`} />
+            <Bell className={`h-5 w-5 ${activeTab === 'alerts' ? 'text-cyan-200' : 'text-gold'}`} />
+            {unreadAlerts > 0 && (
+              <span className="absolute right-2 top-2 h-2.5 w-2.5 rounded-full bg-bear ring-2 ring-[#0d1326]" />
+            )}
           </button>
           <button
             type="button"
@@ -800,12 +807,17 @@ export default function App() {
           <div className="flex items-center gap-3 font-mono text-[11px]">
             <button
               type="button"
-              onClick={handleTestSound}
-              title="Test alert sound"
-              className={`zodice-btn-ghost px-2.5 py-1 text-[11px] ${testingSound ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-100' : 'text-gold border-gold/30'}`}
+              onClick={() => handleSelectNav('alerts')}
+              title="Open Alerts"
+              className={`zodice-btn-ghost px-2.5 py-1 text-[11px] ${activeTab === 'alerts' ? 'border-cyan-400/50 bg-cyan-400/15 text-cyan-100' : 'text-gold border-gold/30'}`}
             >
-              <Bell className={`h-3.5 w-3.5 ${testingSound ? 'animate-pulse' : ''}`} />
-              {testingSound ? 'Playing' : 'Test Sound'}
+              <Bell className="h-3.5 w-3.5" />
+              <span>{tNav(language, 'alerts', 'Alerts')}</span>
+              {unreadAlerts > 0 && (
+                <span className="rounded-full bg-bear px-1.5 py-0.2 text-[10px] font-bold text-white leading-tight">
+                  {unreadAlerts}
+                </span>
+              )}
             </button>
             <button
               type="button"

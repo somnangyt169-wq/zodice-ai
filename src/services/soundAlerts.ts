@@ -92,6 +92,8 @@ class SoundAlertsService {
   private muted: boolean;
   private volume: number;
   private lastPlayedAt = new Map<string, number>();
+  private suspendTimer: number | null = null;
+  private unlockBound = false;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -111,37 +113,92 @@ class SoundAlertsService {
         window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AudioCtor) return null;
       try {
-        this.ctx = new AudioCtor();
+        this.ctx = new AudioCtor({ latencyHint: 'interactive' });
       } catch {
-        return null;
+        try {
+          this.ctx = new AudioCtor();
+        } catch {
+          return null;
+        }
       }
     }
     return this.ctx;
   }
 
+  private scheduleIdleSuspend(ctx: AudioContext, delayMs: number): void {
+    if (typeof window === 'undefined') return;
+    if (this.suspendTimer !== null) {
+      window.clearTimeout(this.suspendTimer);
+    }
+    // Suspend audio DSP after chimes finish so mobile CPUs stay cool and save battery
+    this.suspendTimer = window.setTimeout(() => {
+      this.suspendTimer = null;
+      if (ctx.state === 'running') {
+        void ctx.suspend().catch(() => {});
+      }
+    }, delayMs);
+  }
+
+  public bindUnlock(): void {
+    if (typeof window === 'undefined' || this.unlockBound) return;
+    this.unlockBound = true;
+    const unlock = () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+      const ctx = this.getContext();
+      if (ctx && ctx.state === 'suspended' && !this.muted) {
+        void ctx
+          .resume()
+          .then(() => this.scheduleIdleSuspend(ctx, 1500))
+          .catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true, once: true });
+    window.addEventListener('keydown', unlock, { passive: true, once: true });
+  }
+
   private schedule(ctx: AudioContext, type: AcousticAlertType): void {
     const steps = ALERT_PATTERNS[type];
-    const t0 = ctx.currentTime + 0.01;
+    const t0 = ctx.currentTime;
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(Math.max(0.01, this.volume), t0);
     masterGain.connect(ctx.destination);
 
+    let maxEnd = 0;
+    let remaining = steps.length;
+
     for (const step of steps) {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
+      const startAt = t0 + step.start;
+      const stopAt = startAt + step.duration;
+      if (stopAt - t0 > maxEnd) maxEnd = stopAt - t0;
+
       osc.type = step.wave || 'sine';
-      osc.frequency.setValueAtTime(step.freq, t0 + step.start);
+      osc.frequency.setValueAtTime(step.freq, startAt);
 
       const peak = step.gain ?? 0.2;
-      gain.gain.setValueAtTime(0.0001, t0 + step.start);
-      gain.gain.exponentialRampToValueAtTime(peak, t0 + step.start + 0.018);
-      gain.gain.exponentialRampToValueAtTime(0.0001, t0 + step.start + step.duration);
+      gain.gain.setValueAtTime(0.0001, startAt);
+      gain.gain.linearRampToValueAtTime(peak, startAt + 0.012);
+      gain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
 
       osc.connect(gain);
       gain.connect(masterGain);
-      osc.start(t0 + step.start);
-      osc.stop(t0 + step.start + step.duration + 0.02);
+
+      osc.onended = () => {
+        osc.disconnect();
+        gain.disconnect();
+        remaining -= 1;
+        if (remaining <= 0) {
+          masterGain.disconnect();
+        }
+      };
+
+      osc.start(startAt);
+      osc.stop(stopAt + 0.015);
     }
+
+    this.scheduleIdleSuspend(ctx, Math.ceil((maxEnd + 2.0) * 1000));
   }
 
   public isMuted(): boolean {
@@ -152,6 +209,9 @@ class SoundAlertsService {
     this.muted = muted;
     if (typeof window !== 'undefined') {
       window.localStorage.setItem(STORAGE_MUTE_KEY, String(muted));
+    }
+    if (muted && this.ctx && this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
     }
   }
 
@@ -169,9 +229,10 @@ class SoundAlertsService {
 
   public play(type: AcousticAlertType, force = false): void {
     if (this.muted && !force) return;
+    if (this.volume <= 0 && !force) return;
     const now = Date.now();
     const prev = this.lastPlayedAt.get(type) ?? 0;
-    if (!force && now - prev < 1500) return;
+    if (!force && now - prev < 1200) return;
     this.lastPlayedAt.set(type, now);
 
     const ctx = this.getContext();

@@ -683,6 +683,42 @@
       inset 0 1px 0 rgba(253, 164, 175, 0.22);
   }
 
+  .zodice-signal-wait {
+    @apply zodice-card border-amber-400/40;
+    box-shadow:
+      0 16px 42px rgba(0, 0, 0, 0.56),
+      0 0 28px rgba(234, 179, 8, 0.12),
+      inset 0 1px 0 rgba(253, 224, 71, 0.18);
+  }
+
+  .zodice-badge-buy {
+    @apply border-emerald-400/50 bg-emerald-500/15 text-emerald-300;
+  }
+
+  .zodice-badge-sell {
+    @apply border-rose-400/50 bg-rose-500/15 text-rose-300;
+  }
+
+  .zodice-badge-wait {
+    @apply border-amber-400/45 bg-amber-500/15 text-amber-200;
+  }
+
+  .zodice-status-win {
+    @apply border-emerald-400/45 bg-emerald-500/15 text-emerald-300;
+  }
+
+  .zodice-status-loss {
+    @apply border-rose-400/45 bg-rose-500/15 text-rose-300;
+  }
+
+  .zodice-status-active {
+    @apply border-cyan-400/45 bg-cyan-500/15 text-cyan-200;
+  }
+
+  .zodice-status-expired {
+    @apply border-slate-500/40 bg-slate-500/15 text-slate-300;
+  }
+
   .zodice-glass-header {
     background: rgba(13, 19, 38, 0.64);
     backdrop-filter: blur(14px) saturate(155%);
