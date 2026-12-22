@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { CheckCircle2, Clock, Radio, Zap } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, Clock, Radio, Zap } from 'lucide-react';
 import type { SystemOverviewPayload, Timeframe } from '../../shared/types';
 import { useTranslation } from '../i18n/LanguageContext';
 import { api } from '../services/api';
@@ -156,11 +156,46 @@ export const ZodiceSignalCard: React.FC<Props> = ({
   const hasPlan =
     latestSignal && (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL');
 
+  const isPendingLimit = Boolean(
+    hasPlan &&
+      latestSignal &&
+      latestSignal.entryType === 'LIMIT' &&
+      latestSignal.status === 'CONFIRMED'
+  );
+  const priceInsideZone = Boolean(
+    hasPlan &&
+      latestSignal &&
+      tick &&
+      tick.bid >= latestSignal.entryZoneLow &&
+      tick.bid <= latestSignal.entryZoneHigh
+  );
+  const isWaitingForEntry = isPendingLimit && !priceInsideZone;
+
+  const formatGmt7Full = (ms: number) => {
+    const t = new Date(ms + 7 * 3600 * 1000).toISOString().slice(11, 19);
+    return `${t} GMT+7`;
+  };
+
   const formatExpiry = (ms: number) => {
     const gmt7 = new Date(ms + 7 * 3600 * 1000).toISOString().slice(11, 16);
     const utc = new Date(ms).toISOString().slice(11, 16);
     return `${gmt7} GMT+7 (${utc} UTC)`;
   };
+
+  const upcomingNewsInValidity =
+    hasPlan && latestSignal
+      ? (overview.upcomingEvents ?? []).filter(
+          (ev) =>
+            ev.currency === 'USD' &&
+            ev.impact === 'HIGH' &&
+            ev.timestamp >= latestSignal.createdAt - 60_000 &&
+            ev.timestamp <= latestSignal.expiresAt
+        )
+      : [];
+  const riskNewsWarning =
+    hasPlan && latestSignal
+      ? latestSignal.riskWarnings.find((w) => w.toLowerCase().includes('high-impact usd news'))
+      : undefined;
 
   const formatDateTimeFull = (ms: number) => {
     const d = new Date(ms);
@@ -266,6 +301,16 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             <span className={`rounded-lg border px-3 py-1 text-sm font-black tracking-wide ${decisionStyle}`}>
               {localizedDecision}
             </span>
+            {hasPlan && latestSignal && (
+              <span className="rounded-lg border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-mono font-bold text-slate-100 tracking-wide">
+                {latestSignal.entryType}
+              </span>
+            )}
+            {isWaitingForEntry && (
+              <span className="rounded-lg border border-amber-400/45 bg-amber-500/15 px-2.5 py-1 text-[10px] font-mono font-bold text-amber-200 tracking-wide">
+                WAITING FOR ENTRY
+              </span>
+            )}
             {zodiceSummary?.signalStage && (
               <span
                 className={`rounded-lg border px-2 py-0.5 text-[10px] font-mono font-bold ${
@@ -461,6 +506,26 @@ export const ZodiceSignalCard: React.FC<Props> = ({
 
           {hasPlan && latestSignal ? (
             <div className="space-y-2.5">
+              {/* Price when card was made + Clear Limit Entry Trigger Headline */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/25 bg-amber-500/[0.08] px-3 py-2 text-[11px] font-mono">
+                <span className="text-amber-200">
+                  ● Price when the card was made · ${latestSignal.livePrice.toFixed(2)} · {formatGmt7Full(latestSignal.createdAt)}
+                </span>
+                {latestSignal.twoEngineReport?.agreementStatus && (
+                  <span className="rounded-full border border-white/15 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200">
+                    {latestSignal.twoEngineReport.agreementStatus}
+                  </span>
+                )}
+              </div>
+
+              {isPendingLimit && (
+                <div className="text-sm sm:text-[15px] font-bold text-white leading-snug">
+                  {priceInsideZone
+                    ? `Price is inside the ${latestSignal.decision.toLowerCase()} limit zone ($${latestSignal.entryZoneLow.toFixed(2)}–$${latestSignal.entryZoneHigh.toFixed(2)}) — monitoring entry fill.`
+                    : `No entry yet — ${latestSignal.decision.toLowerCase()} limit between $${latestSignal.entryZoneLow.toFixed(2)} and $${latestSignal.entryZoneHigh.toFixed(2)}, when price ${latestSignal.decision === 'SELL' ? 'rises' : 'drops'} to it.`}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
                   <div className="text-[11px] font-semibold text-slate-400">{dict.signals.entryZone}</div>
@@ -472,7 +537,8 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                     ${latestSignal.entryZoneLow.toFixed(2)} – ${latestSignal.entryZoneHigh.toFixed(2)}
                   </div>
                   <div className="mt-0.5 text-[11px] font-mono text-slate-400">
-                    {latestSignal.entryType} · {latestSignal.decision} · {dict.signals.evidenceScore} {latestSignal.confidenceScore}/100
+                    {latestSignal.entryType} · {latestSignal.decision} · {isWaitingForEntry ? 'WAIT FOR FILL · ' : ''}
+                    {dict.signals.evidenceScore} {latestSignal.confidenceScore}/100
                   </div>
                 </div>
 
@@ -497,11 +563,17 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   <div className="mt-0.5 text-lg font-black font-mono text-bull-bright tabular-nums">
                     ${latestSignal.tp1.toFixed(2)}
                   </div>
+                  <div className="mt-0.5 text-[10px] font-mono text-slate-400">
+                    R:R 1:{latestSignal.rr1} · Closes trade &amp; disables SL
+                  </div>
                 </div>
                 <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
                   <div className="text-[11px] font-semibold text-slate-400">{dict.signals.takeProfit2}</div>
                   <div className="mt-0.5 text-lg font-black font-mono text-bull-bright tabular-nums">
                     ${latestSignal.tp2.toFixed(2)}
+                  </div>
+                  <div className="mt-0.5 text-[10px] font-mono text-slate-400">
+                    R:R 1:{latestSignal.rr2} · Reference target
                   </div>
                 </div>
                 <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
@@ -512,12 +584,22 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                 </div>
               </div>
 
+              {(riskNewsWarning || upcomingNewsInValidity.length > 0) && (
+                <div className="flex items-start gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2.5 text-xs text-amber-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-300" />
+                  <span>
+                    {riskNewsWarning ||
+                      `High-impact USD news inside this read's validity: ${upcomingNewsInValidity[0].title} at ${upcomingNewsInValidity[0].timeGmt7 || formatExpiry(upcomingNewsInValidity[0].timestamp)}${upcomingNewsInValidity.length > 1 ? ` and ${upcomingNewsInValidity.length - 1} more` : ''}`}
+                  </span>
+                </div>
+              )}
+
               <div className="space-y-1 pt-1 text-xs text-slate-400 font-mono">
                 <div className="flex items-start gap-1.5">
                   <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-500" />
                   <span>
-                    Opened: {formatDateTimeFull(latestSignal.createdAt)} · Result/Updated:{' '}
-                    {formatDateTimeFull(latestSignal.updatedAt)} · Valid until {formatExpiry(latestSignal.expiresAt)}
+                    Opened: {formatDateTimeFull(latestSignal.createdAt)} · Valid until {formatExpiry(latestSignal.expiresAt)}
+                    {isPendingLimit ? ' · cancelled if price reaches TP1 before the entry fills.' : ''}
                   </span>
                 </div>
                 <div>

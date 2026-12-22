@@ -9,6 +9,7 @@ import type {
   MarketScannerPayload,
   MarketSessionsState,
   MarketSymbol,
+  NewsSignalCard,
   ResearchItem,
   ScreenshotAnalysisResult,
   SignalPerformanceStats,
@@ -165,9 +166,16 @@ export const api = {
       status: { available: boolean; lastFetchAt: number | null; sourceUsed: string; errorMessage: string | null; isStale: boolean };
       newsRisk: SystemOverviewPayload['newsRisk'];
       events: EconomicEvent[];
+      newsSignals?: NewsSignalCard[];
     }>('/api/news'),
+  getNewsSignals: () =>
+    request<{
+      status: { available: boolean; lastFetchAt: number | null; sourceUsed: string; errorMessage: string | null; isStale: boolean };
+      newsRisk: SystemOverviewPayload['newsRisk'];
+      newsSignals: NewsSignalCard[];
+    }>('/api/news/signals'),
   refreshNews: () =>
-    request<{ status: unknown; events: EconomicEvent[] }>('/api/news/refresh', {
+    request<{ status: unknown; events: EconomicEvent[]; newsSignals?: NewsSignalCard[] }>('/api/news/refresh', {
       method: 'POST',
     }),
   addManualEvent: (body: {

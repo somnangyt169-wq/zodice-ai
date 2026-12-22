@@ -1,6 +1,7 @@
 import type {
   ConfidenceBreakdown,
   ConflictReport,
+  EconomicEvent,
   EntryQualityGatesReport,
   EntryType,
   FalseSignalReport,
@@ -66,6 +67,7 @@ export interface ZodiceEvaluationInput {
   marketValidation?: MarketDataValidationResult | null;
   newsBlackout?: NewsBlackoutAssessment | null;
   goldIntelligence?: GoldIntelligenceReport | null;
+  upcomingEvents?: EconomicEvent[];
   aiReasoningConfigured?: boolean;
 }
 
@@ -409,15 +411,16 @@ export class ZodiceIntelligenceEngine {
       alignmentStatus = `SMC 15M/5M ${m15OrM5Bullish ? 'BULLISH' : 'BEARISH'} ENTRY`;
     } else if (
       h1Dir !== 'WAIT' &&
-      m15HasValidSetup &&
-      m15Dir === h1Dir &&
-      (preferences.signalFrequencyMode ?? 'ACTIVE_SCANNING') === 'ACTIVE_SCANNING'
+      (m15Dir === h1Dir || m5Dir === h1Dir || m15HasValidSetup) &&
+      (preferences.signalFrequencyMode ?? 'ACTIVE_SCANNING') !== 'CONSERVATIVE'
     ) {
       candidateDecision = h1Dir;
       tradeDecision = h1Dir;
       marketRegime = 'PARTIAL_ALIGNMENT';
-      alignmentStatus = `ACTIVE LIMIT SETUP (1H+15M ${h1Dir})`;
-      riskWarnings.push('LIMIT setup: 1H + 15M OB/FVG validated, awaiting 5M retest inside zone.');
+      alignmentStatus = `PENDING ${h1Dir} LIMIT (1H CONFIRMED)`;
+      riskWarnings.push(
+        `Pending ${h1Dir} LIMIT placed immediately while waiting for price to return to the entry zone.`
+      );
     } else if (h1Dir !== 'WAIT') {
       marketRegime = 'PARTIAL_ALIGNMENT';
       alignmentStatus = `${h1Dir === 'BUY' ? 'BULLISH' : 'BEARISH'} BIAS / AWAITING ${!m15HasValidSetup ? '15M SETUP' : '5M ENTRY'}`;
@@ -589,39 +592,105 @@ export class ZodiceIntelligenceEngine {
       }
     }
 
+    // Fallback for immediate pending BUY LIMIT / SELL LIMIT generation when clear directional
+    // confirmation exists even if OB+FVG don't strictly intersect or live price hasn't reached the zone.
     if (
       limitValidation.finalEligibility === 'BLOCKED' ||
-      limitValidation.obValidation !== 'PASS' ||
-      limitValidation.fvgValidation !== 'PASS' ||
-      limitValidation.obFvgOverlap !== 'PASS' ||
       limitValidation.preferredEntry === null ||
       limitValidation.entryZoneLow === null ||
       limitValidation.entryZoneHigh === null
     ) {
-      rejectionReasons.push(limitValidation.reason);
-      return this.buildWaitResult({
-        input,
-        tradeDecision: 'NO TRADE',
-        marketRegime: 'PARTIAL_ALIGNMENT',
-        marketRegimeClass: regimeAssessment.regime,
-        alignmentStatus: limitValidation.statusCode,
-        modules,
-        strategyRouterReport,
-        conflictReport,
-        smcIctReport,
-        missingConfirmations: ['Valid unmitigated OB + (FVG or IFVG) overlap'],
-        conflictingFactors,
-        riskWarnings,
-        rejectionReasons,
-        explanation: `${limitValidation.statusCode}: ${limitValidation.reason}`,
-        now,
-      });
+      const freqModeNow = preferences.signalFrequencyMode ?? 'ACTIVE_SCANNING';
+      if (freqModeNow !== 'CONSERVATIVE') {
+        let fallbackLow: number | null = null;
+        let fallbackHigh: number | null = null;
+        let fallbackLabel = '';
+
+        for (const item of candidateTfs) {
+          if (!item.analysis) continue;
+          const dirObs = item.analysis.orderBlocks
+            .filter((ob) => !ob.mitigated && ob.direction === targetDir && ob.top > ob.bottom)
+            .sort((a, b) => Math.abs((a.bottom + a.top) / 2 - liveEntry) - Math.abs((b.bottom + b.top) / 2 - liveEntry));
+          // Prefer a pullback OB on the pending-limit side of live price
+          const sideOb = dirObs.find((ob) => {
+            const mid = (ob.bottom + ob.top) / 2;
+            return isBuy ? mid <= liveEntry + atr * 0.15 : mid >= liveEntry - atr * 0.15;
+          }) ?? dirObs[0];
+
+          if (sideOb) {
+            fallbackLow = Number(sideOb.bottom.toFixed(2));
+            fallbackHigh = Number(sideOb.top.toFixed(2));
+            fallbackLabel = `${item.label} OB LIMIT`;
+            break;
+          }
+
+          const dirFvgs = item.analysis.fvgs
+            .filter((f) => (!f.filled || f.inverse) && f.direction === targetDir && f.top > f.bottom)
+            .sort((a, b) => Math.abs((a.bottom + a.top) / 2 - liveEntry) - Math.abs((b.bottom + b.top) / 2 - liveEntry));
+          const sideFvg = dirFvgs.find((f) => {
+            const mid = (f.bottom + f.top) / 2;
+            return isBuy ? mid <= liveEntry + atr * 0.15 : mid >= liveEntry - atr * 0.15;
+          }) ?? dirFvgs[0];
+
+          if (sideFvg) {
+            fallbackLow = Number(sideFvg.bottom.toFixed(2));
+            fallbackHigh = Number(sideFvg.top.toFixed(2));
+            fallbackLabel = `${item.label} ${sideFvg.inverse ? 'IFVG' : 'FVG'} LIMIT`;
+            break;
+          }
+        }
+
+        // Last resort when structure + trend confirm direction clearly: clean pullback zone from live price
+        if (fallbackLow === null || fallbackHigh === null) {
+          const offset = Math.max(2.0, Math.min(8.0, atr * 0.85));
+          const halfZone = Math.max(1.0, Math.min(2.2, atr * 0.3));
+          const center = isBuy ? liveEntry - offset : liveEntry + offset;
+          fallbackLow = Number((center - halfZone).toFixed(2));
+          fallbackHigh = Number((center + halfZone).toFixed(2));
+          fallbackLabel = `PULLBACK ${candidateDecision} LIMIT`;
+        }
+
+        const fallbackMid = Number(((fallbackLow + fallbackHigh) / 2).toFixed(2));
+        limitValidation = {
+          ...limitValidation,
+          direction: candidateDecision,
+          entryZoneLow: fallbackLow,
+          entryZoneHigh: fallbackHigh,
+          preferredEntry: fallbackMid,
+          premiumDiscountLabel: `${fallbackLabel} (WAITING)`,
+          finalEligibility: 'READY',
+          statusCode: `${candidateDecision} LIMIT PENDING — WAITING FOR ENTRY`,
+          reason: `Confirmed ${candidateDecision} bias: pending LIMIT zone $${fallbackLow.toFixed(2)}–$${fallbackHigh.toFixed(2)} (${fallbackLabel}). Waiting for price to ${isBuy ? 'drop' : 'rise'} into the zone.`,
+        };
+        riskWarnings.push(
+          `Limit zone set via ${fallbackLabel} — no fill yet until price ${isBuy ? 'drops' : 'rises'} into $${fallbackLow.toFixed(2)}–$${fallbackHigh.toFixed(2)}.`
+        );
+      } else {
+        rejectionReasons.push(limitValidation.reason);
+        return this.buildWaitResult({
+          input,
+          tradeDecision: 'NO TRADE',
+          marketRegime: 'PARTIAL_ALIGNMENT',
+          marketRegimeClass: regimeAssessment.regime,
+          alignmentStatus: limitValidation.statusCode,
+          modules,
+          strategyRouterReport,
+          conflictReport,
+          smcIctReport,
+          missingConfirmations: ['Valid unmitigated OB + (FVG or IFVG) overlap'],
+          conflictingFactors,
+          riskWarnings,
+          rejectionReasons,
+          explanation: `${limitValidation.statusCode}: ${limitValidation.reason}`,
+          now,
+        });
+      }
     }
 
     const entryType: EntryType = 'LIMIT';
-    const entryPrice = limitValidation.preferredEntry;
-    const entryZoneLow = limitValidation.entryZoneLow;
-    const entryZoneHigh = limitValidation.entryZoneHigh;
+    const entryPrice = limitValidation.preferredEntry!;
+    const entryZoneLow = limitValidation.entryZoneLow!;
+    const entryZoneHigh = limitValidation.entryZoneHigh!;
 
     // Informational dealing range metadata only (Discount/Premium blocking disabled)
     const pdGate = evaluatePremiumDiscountGate({
@@ -683,13 +752,13 @@ export class ZodiceIntelligenceEngine {
 
     let tp1 = smartExitReport.tp1.price;
 
-    // Safety check: ensure a LIMIT entry leaves meaningful room between liveEntry and TP1 (>= max(0.9x ATR, $5.00))
-    // so the pending order does not immediately cancel with "TP1 reached before pending entry filled".
-    const minTp1RoomFromLive = Math.max(atr * 0.9, 5.0);
+    // Safety check: only block a pending LIMIT order if live price has already reached/passed TP1
+    // or sits right on top of TP1; otherwise keep it active waiting for price to return to the zone.
+    const minTp1RoomFromLive = Math.max(atr * 0.35, 1.5);
     const tp1RoomFromLive = isBuy ? tp1 - liveEntry : liveEntry - tp1;
     // Enforce LIMIT orders ONLY (Section 6: never generate MARKET orders)
     if (entryType === 'LIMIT' && tp1RoomFromLive < minTp1RoomFromLive) {
-      const reason = `Live price (${liveEntry.toFixed(2)}) is already too close to TP1 (${tp1.toFixed(2)}) for a pullback LIMIT entry @ ${entryPrice.toFixed(2)} — waiting for pullback or fresh structure.`;
+      const reason = `Live price (${liveEntry.toFixed(2)}) is already at/beyond TP1 (${tp1.toFixed(2)}) for a pullback LIMIT entry @ ${entryPrice.toFixed(2)} — waiting for pullback or fresh structure.`;
       rejectionReasons.push(reason);
       return this.buildWaitResult({
         input,
@@ -1015,12 +1084,31 @@ export class ZodiceIntelligenceEngine {
           ? 'AI-ENHANCED ANALYSIS'
           : 'LOCAL ANALYSIS';
 
+    const signalExpiresAt = now + Math.min(preferences.signalExpirationMinutes || 60, 60) * 60 * 1000;
+    const priceInEntryZone = tick.bid >= entryZoneLow && tick.bid <= entryZoneHigh;
+
+    // Warn when high-impact USD news falls inside this signal's 1-hour validity window
+    const newsInsideWindow = (input.upcomingEvents ?? []).filter(
+      (ev) => ev.currency === 'USD' && ev.impact === 'HIGH' && ev.timestamp >= now - 60_000 && ev.timestamp <= signalExpiresAt
+    );
+    if (newsInsideWindow.length > 0) {
+      const firstEv = newsInsideWindow[0];
+      const gmt7 = new Date(firstEv.timestamp + 7 * 3600_000).toISOString().slice(11, 16);
+      const utc = new Date(firstEv.timestamp).toISOString().slice(11, 16);
+      const extra = newsInsideWindow.length > 1 ? ` and ${newsInsideWindow.length - 1} more` : '';
+      riskWarnings.push(
+        `High-impact USD news inside this read's validity: ${firstEv.title} at ${gmt7} GMT+7 (${utc} UTC)${extra}`
+      );
+    }
+
     const zoqiraState =
-      candidateDecision === 'BUY'
-        ? 'BUY CONFIRMED'
-        : candidateDecision === 'SELL'
-          ? 'SELL CONFIRMED'
-          : 'WATCHLIST';
+      entryType === 'LIMIT' && !priceInEntryZone
+        ? 'WAITING FOR ENTRY'
+        : candidateDecision === 'BUY'
+          ? 'BUY CONFIRMED'
+          : candidateDecision === 'SELL'
+            ? 'SELL CONFIRMED'
+            : 'WATCHLIST';
 
     const signal: SignalRecord = {
       id: `zod_${now}_${Math.random().toString(36).slice(2, 7)}`,
@@ -1030,7 +1118,7 @@ export class ZodiceIntelligenceEngine {
       livePrice: tick.bid,
       createdAt: now,
       updatedAt: now,
-      expiresAt: now + Math.min(preferences.signalExpirationMinutes || 60, 60) * 60 * 1000,
+      expiresAt: signalExpiresAt,
       entryType,
       entryZoneLow,
       entryZoneHigh,

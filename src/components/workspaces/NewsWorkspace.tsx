@@ -1,6 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ChevronDown, ChevronRight, Newspaper, Plus, RefreshCw, Search, ShieldAlert } from 'lucide-react';
-import type { EconomicEvent } from '../../../shared/types';
+import {
+  AlertTriangle,
+  ChevronDown,
+  ChevronRight,
+  ChevronUp,
+  Newspaper,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+} from 'lucide-react';
+import type { EconomicEvent, NewsSignalCard } from '../../../shared/types';
 import { api } from '../../services/api';
 import { useTranslation } from '../../i18n/LanguageContext';
 
@@ -14,6 +24,7 @@ interface Props {
     isStale: boolean;
   };
   newsRisk: string;
+  newsSignals?: NewsSignalCard[];
   onRefresh: () => void;
 }
 
@@ -21,9 +32,13 @@ export const NewsWorkspace: React.FC<Props> = ({
   events,
   status,
   newsRisk,
+  newsSignals: propNewsSignals,
   onRefresh,
 }) => {
   const { dict } = useTranslation();
+  const [fetchedSignals, setFetchedSignals] = useState<NewsSignalCard[]>([]);
+  const [selectedNewsSignalId, setSelectedNewsSignalId] = useState<string | null>(null);
+  const [showFactors, setShowFactors] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [showManual, setShowManual] = useState(false);
   const [search, setSearch] = useState('');
@@ -47,10 +62,43 @@ export const NewsWorkspace: React.FC<Props> = ({
     return () => window.clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    if (propNewsSignals && propNewsSignals.length > 0) return;
+    let active = true;
+    api
+      .getNewsSignals()
+      .then((res) => {
+        if (active && Array.isArray(res.newsSignals)) {
+          setFetchedSignals(res.newsSignals);
+        }
+      })
+      .catch(() => {
+        // Keep graceful fallback without crashing UI
+      });
+    return () => {
+      active = false;
+    };
+  }, [propNewsSignals, events.length]);
+
+  const activeNewsSignals =
+    propNewsSignals && propNewsSignals.length > 0 ? propNewsSignals : fetchedSignals;
+
+  const featuredSignal = useMemo(() => {
+    if (activeNewsSignals.length === 0) return null;
+    if (selectedNewsSignalId) {
+      const match = activeNewsSignals.find((s) => s.id === selectedNewsSignalId);
+      if (match) return match;
+    }
+    return activeNewsSignals[0];
+  }, [activeNewsSignals, selectedNewsSignalId]);
+
   const handleRefresh = async () => {
     setRefreshing(true);
     try {
-      await api.refreshNews();
+      const res = await api.refreshNews();
+      if (Array.isArray(res.newsSignals)) {
+        setFetchedSignals(res.newsSignals);
+      }
       onRefresh();
     } finally {
       setRefreshing(false);
@@ -82,6 +130,34 @@ export const NewsWorkspace: React.FC<Props> = ({
     const mins = absMin % 60;
     const label = hrs > 0 ? `${hrs}h ${mins}m` : `${absMin}m`;
     return diffSec > 0 ? `in ${label}` : `${label} ago`;
+  };
+
+  const formatExactCountdown = (ts: number) => {
+    const diffSec = Math.round((ts - nowMs) / 1000);
+    if (diffSec <= 0 && diffSec >= -60) return 'Live now';
+    if (diffSec < -60) {
+      const agoMin = Math.floor(Math.abs(diffSec) / 60);
+      const agoHrs = Math.floor(agoMin / 60);
+      return agoHrs > 0 ? `${agoHrs}h ${agoMin % 60}m ago` : `${agoMin}m ago`;
+    }
+    const hrs = Math.floor(diffSec / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    const secs = diffSec % 60;
+    if (hrs >= 24) {
+      const days = Math.floor(hrs / 24);
+      return `${days}d ${hrs % 24}h`;
+    }
+    if (hrs > 0) return `${String(hrs).padStart(2, '0')}h ${String(mins).padStart(2, '0')}m`;
+    return `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+  };
+
+  const formatStageDateGmt7 = (ts: number) => {
+    const d = new Date(ts + 7 * 3600_000);
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const day = String(d.getUTCDate()).padStart(2, '0');
+    const mon = months[d.getUTCMonth()];
+    const time = d.toISOString().slice(11, 16);
+    return `${day} ${mon}, ${time}`;
   };
 
   const nextHigh = useMemo(
@@ -227,7 +303,308 @@ export const NewsWorkspace: React.FC<Props> = ({
         </form>
       )}
 
-      {nextHigh && (
+      {/* Featured Pre-News Signal / Warning Card (5-stage timeline + LEAN + Reference Levels) */}
+      {featuredSignal ? (
+        <div className="space-y-3">
+          {/* Event switcher strip when multiple major releases exist */}
+          {activeNewsSignals.length > 1 && (
+            <div className="zodice-scroll-strip items-center gap-2 pb-1">
+              {activeNewsSignals.map((ns) => {
+                const isSelected = ns.id === featuredSignal.id;
+                const badgeCls =
+                  ns.warningLevel === 'CRITICAL'
+                    ? 'border-bear/50 bg-bear/15 text-bear-bright'
+                    : ns.warningLevel === 'WARNING'
+                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200'
+                      : ns.warningLevel === 'POST_RELEASE'
+                        ? 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200'
+                        : 'border-white/10 bg-white/[0.04] text-slate-300';
+                return (
+                  <button
+                    key={ns.id}
+                    type="button"
+                    onClick={() => setSelectedNewsSignalId(ns.id)}
+                    className={`shrink-0 rounded-xl border px-3 py-2 text-left text-[11px] transition-colors ${
+                      isSelected
+                        ? 'border-gold/70 bg-gold/10 text-white'
+                        : 'border-borderSubtle bg-panel text-slate-400 hover:border-white/25 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold whitespace-nowrap">{ns.title}</span>
+                      <span className={`rounded border px-1.5 py-0.5 text-[9px] font-mono font-bold ${badgeCls}`}>
+                        {ns.leanDirection}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 font-mono text-[10px] text-slate-400">
+                      {ns.timeGmt7} GMT+7 · {formatExactCountdown(ns.timestamp)}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+          <div className="zodice-card p-4 sm:p-5 space-y-4 border border-white/10">
+            {/* Title & Warning Banner */}
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div className="space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-mono font-bold ${
+                      featuredSignal.impact === 'HIGH'
+                        ? 'border-bear/50 bg-bear/20 text-bear-bright'
+                        : 'border-yellow-500/40 bg-yellow-500/15 text-yellow-200'
+                    }`}
+                  >
+                    {featuredSignal.impact} · {featuredSignal.currency}
+                  </span>
+                  <h3 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
+                    {featuredSignal.title}
+                  </h3>
+                </div>
+                <p className="text-xs text-slate-400 font-mono">
+                  {featuredSignal.date} · {featuredSignal.timeGmt7} GMT+7 ({featuredSignal.timeUtc} UTC) · Source: {featuredSignal.source}
+                </p>
+              </div>
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[10px] font-mono font-bold ${
+                  featuredSignal.warningLevel === 'CRITICAL'
+                    ? 'border-bear/60 bg-bear/20 text-bear-bright'
+                    : featuredSignal.warningLevel === 'WARNING'
+                      ? 'border-amber-400/60 bg-amber-500/20 text-amber-200'
+                      : featuredSignal.warningLevel === 'POST_RELEASE'
+                        ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200'
+                        : 'border-gold/40 bg-gold/10 text-gold-bright'
+                }`}
+              >
+                <AlertTriangle className="h-3 w-3" />
+                {featuredSignal.warningLevel.replace('_', ' ')}
+              </span>
+            </div>
+
+            {/* Countdown / Forecast / Previous 3-tile row */}
+            <div className="grid grid-cols-3 gap-2.5">
+              <div className="rounded-xl border border-white/10 bg-terminal/90 px-3 py-2.5">
+                <div className="text-[11px] text-slate-400">
+                  {featuredSignal.timestamp > nowMs ? 'Starts in' : 'Elapsed'}
+                </div>
+                <div className="mt-0.5 text-base sm:text-xl font-black font-mono text-white tabular-nums">
+                  {formatExactCountdown(featuredSignal.timestamp)}
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-terminal/90 px-3 py-2.5">
+                <div className="text-[11px] text-slate-400">Forecast</div>
+                <div className="mt-0.5 text-base sm:text-xl font-black font-mono text-white tabular-nums">
+                  {featuredSignal.forecast ?? '--'}
+                </div>
+              </div>
+              <div className="rounded-xl border border-white/10 bg-terminal/90 px-3 py-2.5">
+                <div className="text-[11px] text-slate-400">
+                  {featuredSignal.actual ? 'Actual' : 'Previous'}
+                </div>
+                <div
+                  className={`mt-0.5 text-base sm:text-xl font-black font-mono tabular-nums ${
+                    featuredSignal.actual ? 'text-cyan-300' : 'text-white'
+                  }`}
+                >
+                  {featuredSignal.actual ?? featuredSignal.previous ?? '--'}
+                </div>
+              </div>
+            </div>
+
+            {/* 5-Stage Timeline: Watching -> Analyzing -> Lean published -> Release -> Decision */}
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {featuredSignal.stages.map((st) => {
+                const isActive = st.status === 'ACTIVE';
+                const isDone = st.status === 'COMPLETED';
+                return (
+                  <div
+                    key={st.id}
+                    className={`rounded-xl border px-3 py-2.5 text-xs transition-colors ${
+                      isActive
+                        ? 'border-gold/70 bg-gold/[0.10] text-gold-bright'
+                        : isDone
+                          ? 'border-white/15 bg-white/[0.04] text-slate-200'
+                          : 'border-white/[0.07] bg-terminal/60 text-slate-400'
+                    }`}
+                  >
+                    <div className={`font-bold truncate ${isActive ? 'text-gold-bright' : isDone ? 'text-white' : 'text-slate-300'}`}>
+                      {st.label}
+                    </div>
+                    <div className="mt-1 font-mono text-[10px] opacity-85">
+                      {formatStageDateGmt7(st.timestamp)}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Pre-News Warning Banner */}
+            <div
+              className={`flex items-start gap-2 rounded-xl border px-3 py-2 text-xs ${
+                featuredSignal.warningLevel === 'CRITICAL'
+                  ? 'border-bear/45 bg-bear/10 text-bear-bright'
+                  : featuredSignal.warningLevel === 'WARNING'
+                    ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                    : 'border-cyan-400/30 bg-cyan-500/10 text-cyan-200'
+              }`}
+            >
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{featuredSignal.warningMessage}</span>
+            </div>
+
+            {/* Main Lean + Factor Bar + Reference Levels Grid */}
+            <div className="rounded-2xl border border-white/10 bg-[#0b0f19]/90 p-4 sm:p-5 space-y-4">
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                  {featuredSignal.leanHeadline}
+                </div>
+                <div
+                  className={`text-4xl sm:text-5xl font-black tracking-tight ${
+                    featuredSignal.leanDirection === 'BUY'
+                      ? 'text-emerald-400'
+                      : featuredSignal.leanDirection === 'SELL'
+                        ? 'text-rose-400'
+                        : 'text-amber-300'
+                  }`}
+                >
+                  {featuredSignal.leanDirection}
+                </div>
+                <p className="text-sm text-slate-200 leading-relaxed max-w-2xl">
+                  {featuredSignal.instruction}
+                </p>
+              </div>
+
+              {/* Factor Progress Bar */}
+              <div className="space-y-2">
+                <button
+                  type="button"
+                  onClick={() => setShowFactors((v) => !v)}
+                  className="flex w-full items-center justify-between text-xs font-bold text-white hover:text-gold transition-colors"
+                >
+                  <span>
+                    Lean · {featuredSignal.factorsPassed} of {featuredSignal.factorsTotal} factors
+                  </span>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-normal text-slate-400">
+                    {showFactors ? 'Hide factors' : 'View factors'}
+                    {showFactors ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+                  </span>
+                </button>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      featuredSignal.leanDirection === 'BUY'
+                        ? 'bg-emerald-500'
+                        : featuredSignal.leanDirection === 'SELL'
+                          ? 'bg-rose-500'
+                          : 'bg-amber-400'
+                    }`}
+                    style={{
+                      width: `${Math.round((featuredSignal.factorsPassed / Math.max(1, featuredSignal.factorsTotal)) * 100)}%`,
+                    }}
+                  />
+                </div>
+                {showFactors && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    {featuredSignal.factors.map((f) => (
+                      <div
+                        key={f.id}
+                        className="rounded-lg border border-white/10 bg-terminal/80 px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-white">{f.label}</span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-mono font-bold ${
+                              f.passed
+                                ? f.direction === 'SELL'
+                                  ? 'bg-rose-500/20 text-rose-300'
+                                  : f.direction === 'BUY'
+                                    ? 'bg-emerald-500/20 text-emerald-300'
+                                    : 'bg-cyan-500/20 text-cyan-200'
+                                : 'bg-white/5 text-slate-400'
+                            }`}
+                          >
+                            {f.passed ? (f.direction === 'NEUTRAL' ? 'READY' : f.direction) : 'NEUTRAL'}
+                          </span>
+                        </div>
+                        <div className="mt-1 text-[11px] text-slate-400">{f.detail}</div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {/* REFERENCE LEVELS 2x3 Grid */}
+              <div className="space-y-2.5 pt-2 border-t border-white/10">
+                <div className="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-400">
+                  Reference Levels
+                </div>
+                {featuredSignal.referenceLevels ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="rounded-xl border border-white/10 bg-terminal/90 p-3">
+                        <div className="text-[11px] text-slate-400">Entry zone</div>
+                        <div className="mt-0.5 text-sm sm:text-base font-black font-mono text-white tabular-nums">
+                          {featuredSignal.referenceLevels.entryZoneLow.toFixed(2)} – {featuredSignal.referenceLevels.entryZoneHigh.toFixed(2)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-terminal/90 p-3">
+                        <div className="text-[11px] text-slate-400">Stop loss</div>
+                        <div className="mt-0.5 text-sm sm:text-base font-black font-mono text-white tabular-nums">
+                          {featuredSignal.referenceLevels.stopLoss.toFixed(2)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-terminal/90 p-3">
+                        <div className="text-[11px] text-slate-400">Invalidation</div>
+                        <div className="mt-0.5 text-sm sm:text-base font-black font-mono text-white tabular-nums">
+                          {featuredSignal.referenceLevels.invalidationLevel.toFixed(2)}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-terminal/90 p-3">
+                        <div className="text-[11px] text-slate-400">TP1</div>
+                        <div className="mt-0.5 text-sm sm:text-base font-black font-mono text-white tabular-nums">
+                          {featuredSignal.referenceLevels.tp1.toFixed(2)}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono text-gold">
+                          R:R 1:{featuredSignal.referenceLevels.rr1}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-terminal/90 p-3">
+                        <div className="text-[11px] text-slate-400">TP2</div>
+                        <div className="mt-0.5 text-sm sm:text-base font-black font-mono text-white tabular-nums">
+                          {featuredSignal.referenceLevels.tp2.toFixed(2)}
+                        </div>
+                        <div className="mt-0.5 text-[11px] font-mono text-gold">
+                          R:R 1:{featuredSignal.referenceLevels.rr2}
+                        </div>
+                      </div>
+                      <div className="rounded-xl border border-white/10 bg-terminal/90 p-3">
+                        <div className="text-[11px] text-slate-400">Expires</div>
+                        <div className="mt-0.5 text-sm sm:text-base font-black font-mono text-white">
+                          {featuredSignal.referenceLevels.expiresMinutes} min after the plan
+                        </div>
+                      </div>
+                    </div>
+                    <div className="space-y-1 text-xs text-slate-400 leading-relaxed pt-1">
+                      <p>
+                        Wrong if price reaches the stop at {featuredSignal.referenceLevels.stopLoss.toFixed(2)}. Valid for {featuredSignal.referenceLevels.expiresMinutes} minutes after the plan is set.
+                      </p>
+                      <p>
+                        Reference levels from gold at {featuredSignal.referenceLevels.spotPriceAtCreation.toFixed(2)}, the price when the lean was made at {formatStageDateGmt7(featuredSignal.generatedAt).split(', ')[1]} GMT+7.
+                      </p>
+                    </div>
+                  </>
+                ) : (
+                  <div className="rounded-xl border border-white/10 bg-terminal/80 p-3 text-xs text-slate-400">
+                    Waiting for live XAUUSD spot quote to compute pre-news reference levels.
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : nextHigh ? (
         <div className="rounded-xl border border-gold/30 bg-panel p-4 text-xs space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="font-bold text-gold">
@@ -252,7 +629,7 @@ export const NewsWorkspace: React.FC<Props> = ({
             <strong>Gold (XAUUSD):</strong> {nextHigh.goldInterpretation}
           </div>
         </div>
-      )}
+      ) : null}
 
       {/* Section A: Economic Calendar with Search & Filters */}
       <div className="rounded-xl border border-borderSubtle bg-panel p-4 space-y-3">

@@ -5,6 +5,7 @@ import type {
   MacroAssessment,
   MarketDataValidationResult,
   MarketScannerPayload,
+  NewsSignalCard,
   SignalRecord,
   SystemOverviewPayload,
   Timeframe,
@@ -30,6 +31,7 @@ import { ForexFactoryService } from './forexFactoryService.js';
 import { MacroService } from './macroService.js';
 import { MarketDataVerificationService, type ReferencePriceQuote } from './marketVerificationService.js';
 import { MultiSourceNewsService, evaluateNewsBlackout } from './multiSourceNewsService.js';
+import { buildNewsSignals } from './newsSignalService.js';
 import { SessionService } from './sessionService.js';
 import { TradeJournalService } from './tradeJournalService.js';
 import { InstitutionalAiWebhookEngine } from './institutionalAiWebhook.js';
@@ -320,16 +322,28 @@ export class PlatformOrchestrator extends EventEmitter {
       this.emit('signal_update', sig);
     }
 
+    // Trigger deduplicated pre-news warning alerts when major USD events enter the 60m/10m window
+    const newsSignals = this.getNewsSignals(nowMs);
+    for (const ns of newsSignals) {
+      if (ns.impact === 'HIGH' && (ns.warningLevel === 'CRITICAL' || ns.warningLevel === 'WARNING')) {
+        void this.alertService.trigger(
+          'HIGH_IMPACT_NEWS',
+          ns.warningLevel === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
+          ns.warningLevel === 'CRITICAL'
+            ? `Pre-News Lean (${ns.leanDirection}): ${ns.title}`
+            : `Upcoming High-Impact News: ${ns.title}`,
+          ns.warningMessage,
+          { eventId: ns.eventId, leanDirection: ns.leanDirection, stage: ns.stage },
+          ns.warningLevel === 'CRITICAL' ? 10 * 60_000 : 45 * 60_000
+        );
+      }
+    }
+
     const activeSignals = this.db.getActiveSignals('XAUUSD');
     const existingActive = activeSignals.find((s) => {
-      const slDist = Math.abs(s.entryPrice - s.stopLoss);
-      const tp1Dist = Math.abs(s.tp1 - s.entryPrice);
       return (
         (s.decision === 'BUY' || s.decision === 'SELL') &&
         (s.status === 'CONFIRMED' || s.status === 'LIVE') &&
-        slDist <= 10.0 &&
-        tp1Dist >= 10.0 &&
-        tp1Dist <= 15.0 &&
         nowMs - s.createdAt < 3600 * 1000
       );
     });
@@ -348,6 +362,7 @@ export class PlatformOrchestrator extends EventEmitter {
       marketValidation: xauValidation,
       newsBlackout: xauBlackout,
       goldIntelligence,
+      upcomingEvents: upcomingUsd,
       aiReasoningConfigured: Boolean(
         this.apiRegistry.getApiKey('AI_REASONING_API_KEY') ||
           this.apiRegistry.getApiKey('OPENAI_API_KEY') ||
@@ -447,8 +462,9 @@ export class PlatformOrchestrator extends EventEmitter {
         indicators: syncedIndicators,
         newsRisk: engineNewsRisk,
         newsConditions,
-        macroBias: this.macro.classification,
-        preferences: prefs,
+      macroBias: this.macro.classification,
+      preferences: prefs,
+      upcomingEvents: upcomingUsd,
       });
       this.zodiceSummary = evalSummary.summary;
     }
@@ -461,6 +477,20 @@ export class PlatformOrchestrator extends EventEmitter {
 
   public getFilteredWaitCount(): number {
     return this.filteredWaitCount;
+  }
+
+  public getNewsSignals(now = Date.now()): NewsSignalCard[] {
+    const quotes = this.macroService.getLiveQuotes();
+    return buildNewsSignals({
+      events: this.forexFactory.getEvents(100),
+      tick: this.xauFeed.getTick(),
+      analyses: { ...this.analysis },
+      indicators: { ...this.indicators },
+      macro: this.macro,
+      dxyChangePct: quotes.DXY?.changePct ?? null,
+      us10yChangePct: quotes.US10Y?.changePct ?? null,
+      now,
+    });
   }
 
   public getOverview(): SystemOverviewPayload {
@@ -484,6 +514,7 @@ export class PlatformOrchestrator extends EventEmitter {
       goldIntelligence: this.lastGoldIntel,
       multiSourceNews: this.multiSourceNews.getLatestReport(),
       apiProviders: this.apiRegistry.getAllStatuses(),
+      newsSignals: this.getNewsSignals(),
     };
   }
 

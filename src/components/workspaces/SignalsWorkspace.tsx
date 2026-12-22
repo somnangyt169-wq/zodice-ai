@@ -271,6 +271,18 @@ export const SignalsWorkspace: React.FC<Props> = ({
                     ? dict.common.sell
                     : dict.common.wait}
               </span>
+              {(latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL') && (
+                <span className="rounded bg-white/[0.06] px-2 py-1 text-xs font-mono font-bold text-slate-100 border border-white/15">
+                  {latestSignal.entryType}
+                </span>
+              )}
+              {(latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL') &&
+                latestSignal.entryType === 'LIMIT' &&
+                latestSignal.status === 'CONFIRMED' && (
+                  <span className="rounded bg-amber-500/15 px-2 py-1 text-[11px] font-mono font-bold text-amber-200 border border-amber-400/40">
+                    WAITING FOR ENTRY
+                  </span>
+                )}
               <span className="rounded bg-terminal px-2.5 py-1 text-xs font-mono font-bold text-white border border-borderSubtle">
                 {latestSignal.symbol}
               </span>
@@ -304,6 +316,14 @@ export const SignalsWorkspace: React.FC<Props> = ({
               Confidence: <strong className="text-gold">{latestSignal.confidenceScore}/100</strong> (confluence, not win probability)
             </div>
           </div>
+
+          {(latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL') &&
+            latestSignal.entryType === 'LIMIT' &&
+            latestSignal.status === 'CONFIRMED' && (
+              <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
+                No entry yet — {latestSignal.decision.toLowerCase()} limit between ${latestSignal.entryZoneLow.toFixed(2)} and ${latestSignal.entryZoneHigh.toFixed(2)}, when price {latestSignal.decision === 'SELL' ? 'rises' : 'drops'} to it.
+              </div>
+            )}
 
           <p className="text-xs text-slate-200 leading-relaxed">{latestSignal.explanation}</p>
 
@@ -898,7 +918,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
                         : 'border-yellow-500/40 bg-yellow-500/15 text-yellow-300'
                       }`}
                   >
-                    ● {s.decision}
+                    ● {s.decision} {s.entryType === 'LIMIT' && (isBuy || isSell) ? 'LIMIT' : ''}
                   </span>
                   <span
                     className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
@@ -909,7 +929,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
                           : 'zodice-badge-wait'
                     }`}
                   >
-                    ZODICE DESK
+                    {s.status === 'CONFIRMED' && s.entryType === 'LIMIT' ? 'WAITING FOR ENTRY' : 'ZODICE DESK'}
                   </span>
                 </div>
 

@@ -361,6 +361,15 @@ export function createApp(
       status: orchestrator.forexFactory.getStatus(),
       newsRisk: orchestrator.forexFactory.getNewsRisk(),
       events: orchestrator.forexFactory.getEvents(100),
+      newsSignals: orchestrator.getNewsSignals(),
+    });
+  });
+
+  app.get('/api/news/signals', (_req, res) => {
+    res.json({
+      status: orchestrator.forexFactory.getStatus(),
+      newsRisk: orchestrator.forexFactory.getNewsRisk(),
+      newsSignals: orchestrator.getNewsSignals(),
     });
   });
 
@@ -369,6 +378,7 @@ export function createApp(
     res.json({
       status,
       events: orchestrator.forexFactory.getEvents(100),
+      newsSignals: orchestrator.getNewsSignals(),
     });
   });
 

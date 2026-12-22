@@ -1080,6 +1080,7 @@ export default function App() {
                     events={events}
                     status={newsStatus}
                     newsRisk={overview.newsRisk}
+                    newsSignals={overview.newsSignals}
                     onRefresh={loadAll}
                   />
                 )}

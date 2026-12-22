@@ -1189,6 +1189,66 @@ export interface EconomicEvent {
   isManualEntry?: boolean;
 }
 
+export type NewsSignalStageId = 'WATCHING' | 'ANALYZING' | 'LEAN_PUBLISHED' | 'RELEASE' | 'DECISION';
+
+export interface NewsSignalStage {
+  id: NewsSignalStageId;
+  label: string;
+  timestamp: number;
+  status: 'COMPLETED' | 'ACTIVE' | 'UPCOMING';
+}
+
+export interface NewsSignalFactor {
+  id: string;
+  label: string;
+  passed: boolean;
+  direction: 'BUY' | 'SELL' | 'NEUTRAL';
+  detail: string;
+}
+
+export interface NewsSignalReferenceLevels {
+  entryZoneLow: number;
+  entryZoneHigh: number;
+  stopLoss: number;
+  invalidationLevel: number;
+  tp1: number;
+  rr1: number;
+  tp2: number;
+  rr2: number;
+  expiresMinutes: number;
+  spotPriceAtCreation: number;
+}
+
+export interface NewsSignalCard {
+  id: string;
+  eventId: string;
+  title: string;
+  currency: string;
+  impact: NewsImpact;
+  timestamp: number;
+  date: string;
+  timeUtc: string;
+  timeGmt7: string;
+  previous: string | null;
+  forecast: string | null;
+  actual: string | null;
+  surprise: NewsSurprise;
+  warningLevel: 'CRITICAL' | 'WARNING' | 'WATCH' | 'POST_RELEASE';
+  warningMessage: string;
+  stage: NewsSignalStageId;
+  stages: NewsSignalStage[];
+  leanDirection: 'BUY' | 'SELL' | 'WAIT';
+  leanHeadline: string;
+  instruction: string;
+  factorsPassed: number;
+  factorsTotal: number;
+  factors: NewsSignalFactor[];
+  referenceLevels: NewsSignalReferenceLevels | null;
+  generatedAt: number;
+  source: string;
+}
+
+
 export type MacroClassification =
   | 'BULLISH GOLD'
   | 'BEARISH GOLD'
@@ -1481,6 +1541,7 @@ export interface SystemOverviewPayload {
   goldIntelligence?: GoldIntelligenceReport | null;
   multiSourceNews?: MultiSourceNewsReport | null;
   apiProviders?: ApiProviderStatus[];
+  newsSignals?: NewsSignalCard[];
 }
 
 // ==================== BTCUSDT MULTI-ASSET TYPES ====================
