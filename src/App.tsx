@@ -52,6 +52,37 @@ import { OverviewWorkspace } from './components/workspaces/OverviewWorkspace';
 import { GalaxyBackground, DEFAULT_GALAXY_SETTINGS } from './components/galaxy/GalaxyBackground';
 import { GalaxyLoader } from './components/galaxy/GalaxyLoader';
 
+const FALLBACK_PREFERENCES: UserPreferences = {
+  timezone: 'GMT+7',
+  language: 'en',
+  tradingViewXauSymbol: 'OANDA:XAUUSD',
+  maxSpreadPoints: 55,
+  minRiskReward: 1.5,
+  signalExpirationMinutes: 60,
+  telegramEnabled: false,
+  telegramBotToken: '',
+  telegramChatId: '',
+  localLlmUrl: '',
+  localLlmModel: '',
+  autoExecutionEnabled: false,
+  defaultRiskPercent: 0.5,
+  activityProfile: 'HIGH_ACTIVITY',
+  signalFrequencyMode: 'ACTIVE_SCANNING',
+  galaxy: DEFAULT_GALAXY_SETTINGS,
+  indicators: {
+    ema20: { enabled: true, period: 20 },
+    ema50: { enabled: true, period: 50 },
+    ema100: { enabled: true, period: 100 },
+    ema200: { enabled: true, period: 200 },
+    rsi14: { enabled: true, period: 14 },
+    macd: { enabled: true, fast: 12, slow: 26, signal: 9 },
+    adx: { enabled: true, period: 14 },
+    atr: { enabled: true, period: 14 },
+    bollinger: { enabled: true, period: 20, stdDev: 2 },
+    vwap: { enabled: true },
+  },
+};
+
 const MarketScannerWorkspace = lazy(() =>
   import('./components/workspaces/MarketScannerWorkspace').then((m) => ({
     default: m.MarketScannerWorkspace,
@@ -1044,12 +1075,12 @@ export default function App() {
                 {(activeTab === 'desk-chart' || activeTab === 'mtf-analysis') && (
                   <ChartAnalyzerWorkspace overview={overview} candlesByTf={candlesByTf} deskMode />
                 )}
-                {activeTab === 'indicators' && preferences && (
+                {activeTab === 'indicators' && (
                   <IndicatorsWorkspace
                     overview={overview}
-                    config={preferences.indicators}
+                    config={(preferences ?? FALLBACK_PREFERENCES).indicators}
                     onConfigSaved={(cfg) =>
-                      setPreferences((p) => (p ? { ...p, indicators: cfg } : p))
+                      setPreferences((p) => ({ ...(p ?? FALLBACK_PREFERENCES), indicators: cfg }))
                     }
                   />
                 )}
@@ -1102,8 +1133,11 @@ export default function App() {
                   <ResearchCenterWorkspace items={researchItems} onReload={loadAll} />
                 )}
                 {activeTab === 'api-management' && <ApiManagementWorkspace />}
-                {activeTab === 'settings' && preferences && (
-                  <SettingsWorkspace preferences={preferences} onSaved={setPreferences} />
+                {activeTab === 'settings' && (
+                  <SettingsWorkspace
+                    preferences={preferences ?? FALLBACK_PREFERENCES}
+                    onSaved={setPreferences}
+                  />
                 )}
                 </Suspense>
               </div>

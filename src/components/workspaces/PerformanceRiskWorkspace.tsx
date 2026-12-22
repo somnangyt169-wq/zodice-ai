@@ -56,6 +56,8 @@ export const PerformanceRiskWorkspace: React.FC<Props> = ({
     try {
       const res = await api.runBacktest({ symbol: activeMarket });
       setBacktest(res);
+    } catch (err) {
+      console.warn('Backtest request failed:', err instanceof Error ? err.message : err);
     } finally {
       setRunningBt(false);
     }

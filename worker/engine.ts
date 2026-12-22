@@ -146,6 +146,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastNews429At = 0;
   private newsRefreshPromise: Promise<ForexFactoryStatus> | null = null;
   private lastCandleHydrateAt = 0;
+  private lastCandlePersistAt = 0;
   private lastMacroFetchAt = 0;
   private lastAnalysisAt = 0;
   private lastSuccessfulAnalysisAt: number | null = null;
@@ -247,18 +248,18 @@ export class ZodiceEngine extends DurableObject<Env> {
       const [prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
         await Promise.all([
           this.d1.getPreferences(),
-          this.d1.getSignals(250, 'XAUUSD', true),
+          this.d1.getSignals(100, 'XAUUSD', true),
           this.d1.getEconomicEvents(100),
           this.d1.getTrades(undefined, 'XAUUSD'),
           this.d1.getAlerts(100),
           this.d1.getResearchItems(100),
           this.d1.getLearningOutcomes(100),
           this.d1.getLogs(50),
-          this.d1.getCachedCandles('H4', 250),
-          this.d1.getCachedCandles('H1', 250),
-          this.d1.getCachedCandles('M30', 250),
-          this.d1.getCachedCandles('M15', 250),
-          this.d1.getCachedCandles('M5', 250),
+          this.d1.getCachedCandles('H4', 150),
+          this.d1.getCachedCandles('H1', 150),
+          this.d1.getCachedCandles('M30', 150),
+          this.d1.getCachedCandles('M15', 150),
+          this.d1.getCachedCandles('M5', 150),
           this.d1.getLatestMacro(),
         ]);
 
@@ -459,15 +460,21 @@ export class ZodiceEngine extends DurableObject<Env> {
       };
 
       let updated = false;
+      const shouldPersist = Date.now() - this.lastCandlePersistAt >= 10 * 60_000;
       for (const tf of ACTIVE_FIVE_TFS) {
         const bars = next[tf];
         if (bars && bars.length >= 25) {
           this.candles[tf] = bars;
           this.tvStatus.lastCandleTime[tf] = bars[bars.length - 1].time * 1000;
-          this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf]));
+          if (shouldPersist) {
+            this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf], 15));
+          }
           this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
           updated = true;
         }
+      }
+      if (updated && shouldPersist) {
+        this.lastCandlePersistAt = Date.now();
       }
       if (updated) {
         this.apiRegistry.markSuccess('tv_market', 180, 'REALTIME');
@@ -1039,9 +1046,12 @@ export class ZodiceEngine extends DurableObject<Env> {
       await this.refreshNews(false);
       await this.refreshMacroAndProviders(false);
       this.runAnalysisCycle(false);
-      for (const tf of ACTIVE_FIVE_TFS) {
-        if (this.candles[tf].length > 0) {
-          this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf]));
+      if (now - this.lastCandlePersistAt >= 10 * 60_000) {
+        this.lastCandlePersistAt = now;
+        for (const tf of ACTIVE_FIVE_TFS) {
+          if (this.candles[tf].length > 0) {
+            this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf], 10));
+          }
         }
       }
     }

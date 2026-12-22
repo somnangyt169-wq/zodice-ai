@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { PerformanceEngine } from '../server/engines/performanceEngine.js';
+import { ZodiceChatService } from '../server/engines/zodiceChatService.js';
 import type {
   EconomicEvent,
   MarketSymbol,
@@ -8,7 +9,7 @@ import type {
   TradeStats,
   UserPreferences,
 } from '../shared/types.js';
-import { WorkerD1Database } from './db.js';
+import { isD1QuotaCooldownActive, isD1QuotaError, WORKER_DEFAULT_PREFERENCES, WorkerD1Database } from './db.js';
 import type { Env } from './types.js';
 
 export { ZodiceEngine } from './engine.js';
@@ -224,6 +225,55 @@ export default {
         });
       }
 
+      if (pathname === '/api/ai/chat' && request.method === 'POST') {
+        const body = (await request.json()) as { question?: string };
+        const question = String(body.question || '').trim();
+        if (!question) {
+          return jsonResponse({ error: 'Question is required' }, 400);
+        }
+        const [ovRes, prefs] = await Promise.all([
+          getEngineStub(env).fetch('https://zodice-engine/internal/overview'),
+          d1.getPreferences(),
+        ]);
+        const ov = (await ovRes.json()) as {
+          tick: unknown;
+          tvStatus: unknown;
+          analysis: unknown;
+          indicators: unknown;
+          latestSignal: unknown;
+          zodiceSummary: unknown;
+          macro: unknown;
+          newsRisk?: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' | 'UNKNOWN';
+          upcomingEvents?: EconomicEvent[];
+        };
+        const chatService = new ZodiceChatService();
+        const result = await chatService.answerQuestion(
+          question,
+          {
+            tick: ov.tick as never,
+            tvStatus: ov.tvStatus as never,
+            analyses: ov.analysis as never,
+            indicators: ov.indicators as never,
+            latestSignal: ov.latestSignal as never,
+            zodiceSummary: ov.zodiceSummary as never,
+            macro: ov.macro as never,
+            events: ov.upcomingEvents ?? [],
+            newsRisk: ov.newsRisk === 'UNKNOWN' || !ov.newsRisk ? 'LOW' : ov.newsRisk,
+          },
+          prefs
+        );
+        return jsonResponse(result);
+      }
+
+      if (pathname === '/api/ai/screenshot' && request.method === 'POST') {
+        const body = (await request.json()) as { imageBase64?: string; fileName?: string };
+        if (!body.imageBase64) {
+          return jsonResponse({ error: 'imageBase64 is required' }, 400);
+        }
+        const chatService = new ZodiceChatService();
+        return jsonResponse(chatService.analyzeScreenshot(body.imageBase64, body.fileName));
+      }
+
       if (pathname === '/api/scanner') {
         return forwardToEngine(env, '/internal/scanner');
       }
@@ -300,7 +350,7 @@ export default {
 
       if (pathname === '/api/reports/daily') {
         const prefs = await d1.getPreferences();
-        const signals = await d1.getSignals(500, 'XAUUSD');
+        const signals = await d1.getSignals(200, 'XAUUSD');
         const date = searchParams.get('date') || undefined;
         const tz = (searchParams.get('tz') as 'UTC' | 'GMT+7' | null) || prefs.timezone;
         const direction = (searchParams.get('direction') as 'ALL' | 'BUY' | 'SELL' | null) || 'ALL';
@@ -311,7 +361,7 @@ export default {
 
       if (pathname === '/api/reports/weekly') {
         const prefs = await d1.getPreferences();
-        const signals = await d1.getSignals(500, 'XAUUSD');
+        const signals = await d1.getSignals(200, 'XAUUSD');
         const tz = (searchParams.get('tz') as 'UTC' | 'GMT+7' | null) || prefs.timezone;
         const direction = (searchParams.get('direction') as 'ALL' | 'BUY' | 'SELL' | null) || 'ALL';
         const outcome = (searchParams.get('outcome') as 'ALL' | 'WIN' | 'LOSS' | 'BREAKEVEN' | null) || 'ALL';
@@ -326,12 +376,12 @@ export default {
       }
 
       if (pathname === '/api/review') {
-        const signals = await d1.getSignals(500, 'XAUUSD');
+        const signals = await d1.getSignals(200, 'XAUUSD');
         return jsonResponse(perfEngine.computeTradeReview(signals));
       }
 
       if (pathname === '/api/performance/timeframes') {
-        const signals = await d1.getSignals(500, 'XAUUSD');
+        const signals = await d1.getSignals(200, 'XAUUSD');
         return jsonResponse(perfEngine.computeTimeframePerformance(signals, 'XAUUSD'));
       }
 
@@ -494,9 +544,14 @@ export default {
       }
 
       if (pathname === '/api/settings' && request.method === 'GET') {
+        const [preferences, logs] = await Promise.all([
+          d1.getPreferences(),
+          d1.getLogs(50),
+        ]);
         return jsonResponse({
-          preferences: await d1.getPreferences(),
-          logs: await d1.getLogs(50),
+          preferences: preferences ?? WORKER_DEFAULT_PREFERENCES,
+          logs,
+          storageDegraded: isD1QuotaCooldownActive(),
         });
       }
       if (pathname === '/api/settings' && request.method === 'PUT') {
@@ -507,7 +562,6 @@ export default {
           ...body,
           language: body.language === 'km' ? 'km' : body.language === 'en' ? 'en' : current.language ?? 'en',
         };
-        await d1.savePreferences(updated);
         return forwardToEngine(env, '/internal/settings', {
           method: 'PUT',
           body: JSON.stringify(updated),
@@ -518,7 +572,6 @@ export default {
         const current = await d1.getPreferences();
         const ackAt = Date.now();
         const updated: UserPreferences = { ...current, riskReviewAcknowledgedAt: ackAt };
-        await d1.savePreferences(updated);
         await forwardToEngine(env, '/internal/settings', {
           method: 'PUT',
           body: JSON.stringify(updated),
@@ -526,8 +579,47 @@ export default {
         return jsonResponse({ ok: true, riskReviewAcknowledgedAt: ackAt, preferences: updated });
       }
 
+      if (pathname === '/api/backup' && request.method === 'POST') {
+        const [preferences, signals, trades, alerts, research] = await Promise.all([
+          d1.getPreferences(),
+          d1.getSignals(200, 'XAUUSD'),
+          d1.getTrades(undefined, 'XAUUSD'),
+          d1.getAlerts(100),
+          d1.getResearchItems(100),
+        ]);
+        const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+        return jsonResponse({
+          ok: true,
+          filePath: `cloudflare-d1-snapshot-${stamp}.json`,
+          counts: {
+            signals: signals.length,
+            trades: trades.length,
+            alerts: alerts.length,
+            research: research.length,
+          },
+          snapshot: { preferences, signals, trades, alerts, research },
+        });
+      }
+
+      if (pathname === '/api/restore' && request.method === 'POST') {
+        return jsonResponse(
+          {
+            ok: false,
+            error: 'Direct file-path restore is only available on local Node.js deployments; Cloudflare uses D1 backups.',
+          },
+          400
+        );
+      }
+
       return jsonResponse({ error: `Route not found: ${pathname}` }, 404);
     } catch (err) {
+      if (isD1QuotaError(err)) {
+        return jsonResponse({
+          ok: false,
+          storageDegraded: true,
+          error: 'D1 free tier daily row limit reached; serving temporary fallback until midnight UTC.',
+        });
+      }
       return jsonResponse(
         { error: err instanceof Error ? err.message : 'Internal Worker Error' },
         500

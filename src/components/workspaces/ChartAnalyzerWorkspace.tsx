@@ -55,9 +55,13 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
     if (!file) return;
     const reader = new FileReader();
     reader.onload = async () => {
-      const base64 = String(reader.result || '');
-      const res = await api.analyzeScreenshot(base64, file.name);
-      setScreenshotRes(res);
+      try {
+        const base64 = String(reader.result || '');
+        const res = await api.analyzeScreenshot(base64, file.name);
+        setScreenshotRes(res);
+      } catch (err) {
+        console.warn('Screenshot analysis failed:', err instanceof Error ? err.message : err);
+      }
     };
     reader.readAsDataURL(file);
   };

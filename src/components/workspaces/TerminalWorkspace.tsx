@@ -21,6 +21,8 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
     setSaving(true);
     try {
       await api.saveSettings({ tradingViewXauSymbol: tvSymbol.trim() || 'OANDA:XAUUSD' });
+    } catch (err) {
+      console.warn('Update TradingView symbol failed:', err instanceof Error ? err.message : err);
     } finally {
       setSaving(false);
     }
@@ -31,6 +33,8 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
     try {
       await api.loadHistoricalReplay();
       window.location.reload();
+    } catch (err) {
+      console.warn('Load replay failed:', err instanceof Error ? err.message : err);
     } finally {
       setReplaying(false);
     }

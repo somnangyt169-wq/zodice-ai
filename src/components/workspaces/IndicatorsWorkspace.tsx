@@ -31,6 +31,8 @@ export const IndicatorsWorkspace: React.FC<Props> = ({
     try {
       const res = await api.saveSettings({ indicators: localCfg });
       onConfigSaved(res.preferences.indicators);
+    } catch (err) {
+      console.warn('Save indicator settings failed:', err instanceof Error ? err.message : err);
     } finally {
       setSaving(false);
     }

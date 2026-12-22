@@ -265,20 +265,30 @@ export const SettingsWorkspace: React.FC<{
       const res = await api.saveSettings({ ...form, language });
       onSaved(res.preferences);
       setSavedMsg(dict.settings.savedNotice);
+    } catch (err) {
+      setSavedMsg(err instanceof Error ? err.message : 'Unable to save settings right now.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleAcknowledgeLock = async () => {
-    const res = await api.acknowledgeRiskReview('Confirmed via Settings Risk Controls');
-    onSaved(res.preferences);
-    setSavedMsg(dict.risk.reviewAcknowledged);
+    try {
+      const res = await api.acknowledgeRiskReview('Confirmed via Settings Risk Controls');
+      onSaved(res.preferences);
+      setSavedMsg(dict.risk.reviewAcknowledged);
+    } catch (err) {
+      setSavedMsg(err instanceof Error ? err.message : 'Unable to acknowledge risk review right now.');
+    }
   };
 
   const handleBackup = async () => {
-    const res = await api.createBackup();
-    setBackupMsg(`Backup created: ${res.filePath}`);
+    try {
+      const res = await api.createBackup();
+      setBackupMsg(`Backup created: ${res.filePath}`);
+    } catch (err) {
+      setBackupMsg(err instanceof Error ? err.message : 'Unable to create backup right now.');
+    }
   };
 
   return (

@@ -100,6 +100,8 @@ export const NewsWorkspace: React.FC<Props> = ({
         setFetchedSignals(res.newsSignals);
       }
       onRefresh();
+    } catch (err) {
+      console.warn('Refresh news failed:', err instanceof Error ? err.message : err);
     } finally {
       setRefreshing(false);
     }

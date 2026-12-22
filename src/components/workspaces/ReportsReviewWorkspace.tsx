@@ -35,6 +35,7 @@ export const ReportsReviewWorkspace: React.FC<Props> = ({ initialMode, timezone 
   const [review, setReview] = useState<TradeReviewReport | null>(null);
   const [selectedDay, setSelectedDay] = useState<WeeklyDayBucket | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     setMode(initialMode);
@@ -42,6 +43,7 @@ export const ReportsReviewWorkspace: React.FC<Props> = ({ initialMode, timezone 
 
   const loadReports = useCallback(async () => {
     setLoading(true);
+    setLoadError(null);
     try {
       const [d, w, r] = await Promise.all([
         api.getDailyReport({ tz: timezone, symbol: symbolFilter, direction: dirFilter }),
@@ -59,6 +61,8 @@ export const ReportsReviewWorkspace: React.FC<Props> = ({ initialMode, timezone 
       setSelectedDay((prev) =>
         prev ? w.days.find((day) => day.date === prev.date) ?? w.days[0] : w.days.find((day) => day.totalCompleted > 0) ?? w.days[0]
       );
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : 'Unable to load reports right now.');
     } finally {
       setLoading(false);
     }
@@ -70,6 +74,11 @@ export const ReportsReviewWorkspace: React.FC<Props> = ({ initialMode, timezone 
 
   return (
     <div className="space-y-4">
+      {loadError && (
+        <div className="zodice-card border border-amber-400/35 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+          {loadError}
+        </div>
+      )}
       {/* Header & Filters */}
       <div className="zodice-card flex flex-wrap items-center justify-between gap-3 p-4">
         <div className="flex flex-wrap items-center gap-2">

@@ -29,6 +29,8 @@ export const StrategyCenterWorkspace: React.FC<Props> = ({ activeMarket }) => {
       const res = await api.getStrategies(market);
       setRouter(res.router);
       setPerf(res.strategyPerformance);
+    } catch (err) {
+      console.warn('Load strategies failed:', err instanceof Error ? err.message : err);
     } finally {
       setLoading(false);
     }
