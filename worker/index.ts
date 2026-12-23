@@ -17,7 +17,7 @@ export { ZodiceEngine } from './engine.js';
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Zodice-Signature, x-zodice-signature',
 };
 
 function jsonResponse(data: unknown, status = 200): Response {
@@ -205,6 +205,20 @@ export default {
 
       if (pathname === '/api/signals/clear' && request.method === 'POST') {
         return forwardToEngine(env, '/internal/signals/clear', { method: 'POST' });
+      }
+
+      if (pathname === '/api/signals/webhook/status' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/signals/webhook/status');
+      }
+
+      if (pathname === '/api/signals/webhook' && request.method === 'POST') {
+        const body = await request.text();
+        const sig = request.headers.get('x-zodice-signature') || '';
+        return forwardToEngine(env, '/internal/signals/webhook', {
+          method: 'POST',
+          headers: sig ? { 'x-zodice-signature': sig } : undefined,
+          body,
+        });
       }
 
       if (pathname === '/api/signals/institutional-json' && request.method === 'GET') {

@@ -35,6 +35,7 @@ import { buildNewsSignals } from './newsSignalService.js';
 import { SessionService } from './sessionService.js';
 import { TradeJournalService } from './tradeJournalService.js';
 import { InstitutionalAiWebhookEngine } from './institutionalAiWebhook.js';
+import { CloudflareSignalWebhookService } from './cloudflareSignalWebhook.js';
 
 export class PlatformOrchestrator extends EventEmitter {
   public readonly xauFeed: TradingViewMarketService;
@@ -55,6 +56,7 @@ export class PlatformOrchestrator extends EventEmitter {
   public readonly multiSourceNews: MultiSourceNewsService;
   public readonly goldIntelEngine: GoldIntelligenceEngine;
   public readonly institutionalAi: InstitutionalAiWebhookEngine;
+  public readonly cloudflareWebhook: CloudflareSignalWebhookService;
   private readonly lossReplayEngine: LossAnalysisEngine;
 
   private lastXauRef: ReferencePriceQuote | null = null;
@@ -115,6 +117,7 @@ export class PlatformOrchestrator extends EventEmitter {
     this.multiSourceNews = new MultiSourceNewsService(this.apiRegistry);
     this.goldIntelEngine = new GoldIntelligenceEngine();
     this.institutionalAi = new InstitutionalAiWebhookEngine();
+    this.cloudflareWebhook = new CloudflareSignalWebhookService();
     this.lossReplayEngine = new LossAnalysisEngine();
 
     const posture = db.getEnginePosture();
@@ -186,6 +189,7 @@ export class PlatformOrchestrator extends EventEmitter {
   } {
     this.awaitingFreshFeed = true;
     this.alertService.resetCache();
+    this.cloudflareWebhook.resetCache();
     const { resetAt, purged } = this.db.purgeTradingState();
     this.lastResetAt = resetAt;
 
@@ -228,6 +232,7 @@ export class PlatformOrchestrator extends EventEmitter {
 
   public clearSignalsAndHistory(): SystemOverviewPayload {
     this.alertService.resetCache();
+    this.cloudflareWebhook.resetCache();
     this.db.clearSignalsAndHistory();
     this.latestSignal = null;
     this.filteredWaitCount = 0;
@@ -250,6 +255,94 @@ export class PlatformOrchestrator extends EventEmitter {
     const overview = this.getOverview();
     this.emit('overview', overview);
     return overview;
+  }
+
+  public syncWebhookSignal(signal: SignalRecord): {
+    ok: true;
+    synced: boolean;
+    skipped?: boolean;
+    reason?: string;
+    id: string;
+    status: SignalRecord['status'];
+  } {
+    const terminalStatuses = new Set<SignalRecord['status']>([
+      'TP1 HIT',
+      'TP2 HIT',
+      'TP3 HIT',
+      'STOP LOSS HIT',
+      'EXPIRED',
+      'CANCELLED',
+    ]);
+    const existing = this.db.getSignals(250, 'XAUUSD', false).find((s) => s.id === signal.id);
+    if (existing && terminalStatuses.has(existing.status)) {
+      return {
+        ok: true,
+        synced: false,
+        skipped: true,
+        reason: 'Terminal status preserved',
+        id: existing.id,
+        status: existing.status,
+      };
+    }
+    const now = Date.now();
+    const num = (v: unknown, fallback: number): number =>
+      typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+    const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
+    const normalized: SignalRecord = {
+      ...signal,
+      id: signal.id.trim(),
+      symbol: 'XAUUSD',
+      decision: signal.decision,
+      status: signal.status,
+      livePrice: num(signal.livePrice, signal.entryPrice),
+      createdAt: num(signal.createdAt, now),
+      updatedAt: num(signal.updatedAt, now),
+      expiresAt: num(signal.expiresAt, now + 3600_000),
+      entryType: signal.entryType === 'MARKET' ? 'MARKET' : 'LIMIT',
+      entryZoneLow: num(signal.entryZoneLow, signal.entryPrice),
+      entryZoneHigh: num(signal.entryZoneHigh, signal.entryPrice),
+      entryPrice: signal.entryPrice,
+      stopLoss: signal.stopLoss,
+      tp1: signal.tp1,
+      tp2: num(signal.tp2, signal.tp1),
+      tp3: num(signal.tp3, 0),
+      riskUnits: num(signal.riskUnits, Math.abs(signal.entryPrice - signal.stopLoss)),
+      reward1Units: num(signal.reward1Units, Math.abs(signal.tp1 - signal.entryPrice)),
+      reward2Units: num(signal.reward2Units, Math.abs(num(signal.tp2, signal.tp1) - signal.entryPrice)),
+      reward3Units: num(signal.reward3Units, 0),
+      rr1: num(signal.rr1, 0),
+      rr2: num(signal.rr2, 0),
+      rr3: num(signal.rr3, 0),
+      invalidationLevel: num(signal.invalidationLevel, signal.stopLoss),
+      invalidationReason: signal.invalidationReason ?? null,
+      confidenceScore: num(signal.confidenceScore, 0),
+      evidenceScore: num(signal.evidenceScore, num(signal.confidenceScore, 0)),
+      missingConfirmations: Array.isArray(signal.missingConfirmations) ? signal.missingConfirmations : [],
+      conflictingFactors: Array.isArray(signal.conflictingFactors) ? signal.conflictingFactors : [],
+      dataQuality: signal.dataQuality ?? 'LIVE',
+      riskWarnings: Array.isArray(signal.riskWarnings) ? signal.riskWarnings : [],
+      h1Summary: str(signal.h1Summary),
+      m30Summary: str(signal.m30Summary),
+      m15Summary: str(signal.m15Summary),
+      m5Summary: str(signal.m5Summary),
+      newsConditions: str(signal.newsConditions),
+      macroBias: signal.macroBias ?? 'NEUTRAL',
+      spreadAtCreation: num(signal.spreadAtCreation, 0),
+      spreadValid: Boolean(signal.spreadValid ?? true),
+      explanation: str(signal.explanation),
+    };
+    this.db.saveSignal(normalized);
+    if (normalized.status === 'CONFIRMED' || normalized.status === 'LIVE') {
+      this.latestSignal = normalized;
+    }
+    this.emit('signal_update', normalized);
+    this.emit('overview', this.getOverview());
+    return {
+      ok: true,
+      synced: true,
+      id: normalized.id,
+      status: normalized.status,
+    };
   }
 
   public start(): void {
@@ -321,6 +414,13 @@ export class PlatformOrchestrator extends EventEmitter {
       this.emit('tick', tick);
       const updated = this.zodiceEngine.updateActiveSignals(tick);
       for (const sig of updated) {
+        if (
+          sig.symbol === 'XAUUSD' &&
+          sig.status === 'CONFIRMED' &&
+          (sig.decision === 'BUY' || sig.decision === 'SELL')
+        ) {
+          void this.cloudflareWebhook.pushConfirmedSignal(sig);
+        }
         this.learningEngine.recordFromSignalStatus(sig);
         this.emit('signal_update', sig);
         void this.alertService.trigger(
@@ -556,24 +656,15 @@ export class PlatformOrchestrator extends EventEmitter {
     // Lock active BUY/SELL signal while fresh (< 1h) and before TP1 HIT
     if (existingActive) {
       this.latestSignal = existingActive;
+      if (existingActive.symbol === 'XAUUSD' && existingActive.status === 'CONFIRMED') {
+        void this.cloudflareWebhook.pushConfirmedSignal(existingActive);
+      }
     } else {
       const candidate = evaluation.signal;
 
-      // STRICT LEDGER FILTERING: Check full institutional OB+FVG/IFVG qualification
-      const hasConfirmedObFvg =
-        candidate.limitValidation?.obValidation === 'PASS' &&
-        candidate.limitValidation?.fvgValidation === 'PASS' &&
-        candidate.limitValidation?.obFvgOverlap === 'PASS';
-      const slDist = Math.abs(candidate.entryPrice - candidate.stopLoss);
-      const tp1Dist = Math.abs(candidate.tp1 - candidate.entryPrice);
       const isBuyOrSell = candidate.decision === 'BUY' || candidate.decision === 'SELL';
-      const isActionableTrade =
-        isBuyOrSell &&
-        candidate.confidenceScore >= 75 &&
-        hasConfirmedObFvg &&
-        slDist <= 10.0 &&
-        tp1Dist >= 10.0 &&
-        tp1Dist <= 15.0;
+      const isConfirmedXau =
+        candidate.symbol === 'XAUUSD' && candidate.status === 'CONFIRMED' && isBuyOrSell;
 
       const isDuplicateRecent = allXauSignals.some(
         (s) =>
@@ -584,11 +675,13 @@ export class PlatformOrchestrator extends EventEmitter {
 
       if (isDuplicateRecent) {
         this.latestSignal = candidate;
-      } else if (isActionableTrade) {
-        // Persist to database immediately before exposing on UI or WebSocket
+      } else if (isConfirmedXau) {
+        // Persist, broadcast, and immediately push any CONFIRMED XAUUSD signal to Cloudflare webhook,
+        // bypassing any subsequent engine disagreement or post-evaluation gating checks.
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         this.emit('signal_update', candidate);
+        void this.cloudflareWebhook.pushConfirmedSignal(candidate);
 
         void this.alertService.trigger(
           candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
@@ -599,7 +692,7 @@ export class PlatformOrchestrator extends EventEmitter {
           300000
         );
       } else if (isBuyOrSell) {
-        // Ensure any BUY/SELL signal rendered on screen is persisted in DB first
+        // Ensure any non-CONFIRMED BUY/SELL signal rendered on screen is persisted in DB first
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         this.emit('signal_update', candidate);

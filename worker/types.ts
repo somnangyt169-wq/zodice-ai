@@ -18,4 +18,6 @@ export interface Env {
   ANTHROPIC_MODEL?: string;
   TELEGRAM_BOT_TOKEN?: string;
   TELEGRAM_CHAT_ID?: string;
+  CLOUDFLARE_SIGNAL_WEBHOOK_URL?: string;
+  CLOUDFLARE_WEBHOOK_SECRET?: string;
 }

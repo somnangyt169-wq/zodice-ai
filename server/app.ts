@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
-import type { MarketSymbol, Timeframe, TradeSource, UserPreferences } from '../shared/types.js';
+import type { MarketSymbol, SignalRecord, SignalStatus, Timeframe, TradeSource, UserPreferences } from '../shared/types.js';
 import type { PlatformOrchestrator } from './services/orchestrator.js';
 import { routeStrategies } from './engines/strategyRouter.js';
 import { formatInstitutionalJson } from './engines/institutionalJsonFormatter.js';
@@ -242,6 +242,59 @@ export function createApp(
   app.post('/api/signals/clear', (_req, res) => {
     const overview = orchestrator.clearSignalsAndHistory();
     res.json({ ok: true, clearedAt: Date.now(), overview });
+  });
+
+  app.get('/api/signals/webhook/status', (_req, res) => {
+    res.json(orchestrator.cloudflareWebhook.getStatus());
+  });
+
+  app.post('/api/signals/webhook', (req, res) => {
+    const sigHeader = req.header('X-Zodice-Signature') || req.header('x-zodice-signature');
+    const rawBody =
+      (req as express.Request & { rawBody?: string }).rawBody ?? JSON.stringify(req.body ?? {});
+    if (!orchestrator.cloudflareWebhook.verifyInboundSignature(rawBody, sigHeader)) {
+      res.status(401).json({ error: 'Invalid webhook signature' });
+      return;
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const candidate = (body.signal && typeof body.signal === 'object' ? body.signal : body) as Partial<SignalRecord>;
+    const validStatuses = new Set<SignalStatus>([
+      'ANALYZING',
+      'WATCHING',
+      'CONFIRMED',
+      'LIVE',
+      'TP1 HIT',
+      'TP2 HIT',
+      'TP3 HIT',
+      'STOP LOSS HIT',
+      'EXPIRED',
+      'CANCELLED',
+    ]);
+
+    if (
+      typeof candidate.id !== 'string' ||
+      candidate.id.trim().length === 0 ||
+      candidate.symbol !== 'XAUUSD' ||
+      (candidate.decision !== 'BUY' && candidate.decision !== 'SELL') ||
+      typeof candidate.status !== 'string' ||
+      !validStatuses.has(candidate.status as SignalStatus) ||
+      typeof candidate.entryPrice !== 'number' ||
+      !Number.isFinite(candidate.entryPrice) ||
+      typeof candidate.stopLoss !== 'number' ||
+      !Number.isFinite(candidate.stopLoss) ||
+      typeof candidate.tp1 !== 'number' ||
+      !Number.isFinite(candidate.tp1)
+    ) {
+      res.status(400).json({ error: 'Invalid XAUUSD signal webhook payload' });
+      return;
+    }
+
+    const result = orchestrator.syncWebhookSignal(candidate as SignalRecord);
+    res.json({
+      ...result,
+      bypassDisagreementChecks: true,
+    });
   });
 
   app.get('/api/scanner', (_req, res) => {

@@ -153,6 +153,12 @@ export class ZodiceEngine extends DurableObject<Env> {
   private filteredWaitCount = 0;
   private lastAiAnalysisAt: number | null = null;
   private lastWebhookCallbackAt: number | null = null;
+  private readonly pushedSignalWebhookIds = new Set<string>();
+  private signalWebhookPushCount = 0;
+  private lastSignalWebhookPushAt: number | null = null;
+  private lastSignalWebhookId: string | null = null;
+  private lastSignalWebhookHttpStatus: number | null = null;
+  private lastSignalWebhookError: string | null = null;
   private latestAiAnalysis: {
     provider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
     model: string;
@@ -1004,8 +1010,10 @@ export class ZodiceEngine extends DurableObject<Env> {
     }
 
     const candidate = evaluation.signal;
-    const isActionable = candidate.decision === 'BUY' || candidate.decision === 'SELL';
-    if (isActionable) {
+    const isBuyOrSell = candidate.decision === 'BUY' || candidate.decision === 'SELL';
+    const isConfirmedXau =
+      candidate.symbol === 'XAUUSD' && candidate.status === 'CONFIRMED' && isBuyOrSell;
+    if (isBuyOrSell) {
       // Strict deduplication: never save duplicate direction+entry setups within 60 minutes (within $2.00)
       const isDuplicateRecent = this.signals.some(
         (s) =>
@@ -1013,7 +1021,14 @@ export class ZodiceEngine extends DurableObject<Env> {
           nowMs - s.createdAt < 3600_000 &&
           Math.abs(s.entryPrice - candidate.entryPrice) <= 2.0
       );
-      if (!hasActiveTradePlan && !isDuplicateRecent) {
+      if (isConfirmedXau && !hasActiveTradePlan && !isDuplicateRecent) {
+        // Persist, broadcast, and forward immediately bypassing any subsequent engine disagreement checks
+        this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
+        this.latestSignal = candidate;
+        this.ctx.waitUntil(this.d1.saveSignal(candidate));
+        this.ctx.waitUntil(this.forwardConfirmedSignalIfExternal(candidate));
+        this.broadcast('signal_update', candidate);
+      } else if (!hasActiveTradePlan && !isDuplicateRecent) {
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
@@ -1393,9 +1408,140 @@ export class ZodiceEngine extends DurableObject<Env> {
           },
         };
       }
+      this.pushedSignalWebhookIds.clear();
       const overview = this.buildOverview();
       this.broadcast('overview', overview);
       return Response.json({ ok: true, clearedAt: Date.now(), overview });
+    }
+    if (url.pathname === '/internal/signals/webhook/status' && request.method === 'GET') {
+      return Response.json(this.getSignalWebhookStatus());
+    }
+    if (url.pathname === '/internal/signals/webhook' && request.method === 'POST') {
+      const rawBody = await request.text();
+      const signature = request.headers.get('x-zodice-signature') || '';
+      const valid = await this.verifySignalWebhookHmac(rawBody, signature);
+      if (!valid) {
+        return Response.json({ error: 'Invalid webhook signature' }, { status: 401 });
+      }
+      let parsed: Record<string, unknown>;
+      try {
+        parsed = JSON.parse(rawBody) as Record<string, unknown>;
+      } catch {
+        return Response.json({ error: 'Invalid JSON payload' }, { status: 400 });
+      }
+      const candidate = (parsed.signal && typeof parsed.signal === 'object' ? parsed.signal : parsed) as Partial<SignalRecord>;
+      const validStatuses = new Set([
+        'ANALYZING',
+        'WATCHING',
+        'CONFIRMED',
+        'LIVE',
+        'TP1 HIT',
+        'TP2 HIT',
+        'TP3 HIT',
+        'STOP LOSS HIT',
+        'EXPIRED',
+        'CANCELLED',
+      ]);
+      if (
+        typeof candidate.id !== 'string' ||
+        candidate.id.trim().length === 0 ||
+        candidate.symbol !== 'XAUUSD' ||
+        (candidate.decision !== 'BUY' && candidate.decision !== 'SELL') ||
+        typeof candidate.status !== 'string' ||
+        !validStatuses.has(candidate.status) ||
+        typeof candidate.entryPrice !== 'number' ||
+        !Number.isFinite(candidate.entryPrice) ||
+        typeof candidate.stopLoss !== 'number' ||
+        !Number.isFinite(candidate.stopLoss) ||
+        typeof candidate.tp1 !== 'number' ||
+        !Number.isFinite(candidate.tp1)
+      ) {
+        return Response.json({ error: 'Invalid XAUUSD signal webhook payload' }, { status: 400 });
+      }
+      const terminalStatuses = new Set([
+        'TP1 HIT',
+        'TP2 HIT',
+        'TP3 HIT',
+        'STOP LOSS HIT',
+        'EXPIRED',
+        'CANCELLED',
+      ]);
+      const existing = this.signals.find((s) => s.id === candidate.id);
+      if (existing && terminalStatuses.has(existing.status)) {
+        return Response.json({
+          ok: true,
+          synced: false,
+          skipped: true,
+          reason: 'Terminal status preserved',
+          id: existing.id,
+          status: existing.status,
+          bypassDisagreementChecks: true,
+        });
+      }
+      const now = Date.now();
+      const num = (v: unknown, fallback: number): number =>
+        typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+      const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
+      const raw = candidate as SignalRecord;
+      const sig: SignalRecord = {
+        ...raw,
+        id: raw.id.trim(),
+        symbol: 'XAUUSD',
+        decision: raw.decision,
+        status: raw.status,
+        livePrice: num(raw.livePrice, raw.entryPrice),
+        createdAt: num(raw.createdAt, now),
+        updatedAt: num(raw.updatedAt, now),
+        expiresAt: num(raw.expiresAt, now + 3600_000),
+        entryType: raw.entryType === 'MARKET' ? 'MARKET' : 'LIMIT',
+        entryZoneLow: num(raw.entryZoneLow, raw.entryPrice),
+        entryZoneHigh: num(raw.entryZoneHigh, raw.entryPrice),
+        entryPrice: raw.entryPrice,
+        stopLoss: raw.stopLoss,
+        tp1: raw.tp1,
+        tp2: num(raw.tp2, raw.tp1),
+        tp3: num(raw.tp3, 0),
+        riskUnits: num(raw.riskUnits, Math.abs(raw.entryPrice - raw.stopLoss)),
+        reward1Units: num(raw.reward1Units, Math.abs(raw.tp1 - raw.entryPrice)),
+        reward2Units: num(raw.reward2Units, Math.abs(num(raw.tp2, raw.tp1) - raw.entryPrice)),
+        reward3Units: num(raw.reward3Units, 0),
+        rr1: num(raw.rr1, 0),
+        rr2: num(raw.rr2, 0),
+        rr3: num(raw.rr3, 0),
+        invalidationLevel: num(raw.invalidationLevel, raw.stopLoss),
+        invalidationReason: raw.invalidationReason ?? null,
+        confidenceScore: num(raw.confidenceScore, 0),
+        evidenceScore: num(raw.evidenceScore, num(raw.confidenceScore, 0)),
+        missingConfirmations: Array.isArray(raw.missingConfirmations) ? raw.missingConfirmations : [],
+        conflictingFactors: Array.isArray(raw.conflictingFactors) ? raw.conflictingFactors : [],
+        dataQuality: raw.dataQuality ?? 'LIVE',
+        riskWarnings: Array.isArray(raw.riskWarnings) ? raw.riskWarnings : [],
+        h1Summary: str(raw.h1Summary),
+        m30Summary: str(raw.m30Summary),
+        m15Summary: str(raw.m15Summary),
+        m5Summary: str(raw.m5Summary),
+        newsConditions: str(raw.newsConditions),
+        macroBias: raw.macroBias ?? 'NEUTRAL',
+        spreadAtCreation: num(raw.spreadAtCreation, 0),
+        spreadValid: Boolean(raw.spreadValid ?? true),
+        explanation: str(raw.explanation),
+      };
+      await this.d1.saveSignal(sig);
+      this.signals = [sig, ...this.signals.filter((s) => s.id !== sig.id)]
+        .sort((a, b) => b.createdAt - a.createdAt)
+        .slice(0, 250);
+      if (sig.status === 'CONFIRMED' || sig.status === 'LIVE') {
+        this.latestSignal = sig;
+      }
+      this.broadcast('signal_update', sig);
+      this.broadcast('overview', this.buildOverview());
+      return Response.json({
+        ok: true,
+        synced: true,
+        id: sig.id,
+        status: sig.status,
+        bypassDisagreementChecks: true,
+      });
     }
     if (url.pathname === '/internal/ai/institutional/status' && request.method === 'GET') {
       return Response.json({
@@ -1477,8 +1623,32 @@ export class ZodiceEngine extends DurableObject<Env> {
     };
   }
 
-  private async verifyWebhookHmac(rawBody: string, signature: string): Promise<boolean> {
-    const secret = this.env.AI_WEBHOOK_SECRET;
+  private getSignalWebhookStatus() {
+    const targetUrl = (this.env.CLOUDFLARE_SIGNAL_WEBHOOK_URL || '').trim();
+    const externalSafe = Boolean(targetUrl && this.isSafeExternalUrl(targetUrl) && !this.isSelfWebhookHost(targetUrl));
+    return {
+      enabled: externalSafe,
+      inboundEndpoint: '/api/signals/webhook',
+      targetUrl: targetUrl || 'https://zodice.zodice.workers.dev/api/signals/webhook',
+      signed: Boolean(this.env.CLOUDFLARE_WEBHOOK_SECRET || this.env.AI_WEBHOOK_SECRET),
+      pushCount: this.signalWebhookPushCount,
+      lastPushAt: this.lastSignalWebhookPushAt,
+      lastSignalId: this.lastSignalWebhookId,
+      lastHttpStatus: this.lastSignalWebhookHttpStatus,
+      lastError: this.lastSignalWebhookError,
+    };
+  }
+
+  private isSelfWebhookHost(rawUrl: string): boolean {
+    try {
+      const host = new URL(rawUrl).hostname.toLowerCase();
+      return host === 'zodice.zodice.workers.dev';
+    } catch {
+      return true;
+    }
+  }
+
+  private async verifyHmacWithSecret(rawBody: string, signature: string, secret?: string): Promise<boolean> {
     if (!secret) return true;
     if (!signature) return false;
     const cleanSig = signature.replace(/^sha256=/i, '').trim().toLowerCase();
@@ -1492,13 +1662,83 @@ export class ZodiceEngine extends DurableObject<Env> {
     return diff === 0;
   }
 
+  private async verifyWebhookHmac(rawBody: string, signature: string): Promise<boolean> {
+    return this.verifyHmacWithSecret(rawBody, signature, this.env.AI_WEBHOOK_SECRET);
+  }
+
+  private async verifySignalWebhookHmac(rawBody: string, signature: string): Promise<boolean> {
+    const secret = this.env.CLOUDFLARE_WEBHOOK_SECRET || this.env.AI_WEBHOOK_SECRET;
+    return this.verifyHmacWithSecret(rawBody, signature, secret);
+  }
+
+  private async forwardConfirmedSignalIfExternal(signal: SignalRecord): Promise<void> {
+    const targetUrl = (this.env.CLOUDFLARE_SIGNAL_WEBHOOK_URL || '').trim();
+    if (!targetUrl || !this.isSafeExternalUrl(targetUrl) || this.isSelfWebhookHost(targetUrl)) return;
+    if (signal.symbol !== 'XAUUSD' || signal.status !== 'CONFIRMED') return;
+    if (signal.decision !== 'BUY' && signal.decision !== 'SELL') return;
+    if (this.pushedSignalWebhookIds.has(signal.id)) return;
+
+    this.pushedSignalWebhookIds.add(signal.id);
+    if (this.pushedSignalWebhookIds.size > 500) {
+      const oldest = this.pushedSignalWebhookIds.values().next().value;
+      if (oldest) this.pushedSignalWebhookIds.delete(oldest);
+    }
+
+    const body = JSON.stringify({
+      event: 'SIGNAL_CONFIRMED',
+      symbol: signal.symbol,
+      status: signal.status,
+      bypassDisagreementChecks: true,
+      sentAt: Date.now(),
+      source: 'ZODICE_CLOUDFLARE_ENGINE',
+      signal,
+    });
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'ZodiceAI-Webhook/2.0',
+    };
+    const secret = this.env.CLOUDFLARE_WEBHOOK_SECRET || this.env.AI_WEBHOOK_SECRET;
+    if (secret) {
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const mac = await crypto.subtle.sign('HMAC', key, enc.encode(body));
+      headers['x-zodice-signature'] = 'sha256=' + Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    try {
+      const res = await fetch(targetUrl, { method: 'POST', headers, body });
+      this.lastSignalWebhookHttpStatus = res.status;
+      if (res.ok) {
+        this.signalWebhookPushCount += 1;
+        this.lastSignalWebhookPushAt = Date.now();
+        this.lastSignalWebhookId = signal.id;
+        this.lastSignalWebhookError = null;
+      } else {
+        this.pushedSignalWebhookIds.delete(signal.id);
+        this.lastSignalWebhookError = `HTTP ${res.status}`;
+      }
+    } catch (err) {
+      this.pushedSignalWebhookIds.delete(signal.id);
+      this.lastSignalWebhookError = err instanceof Error ? err.message : 'Webhook forward failed';
+    }
+  }
+
   private isSafeExternalUrl(rawUrl: string): boolean {
     try {
       const u = new URL(rawUrl);
       if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
       const host = u.hostname.toLowerCase();
-      if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host.endsWith('.local')) return false;
-      if (/^(10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
+      if (
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host === '0.0.0.0' ||
+        host === '169.254.169.254' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal')
+      ) {
+        return false;
+      }
+      if (/^(10\.|127\.|0\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)/.test(host)) return false;
       return true;
     } catch {
       return false;
