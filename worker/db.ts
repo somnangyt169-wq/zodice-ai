@@ -119,8 +119,502 @@ function cloneSafe<T>(val: T): T {
   return val;
 }
 
+function clearCachePrefixes(prefixes: string[]): void {
+  if (prefixes.length === 0) return;
+  for (const key of Array.from(d1Cache.keys())) {
+    if (prefixes.some((p) => key.startsWith(p))) {
+      d1Cache.delete(key);
+    }
+  }
+  for (const key of Array.from(d1StaleCache.keys())) {
+    if (prefixes.some((p) => key.startsWith(p))) {
+      d1StaleCache.delete(key);
+    }
+  }
+}
+
+function safeText(v: unknown, fallback = ''): string {
+  if (typeof v === 'string') return v;
+  if (v === null || v === undefined) return fallback;
+  return String(v);
+}
+
+function safeNullableText(v: unknown): string | null {
+  if (v === null || v === undefined) return null;
+  const s = typeof v === 'string' ? v : String(v);
+  return s.length > 0 ? s : null;
+}
+
+function safeNum(v: unknown, fallback = 0): number {
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+function safeNullableNum(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') return null;
+  const n = typeof v === 'number' ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function safeInt(v: unknown, fallback = 0): number {
+  return Math.trunc(safeNum(v, fallback));
+}
+
+function safeBoolInt(v: unknown): 0 | 1 {
+  return v ? 1 : 0;
+}
+
+function safeJson(v: unknown, fallback = '{}'): string {
+  try {
+    const out = JSON.stringify(v);
+    return typeof out === 'string' ? out : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function safeJsonParse<T>(raw: unknown, fallback: T): T {
+  if (raw === null || raw === undefined) return fallback;
+  if (typeof raw !== 'string') return fallback;
+  if (!raw.trim()) return fallback;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+const TRANSIENT_D1_ERROR_RE =
+  /SQLITE_BUSY|database is locked|D1_ERROR|internal error|network|reset|overloaded|temporarily|timeout|ECONNRESET|service unavailable/i;
+
+function isTransientD1Error(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return TRANSIENT_D1_ERROR_RE.test(msg);
+}
+
+const D1_EXPECTED_TABLES = [
+  'signals',
+  'economic_events',
+  'macro_assessments',
+  'market_analysis',
+  'trades',
+  'alerts',
+  'research_items',
+  'preferences',
+  'system_logs',
+  'candles_cache',
+  'learning_outcomes',
+  'backtest_runs',
+] as const;
+
+const D1_SCHEMA_STATEMENTS: string[] = [
+  `CREATE TABLE IF NOT EXISTS signals (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    decision TEXT NOT NULL,
+    status TEXT NOT NULL,
+    live_price REAL NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    entry_type TEXT NOT NULL,
+    entry_zone_low REAL NOT NULL,
+    entry_zone_high REAL NOT NULL,
+    entry_price REAL NOT NULL,
+    stop_loss REAL NOT NULL,
+    tp1 REAL NOT NULL,
+    tp2 REAL NOT NULL,
+    tp3 REAL NOT NULL,
+    risk_units REAL NOT NULL,
+    reward1_units REAL NOT NULL,
+    reward2_units REAL NOT NULL,
+    reward3_units REAL NOT NULL,
+    rr1 REAL NOT NULL,
+    rr2 REAL NOT NULL,
+    rr3 REAL NOT NULL,
+    invalidation_level REAL NOT NULL,
+    invalidation_reason TEXT,
+    confidence_score REAL NOT NULL,
+    evidence_score REAL NOT NULL,
+    missing_confirmations TEXT NOT NULL,
+    conflicting_factors TEXT NOT NULL,
+    data_quality TEXT NOT NULL,
+    risk_warnings TEXT NOT NULL,
+    h1_summary TEXT NOT NULL,
+    m30_summary TEXT NOT NULL DEFAULT '',
+    m15_summary TEXT NOT NULL,
+    m5_summary TEXT NOT NULL,
+    news_conditions TEXT NOT NULL,
+    macro_bias TEXT NOT NULL,
+    spread_at_creation REAL NOT NULL,
+    spread_valid INTEGER NOT NULL,
+    explanation TEXT NOT NULL,
+    zodice_meta_json TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_signals_created_at ON signals(created_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_signals_status ON signals(status)`,
+  `CREATE INDEX IF NOT EXISTS idx_signals_symbol_created ON signals(symbol, created_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS economic_events (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    date TEXT NOT NULL,
+    time_utc TEXT NOT NULL,
+    timestamp INTEGER NOT NULL,
+    impact TEXT NOT NULL,
+    previous TEXT,
+    forecast TEXT,
+    actual TEXT,
+    release_status TEXT NOT NULL,
+    surprise TEXT NOT NULL,
+    lifecycle TEXT NOT NULL,
+    usd_interpretation TEXT NOT NULL,
+    gold_interpretation TEXT NOT NULL,
+    pre_release_analysis TEXT NOT NULL,
+    post_release_analysis TEXT NOT NULL,
+    source_url TEXT NOT NULL,
+    retrieved_at INTEGER NOT NULL,
+    is_manual_entry INTEGER NOT NULL DEFAULT 0
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_events_timestamp ON economic_events(timestamp ASC)`,
+  `CREATE TABLE IF NOT EXISTS macro_assessments (
+    id TEXT PRIMARY KEY,
+    classification TEXT NOT NULL,
+    score REAL NOT NULL,
+    summary TEXT NOT NULL,
+    factors_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS market_analysis (
+    id TEXT PRIMARY KEY,
+    timeframe TEXT NOT NULL,
+    timestamp INTEGER NOT NULL,
+    trend TEXT NOT NULL,
+    bias TEXT NOT NULL,
+    payload_json TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_market_analysis_tf ON market_analysis(timeframe, timestamp DESC)`,
+  `CREATE TABLE IF NOT EXISTS trades (
+    id TEXT PRIMARY KEY,
+    source TEXT NOT NULL,
+    symbol TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    entry_price REAL NOT NULL,
+    exit_price REAL,
+    stop_loss REAL NOT NULL,
+    take_profit REAL NOT NULL,
+    lot_size REAL NOT NULL,
+    pnl REAL,
+    risk_reward REAL,
+    status TEXT NOT NULL,
+    signal_id TEXT,
+    timeframe TEXT NOT NULL,
+    opened_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    notes TEXT NOT NULL DEFAULT ''
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_trades_source ON trades(source, opened_at DESC)`,
+  `CREATE INDEX IF NOT EXISTS idx_trades_symbol_opened ON trades(symbol, opened_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS alerts (
+    id TEXT PRIMARY KEY,
+    type TEXT NOT NULL,
+    severity TEXT NOT NULL,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    timestamp INTEGER NOT NULL,
+    read INTEGER NOT NULL DEFAULT 0,
+    telegram_sent INTEGER NOT NULL DEFAULT 0,
+    metadata_json TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_alerts_timestamp ON alerts(timestamp DESC)`,
+  `CREATE TABLE IF NOT EXISTS research_items (
+    id TEXT PRIMARY KEY,
+    category TEXT NOT NULL,
+    title TEXT NOT NULL,
+    verified_fact TEXT NOT NULL,
+    analytical_interpretation TEXT NOT NULL,
+    source TEXT NOT NULL,
+    source_url TEXT,
+    retrieved_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_research_retrieved ON research_items(retrieved_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS preferences (
+    key TEXT PRIMARY KEY,
+    value_json TEXT NOT NULL,
+    updated_at INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS system_logs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    level TEXT NOT NULL,
+    service TEXT NOT NULL,
+    message TEXT NOT NULL,
+    details_json TEXT,
+    timestamp INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_logs_timestamp ON system_logs(timestamp DESC)`,
+  `CREATE TABLE IF NOT EXISTS candles_cache (
+    timeframe TEXT NOT NULL,
+    time INTEGER NOT NULL,
+    open REAL NOT NULL,
+    high REAL NOT NULL,
+    low REAL NOT NULL,
+    close REAL NOT NULL,
+    volume REAL NOT NULL,
+    is_complete INTEGER NOT NULL,
+    PRIMARY KEY (timeframe, time)
+  )`,
+  `CREATE TABLE IF NOT EXISTS learning_outcomes (
+    id TEXT PRIMARY KEY,
+    signal_id TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    session TEXT NOT NULL,
+    confidence_score REAL NOT NULL,
+    rr_realized REAL NOT NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    recorded_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_learning_recorded ON learning_outcomes(recorded_at DESC)`,
+  `CREATE TABLE IF NOT EXISTS backtest_runs (
+    id TEXT PRIMARY KEY,
+    symbol TEXT NOT NULL,
+    total_trades INTEGER NOT NULL,
+    win_rate REAL NOT NULL,
+    net_r REAL NOT NULL,
+    profit_factor REAL NOT NULL,
+    max_drawdown_r REAL NOT NULL,
+    payload_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS idx_backtest_symbol_created ON backtest_runs(symbol, created_at DESC)`,
+];
+
+let schemaVerified = false;
+let schemaEnsurePromise: Promise<boolean> | null = null;
+const d1Metrics = {
+  successfulBatches: 0,
+  failedBatches: 0,
+  retriedBatches: 0,
+  fallbackIndividualWrites: 0,
+  lastBatchError: null as string | null,
+  lastBatchAt: null as number | null,
+  lastSchemaRepairAt: null as number | null,
+};
+
+export interface D1HealthReport {
+  ok: boolean;
+  schemaReady: boolean;
+  storageDegraded: boolean;
+  tables: string[];
+  missingTables: string[];
+  signalsColumns: string[];
+  tableCounts: Record<string, number>;
+  batchMetrics: typeof d1Metrics;
+  checkedAt: number;
+}
+
 export class WorkerD1Database {
   constructor(private readonly db: D1Database) {}
+
+  public async ensureSchema(force = false): Promise<boolean> {
+    if (schemaVerified && !force) return true;
+    if (isD1QuotaCooldownActive()) return false;
+    if (schemaEnsurePromise && !force) return schemaEnsurePromise;
+
+    const task = (async () => {
+      try {
+        const stmts = D1_SCHEMA_STATEMENTS.map((sql) => this.db.prepare(sql));
+        const ok = await this.executeBatchChunked('schema_init', stmts, 12);
+        // Backfill missing columns on older D1 instances without throwing on already-existing columns
+        try {
+          const info = await this.db.prepare('PRAGMA table_info(signals)').all();
+          const cols = new Set(
+            ((info.results as Array<{ name?: string }>) ?? []).map((r) => String(r.name || ''))
+          );
+          if (!cols.has('m30_summary')) {
+            await this.db.prepare("ALTER TABLE signals ADD COLUMN m30_summary TEXT NOT NULL DEFAULT ''").run();
+          }
+          if (!cols.has('zodice_meta_json')) {
+            await this.db.prepare('ALTER TABLE signals ADD COLUMN zodice_meta_json TEXT').run();
+          }
+        } catch (colErr) {
+          console.warn('[D1] Column compatibility check skipped:', colErr instanceof Error ? colErr.message : colErr);
+        }
+        schemaVerified = ok;
+        if (ok) {
+          d1Metrics.lastSchemaRepairAt = Date.now();
+        }
+        return ok;
+      } catch (err) {
+        if (isD1QuotaError(err)) {
+          recordQuotaTrip(err);
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          d1Metrics.lastBatchError = `ensureSchema: ${msg}`;
+          console.warn('[D1] ensureSchema failed:', msg);
+        }
+        return false;
+      } finally {
+        schemaEnsurePromise = null;
+      }
+    })();
+
+    schemaEnsurePromise = task;
+    return task;
+  }
+
+  private async executeBatchChunked(
+    label: string,
+    stmts: D1PreparedStatement[],
+    chunkSize = 25
+  ): Promise<boolean> {
+    if (stmts.length === 0) return true;
+    let allSucceeded = true;
+
+    for (let i = 0; i < stmts.length; i += chunkSize) {
+      const chunk = stmts.slice(i, i + chunkSize);
+      if (chunk.length === 0) continue;
+
+      let chunkDone = false;
+      let lastErr: unknown = null;
+
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          await this.db.batch(chunk);
+          d1Metrics.successfulBatches += 1;
+          d1Metrics.lastBatchAt = Date.now();
+          chunkDone = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+          if (isD1QuotaError(err)) {
+            recordQuotaTrip(err);
+            d1Metrics.failedBatches += 1;
+            d1Metrics.lastBatchError = `${label}: quota exceeded`;
+            return false;
+          }
+          if (isTransientD1Error(err) && attempt < 2) {
+            d1Metrics.retriedBatches += 1;
+            const waitMs = 120 * Math.pow(2, attempt) + Math.floor(Math.random() * 60);
+            await new Promise((r) => setTimeout(r, waitMs));
+            continue;
+          }
+          break;
+        }
+      }
+
+      if (!chunkDone) {
+        // Fallback: execute statements individually so one bad row never aborts the whole batch
+        let chunkRecovered = true;
+        for (const stmt of chunk) {
+          try {
+            await stmt.run();
+            d1Metrics.fallbackIndividualWrites += 1;
+          } catch (rowErr) {
+            chunkRecovered = false;
+            allSucceeded = false;
+            if (isD1QuotaError(rowErr)) {
+              recordQuotaTrip(rowErr);
+              d1Metrics.failedBatches += 1;
+              d1Metrics.lastBatchError = `${label}: quota exceeded`;
+              return false;
+            }
+            const msg = rowErr instanceof Error ? rowErr.message : String(rowErr);
+            d1Metrics.lastBatchError = `${label}: ${msg}`;
+            console.warn(`[D1] Fallback stmt failed in ${label}:`, msg);
+          }
+        }
+        if (!chunkRecovered) {
+          d1Metrics.failedBatches += 1;
+          const baseMsg = lastErr instanceof Error ? lastErr.message : String(lastErr ?? 'unknown');
+          console.warn(`[D1] Batch chunk failed for ${label}:`, baseMsg);
+        }
+      }
+    }
+
+    return allSucceeded;
+  }
+
+  public async getSchemaHealth(): Promise<D1HealthReport> {
+    const checkedAt = Date.now();
+    const tables: string[] = [];
+    const signalsColumns: string[] = [];
+    const tableCounts: Record<string, number> = {};
+    if (isD1QuotaCooldownActive()) {
+      return {
+        ok: false,
+        schemaReady: schemaVerified,
+        storageDegraded: true,
+        tables,
+        missingTables: [...D1_EXPECTED_TABLES],
+        signalsColumns,
+        tableCounts,
+        batchMetrics: { ...d1Metrics },
+        checkedAt,
+      };
+    }
+
+    try {
+      const tblRes = await this.db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .all();
+      for (const r of (tblRes.results as Array<{ name?: string }>) ?? []) {
+        if (r.name) tables.push(String(r.name));
+      }
+      const missingTables = D1_EXPECTED_TABLES.filter((t) => !tables.includes(t));
+
+      if (tables.includes('signals')) {
+        const colRes = await this.db.prepare('PRAGMA table_info(signals)').all();
+        for (const r of (colRes.results as Array<{ name?: string }>) ?? []) {
+          if (r.name) signalsColumns.push(String(r.name));
+        }
+      }
+
+      const existingExpected = D1_EXPECTED_TABLES.filter((t) => tables.includes(t));
+      await Promise.all(
+        existingExpected.map(async (t) => {
+          try {
+            const row = (await this.db.prepare(`SELECT COUNT(*) AS cnt FROM ${t}`).first()) as { cnt?: number } | null;
+            tableCounts[t] = Number(row?.cnt ?? 0);
+          } catch {
+            tableCounts[t] = -1;
+          }
+        })
+      );
+
+      return {
+        ok: missingTables.length === 0 && signalsColumns.includes('m30_summary'),
+        schemaReady: missingTables.length === 0,
+        storageDegraded: false,
+        tables,
+        missingTables,
+        signalsColumns,
+        tableCounts,
+        batchMetrics: { ...d1Metrics },
+        checkedAt,
+      };
+    } catch (err) {
+      if (isD1QuotaError(err)) recordQuotaTrip(err);
+      const msg = err instanceof Error ? err.message : String(err);
+      d1Metrics.lastBatchError = `getSchemaHealth: ${msg}`;
+      return {
+        ok: false,
+        schemaReady: false,
+        storageDegraded: isD1QuotaCooldownActive(),
+        tables,
+        missingTables: [...D1_EXPECTED_TABLES],
+        signalsColumns,
+        tableCounts,
+        batchMetrics: { ...d1Metrics },
+        checkedAt,
+      };
+    }
+  }
+
+  public async repairSchema(): Promise<D1HealthReport> {
+    await this.ensureSchema(true);
+    return this.getSchemaHealth();
+  }
 
   private async readCached<T>(
     key: string,
@@ -186,49 +680,49 @@ export class WorkerD1Database {
   }
 
   private mapSignalRow(r: Record<string, unknown>): SignalRecord {
-    const meta = r.zodice_meta_json ? JSON.parse(String(r.zodice_meta_json)) : {};
+    const meta = safeJsonParse<Record<string, unknown>>(r.zodice_meta_json, {});
     return {
       ...meta,
-      id: String(r.id),
-      symbol: (String(r.symbol || 'XAUUSD') === 'XAUUSD' ? 'XAUUSD' : 'XAUUSD') as MarketSymbol,
+      id: safeText(r.id),
+      symbol: 'XAUUSD' as MarketSymbol,
       decision: r.decision as SignalRecord['decision'],
       status: r.status as SignalStatus,
-      livePrice: Number(r.live_price),
-      createdAt: Number(r.created_at),
-      updatedAt: Number(r.updated_at),
-      expiresAt: Number(r.expires_at),
+      livePrice: safeNum(r.live_price),
+      createdAt: safeNum(r.created_at),
+      updatedAt: safeNum(r.updated_at),
+      expiresAt: safeNum(r.expires_at),
       entryType: r.entry_type as SignalRecord['entryType'],
-      entryZoneLow: Number(r.entry_zone_low),
-      entryZoneHigh: Number(r.entry_zone_high),
-      entryPrice: Number(r.entry_price),
-      stopLoss: Number(r.stop_loss),
-      tp1: Number(r.tp1),
-      tp2: Number(r.tp2),
-      tp3: Number(r.tp3),
-      riskUnits: Number(r.risk_units),
-      reward1Units: Number(r.reward1_units),
-      reward2Units: Number(r.reward2_units),
-      reward3Units: Number(r.reward3_units),
-      rr1: Number(r.rr1),
-      rr2: Number(r.rr2),
-      rr3: Number(r.rr3),
-      invalidationLevel: Number(r.invalidation_level),
+      entryZoneLow: safeNum(r.entry_zone_low),
+      entryZoneHigh: safeNum(r.entry_zone_high),
+      entryPrice: safeNum(r.entry_price),
+      stopLoss: safeNum(r.stop_loss),
+      tp1: safeNum(r.tp1),
+      tp2: safeNum(r.tp2),
+      tp3: safeNum(r.tp3),
+      riskUnits: safeNum(r.risk_units),
+      reward1Units: safeNum(r.reward1_units),
+      reward2Units: safeNum(r.reward2_units),
+      reward3Units: safeNum(r.reward3_units),
+      rr1: safeNum(r.rr1),
+      rr2: safeNum(r.rr2),
+      rr3: safeNum(r.rr3),
+      invalidationLevel: safeNum(r.invalidation_level),
       invalidationReason: r.invalidation_reason ? String(r.invalidation_reason) : null,
-      confidenceScore: Number(r.confidence_score),
-      evidenceScore: Number(r.evidence_score),
-      missingConfirmations: JSON.parse(String(r.missing_confirmations || '[]')),
-      conflictingFactors: JSON.parse(String(r.conflicting_factors || '[]')),
+      confidenceScore: safeNum(r.confidence_score),
+      evidenceScore: safeNum(r.evidence_score),
+      missingConfirmations: safeJsonParse<string[]>(r.missing_confirmations, []),
+      conflictingFactors: safeJsonParse<string[]>(r.conflicting_factors, []),
       dataQuality: r.data_quality as SignalRecord['dataQuality'],
-      riskWarnings: JSON.parse(String(r.risk_warnings || '[]')),
-      h1Summary: String(r.h1_summary),
-      m30Summary: String(r.m30_summary ?? ''),
-      m15Summary: String(r.m15_summary),
-      m5Summary: String(r.m5_summary),
-      newsConditions: String(r.news_conditions),
+      riskWarnings: safeJsonParse<string[]>(r.risk_warnings, []),
+      h1Summary: safeText(r.h1_summary),
+      m30Summary: safeText(r.m30_summary),
+      m15Summary: safeText(r.m15_summary),
+      m5Summary: safeText(r.m5_summary),
+      newsConditions: safeText(r.news_conditions),
       macroBias: r.macro_bias as SignalRecord['macroBias'],
-      spreadAtCreation: Number(r.spread_at_creation),
+      spreadAtCreation: safeNum(r.spread_at_creation),
       spreadValid: Boolean(r.spread_valid),
-      explanation: String(r.explanation),
+      explanation: safeText(r.explanation),
     };
   }
 
@@ -289,6 +783,11 @@ export class WorkerD1Database {
     );
 
     await this.writeSafe(['signals:', 'active_signals:'], async () => {
+      await this.ensureSchema();
+      const now = Date.now();
+      const entryPrice = safeNum(sig.entryPrice);
+      const stopLoss = safeNum(sig.stopLoss, entryPrice);
+      const tp1 = safeNum(sig.tp1, entryPrice);
       await this.db
         .prepare(
           `INSERT OR REPLACE INTO signals (
@@ -302,47 +801,47 @@ export class WorkerD1Database {
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
-          sig.id,
-          sig.symbol,
-          sig.decision,
-          sig.status,
-          sig.livePrice,
-          sig.createdAt,
-          sig.updatedAt,
-          sig.expiresAt,
-          sig.entryType,
-          sig.entryZoneLow,
-          sig.entryZoneHigh,
-          sig.entryPrice,
-          sig.stopLoss,
-          sig.tp1,
-          sig.tp2,
-          sig.tp3,
-          sig.riskUnits,
-          sig.reward1Units,
-          sig.reward2Units,
-          sig.reward3Units,
-          sig.rr1,
-          sig.rr2,
-          sig.rr3,
-          sig.invalidationLevel,
-          sig.invalidationReason ?? null,
-          sig.confidenceScore,
-          sig.evidenceScore,
-          JSON.stringify(sig.missingConfirmations ?? []),
-          JSON.stringify(sig.conflictingFactors ?? []),
-          sig.dataQuality,
-          JSON.stringify(sig.riskWarnings ?? []),
-          sig.h1Summary,
-          sig.m30Summary ?? '',
-          sig.m15Summary,
-          sig.m5Summary,
-          sig.newsConditions,
-          sig.macroBias,
-          sig.spreadAtCreation,
-          sig.spreadValid ? 1 : 0,
-          sig.explanation,
-          JSON.stringify(meta)
+          safeText(sig.id, `sig_${now}`),
+          safeText(sig.symbol, 'XAUUSD'),
+          safeText(sig.decision, 'WAIT'),
+          safeText(sig.status, 'ANALYZING'),
+          safeNum(sig.livePrice, entryPrice),
+          safeInt(sig.createdAt, now),
+          safeInt(sig.updatedAt, now),
+          safeInt(sig.expiresAt, now + 3600_000),
+          safeText(sig.entryType, 'LIMIT'),
+          safeNum(sig.entryZoneLow, entryPrice),
+          safeNum(sig.entryZoneHigh, entryPrice),
+          entryPrice,
+          stopLoss,
+          tp1,
+          safeNum(sig.tp2, tp1),
+          safeNum(sig.tp3, 0),
+          safeNum(sig.riskUnits, Math.abs(entryPrice - stopLoss)),
+          safeNum(sig.reward1Units, Math.abs(tp1 - entryPrice)),
+          safeNum(sig.reward2Units, 0),
+          safeNum(sig.reward3Units, 0),
+          safeNum(sig.rr1, 0),
+          safeNum(sig.rr2, 0),
+          safeNum(sig.rr3, 0),
+          safeNum(sig.invalidationLevel, stopLoss),
+          safeNullableText(sig.invalidationReason),
+          safeNum(sig.confidenceScore, 0),
+          safeNum(sig.evidenceScore, safeNum(sig.confidenceScore, 0)),
+          safeJson(Array.isArray(sig.missingConfirmations) ? sig.missingConfirmations : [], '[]'),
+          safeJson(Array.isArray(sig.conflictingFactors) ? sig.conflictingFactors : [], '[]'),
+          safeText(sig.dataQuality, 'LIVE'),
+          safeJson(Array.isArray(sig.riskWarnings) ? sig.riskWarnings : [], '[]'),
+          safeText(sig.h1Summary),
+          safeText(sig.m30Summary),
+          safeText(sig.m15Summary),
+          safeText(sig.m5Summary),
+          safeText(sig.newsConditions),
+          safeText(sig.macroBias, 'NEUTRAL'),
+          safeNum(sig.spreadAtCreation, 0),
+          safeBoolInt(sig.spreadValid ?? true),
+          safeText(sig.explanation),
+          safeJson(meta, '{}')
         )
         .run();
     });
@@ -399,49 +898,67 @@ export class WorkerD1Database {
   }
 
   public async saveEconomicEvents(events: EconomicEvent[]): Promise<void> {
-    if (events.length === 0) return;
-    d1StaleCache.set('events:100', events.slice(0, 100));
+    if (!Array.isArray(events) || events.length === 0) return;
+    const dedup = new Map<string, EconomicEvent>();
+    for (const e of events) {
+      if (!e || typeof e.id !== 'string' || !e.id.trim()) continue;
+      if (!Number.isFinite(Number(e.timestamp))) continue;
+      dedup.set(e.id.trim(), e);
+    }
+    const allDedup = Array.from(dedup.values());
+    const hasCanonical = allDedup.some((e) => !e.id.startsWith('ff_usd_'));
+    const cleanEvents = hasCanonical
+      ? allDedup.filter((e) => e.isManualEntry || !e.id.startsWith('ff_usd_'))
+      : allDedup;
+    if (cleanEvents.length === 0) return;
+
+    d1StaleCache.set('events:100', cleanEvents.slice(0, 100));
     await this.writeSafe(['events:'], async () => {
-      // Purge legacy fuzzy-matched ff_usd_* rows once canonical TradingView/fresh events are saved
-      if (events.some((e) => !e.id.startsWith('ff_usd_'))) {
-        await this.db.prepare("DELETE FROM economic_events WHERE is_manual_entry = 0 AND id LIKE 'ff_usd_%'").run();
+      await this.ensureSchema();
+      const stmts: D1PreparedStatement[] = [];
+      // Purge legacy fuzzy-matched ff_usd_* rows atomically inside the same batch when canonical events arrive
+      if (hasCanonical) {
+        stmts.push(
+          this.db.prepare("DELETE FROM economic_events WHERE is_manual_entry = 0 AND id LIKE 'ff_usd_%'")
+        );
       }
-      const stmts = events.map((e) =>
-        this.db
-          .prepare(
-            `INSERT OR REPLACE INTO economic_events (
-              id, title, currency, date, time_utc, timestamp, impact,
-              previous, forecast, actual, release_status, surprise, lifecycle,
-              usd_interpretation, gold_interpretation, pre_release_analysis,
-              post_release_analysis, source_url, retrieved_at, is_manual_entry
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          )
-          .bind(
-            e.id,
-            e.title,
-            e.currency,
-            e.date,
-            e.timeUtc,
-            e.timestamp,
-            e.impact,
-            e.previous ?? null,
-            e.forecast ?? null,
-            e.actual ?? null,
-            e.releaseStatus || 'UPCOMING',
-            e.surprise || 'UNKNOWN',
-            e.lifecycle || 'WATCHING',
-            e.usdInterpretation || '',
-            e.goldInterpretation || '',
-            e.preReleaseAnalysis || '',
-            e.postReleaseAnalysis || '',
-            e.sourceUrl || '',
-            e.retrievedAt || Date.now(),
-            e.isManualEntry ? 1 : 0
-          )
-      );
-      for (let i = 0; i < stmts.length; i += 50) {
-        await this.db.batch(stmts.slice(i, i + 50));
+      const now = Date.now();
+      for (const e of cleanEvents) {
+        stmts.push(
+          this.db
+            .prepare(
+              `INSERT OR REPLACE INTO economic_events (
+                id, title, currency, date, time_utc, timestamp, impact,
+                previous, forecast, actual, release_status, surprise, lifecycle,
+                usd_interpretation, gold_interpretation, pre_release_analysis,
+                post_release_analysis, source_url, retrieved_at, is_manual_entry
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            )
+            .bind(
+              safeText(e.id).trim(),
+              safeText(e.title, 'Economic Event'),
+              safeText(e.currency, 'USD'),
+              safeText(e.date, new Date(now).toISOString().slice(0, 10)),
+              safeText(e.timeUtc, '00:00'),
+              safeInt(e.timestamp, now),
+              safeText(e.impact, 'LOW'),
+              safeNullableText(e.previous),
+              safeNullableText(e.forecast),
+              safeNullableText(e.actual),
+              safeText(e.releaseStatus, 'UPCOMING'),
+              safeText(e.surprise, 'UNKNOWN'),
+              safeText(e.lifecycle, 'WATCHING'),
+              safeText(e.usdInterpretation),
+              safeText(e.goldInterpretation),
+              safeText(e.preReleaseAnalysis),
+              safeText(e.postReleaseAnalysis),
+              safeText(e.sourceUrl),
+              safeInt(e.retrievedAt, now),
+              safeBoolInt(e.isManualEntry)
+            )
+        );
       }
+      await this.executeBatchChunked('saveEconomicEvents', stmts, 25);
     });
   }
 
@@ -514,10 +1031,10 @@ export class WorkerD1Database {
         if (!r) return null;
         return {
           classification: r.classification as MacroAssessment['classification'],
-          score: Number(r.score),
-          summary: String(r.summary),
-          factors: JSON.parse(String(r.factors_json)),
-          updatedAt: Number(r.updated_at),
+          score: safeNum(r.score),
+          summary: safeText(r.summary),
+          factors: safeJsonParse(r.factors_json, []),
+          updatedAt: safeInt(r.updated_at),
         };
       },
       null
@@ -544,19 +1061,45 @@ export class WorkerD1Database {
   }
 
   public async saveCandles(timeframe: Timeframe, candles: Candle[], maxRows = 15): Promise<void> {
-    if (candles.length === 0) return;
-    const recent = candles.slice(-Math.min(Math.max(1, maxRows), 60));
+    if (!Array.isArray(candles) || candles.length === 0) return;
+    const dedup = new Map<number, Candle>();
+    for (const c of candles.slice(-Math.min(Math.max(1, maxRows), 60))) {
+      if (
+        !c ||
+        !Number.isFinite(c.time) ||
+        !Number.isFinite(c.open) ||
+        !Number.isFinite(c.high) ||
+        !Number.isFinite(c.low) ||
+        !Number.isFinite(c.close)
+      ) {
+        continue;
+      }
+      dedup.set(Math.trunc(c.time), c);
+    }
+    const recent = Array.from(dedup.values());
+    if (recent.length === 0) return;
+
     d1StaleCache.set(`candles:${timeframe}:150`, candles.slice(-150));
     await this.writeSafe([`candles:${timeframe}:`], async () => {
+      await this.ensureSchema();
       const stmts = recent.map((c) =>
         this.db
           .prepare(
             `INSERT OR REPLACE INTO candles_cache (timeframe, time, open, high, low, close, volume, is_complete)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
           )
-          .bind(timeframe, c.time, c.open, c.high, c.low, c.close, c.volume, c.isComplete ? 1 : 0)
+          .bind(
+            safeText(timeframe, 'M15'),
+            safeInt(c.time),
+            safeNum(c.open),
+            safeNum(c.high),
+            safeNum(c.low),
+            safeNum(c.close),
+            Math.max(0, safeNum(c.volume, 1)),
+            safeBoolInt(c.isComplete)
+          )
       );
-      await this.db.batch(stmts);
+      await this.executeBatchChunked(`saveCandles:${timeframe}`, stmts, 25);
     });
   }
 
@@ -590,6 +1133,7 @@ export class WorkerD1Database {
     const existing = (d1StaleCache.get('trades:ALL:ALL') as TradeRecord[] | undefined) ?? [];
     d1StaleCache.set('trades:ALL:ALL', [t, ...existing.filter((x) => x.id !== t.id)]);
     await this.writeSafe(['trades:'], async () => {
+      await this.ensureSchema();
       await this.db
         .prepare(
           `INSERT OR REPLACE INTO trades (
@@ -599,23 +1143,23 @@ export class WorkerD1Database {
           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
-          t.id,
-          t.source,
-          t.symbol,
-          t.direction,
-          t.entryPrice,
-          t.exitPrice,
-          t.stopLoss,
-          t.takeProfit,
-          t.lotSize,
-          t.pnl,
-          t.riskReward,
-          t.status,
-          t.signalId ?? null,
-          t.timeframe,
-          t.openedAt,
-          t.closedAt,
-          t.notes
+          safeText(t.id),
+          safeText(t.source, 'MANUAL'),
+          safeText(t.symbol, 'XAUUSD'),
+          safeText(t.direction, 'BUY'),
+          safeNum(t.entryPrice),
+          safeNullableNum(t.exitPrice),
+          safeNum(t.stopLoss),
+          safeNum(t.takeProfit),
+          safeNum(t.lotSize, 0.1),
+          safeNullableNum(t.pnl),
+          safeNullableNum(t.riskReward),
+          safeText(t.status, 'OPEN'),
+          safeNullableText(t.signalId),
+          safeText(t.timeframe, 'M15'),
+          safeInt(t.openedAt, Date.now()),
+          safeNullableNum(t.closedAt),
+          safeText(t.notes)
         )
         .run();
     });
@@ -709,7 +1253,7 @@ export class WorkerD1Database {
           timestamp: Number(r.timestamp),
           read: Boolean(r.read),
           telegramSent: Boolean(r.telegram_sent),
-          metadata: r.metadata_json ? JSON.parse(String(r.metadata_json)) : undefined,
+          metadata: r.metadata_json ? safeJsonParse(r.metadata_json, undefined) : undefined,
         }));
       },
       []
@@ -805,7 +1349,7 @@ export class WorkerD1Database {
           .bind('user_preferences')
           .first()) as { value_json: string } | null;
         if (!r) return WORKER_DEFAULT_PREFERENCES;
-        const saved = JSON.parse(r.value_json) as Partial<UserPreferences>;
+        const saved = safeJsonParse<Partial<UserPreferences>>(r.value_json, {});
         return {
           ...WORKER_DEFAULT_PREFERENCES,
           ...saved,
@@ -925,15 +1469,19 @@ export class WorkerD1Database {
   }
 
   public async clearSignalsAndHistory(): Promise<void> {
-    await this.writeSafe(['signals:', 'active_signals:', 'trades:', 'alerts:', 'learning:'], async () => {
-      await this.db.batch([
+    const prefixes = ['signals:', 'active_signals:', 'trades:', 'alerts:', 'learning:', 'logs:'];
+    clearCachePrefixes(prefixes);
+    await this.writeSafe(prefixes, async () => {
+      await this.ensureSchema();
+      const stmts = [
         this.db.prepare('DELETE FROM signals'),
         this.db.prepare('DELETE FROM trades'),
         this.db.prepare('DELETE FROM learning_outcomes'),
         this.db.prepare('DELETE FROM backtest_runs'),
         this.db.prepare('DELETE FROM alerts'),
         this.db.prepare('DELETE FROM system_logs'),
-      ]);
+      ];
+      await this.executeBatchChunked('clearSignalsAndHistory', stmts, 10);
     });
   }
 }

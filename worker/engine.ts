@@ -159,6 +159,22 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastSignalWebhookId: string | null = null;
   private lastSignalWebhookHttpStatus: number | null = null;
   private lastSignalWebhookError: string | null = null;
+  private broadcastSeq = 0;
+  private wsMetrics = {
+    totalConnections: 0,
+    messagesReceived: 0,
+    pingsHandled: 0,
+    syncRequests: 0,
+    socketErrors: 0,
+    sendFailures: 0,
+    lastDisconnectCode: null as number | null,
+    lastDisconnectAt: null as number | null,
+    lastAlarmAt: null as number | null,
+    lastAlarmError: null as string | null,
+    alarmRuns: 0,
+  };
+  private awaitingFreshFeed = false;
+  private lastResetAt: number | null = null;
   private latestAiAnalysis: {
     provider: 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
     model: string;
@@ -247,11 +263,16 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.zodiceEngine = new ZodiceIntelligenceEngine(shim);
   }
 
+  private initPromise: Promise<void> | null = null;
+
   private async ensureInitialized(): Promise<void> {
     if (this.initialized) return;
-    this.initialized = true;
-    try {
-      const [storedPrefs, prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
+    if (this.initPromise) return this.initPromise;
+    this.initPromise = (async () => {
+      try {
+        // Ensure D1 schema tables/indexes exist before reading or batching
+        await this.d1.ensureSchema(false);
+        const [storedPrefs, prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
         await Promise.all([
           this.ctx.storage.get<UserPreferences>('preferences'),
           this.d1.getPreferences(),
@@ -300,31 +321,142 @@ export class ZodiceEngine extends DurableObject<Env> {
       if (latestMacro) this.macro = latestMacro;
       this.tvStatus.tvSymbol = prefs.tradingViewXauSymbol || 'OANDA:XAUUSD';
 
-      // Schedule background alarm if none active
-      const currentAlarm = await this.ctx.storage.getAlarm();
-      if (!currentAlarm) {
-        await this.ctx.storage.setAlarm(Date.now() + 3000);
+        this.initialized = true;
+        // Schedule background alarm if none active
+        const currentAlarm = await this.ctx.storage.getAlarm();
+        if (!currentAlarm) {
+          await this.ctx.storage.setAlarm(Date.now() + 3000);
+        }
+        // Run immediate initial market poll, historical candle hydration, news & macro providers
+        await this.pollMarketData();
+        await this.hydrateHistoricalCandles();
+        await this.refreshNews();
+        await this.refreshMacroAndProviders(true);
+        this.runAnalysisCycle(false);
+      } catch (err) {
+        console.error('ZodiceEngine D1 init error:', err);
+        this.wsMetrics.lastAlarmError = err instanceof Error ? err.message : String(err);
+        // Ensure alarm still fires so transient cold-start failures self-heal
+        try {
+          await this.ctx.storage.setAlarm(Date.now() + 5000);
+        } catch {
+          // ignore storage error
+        }
+      } finally {
+        this.initPromise = null;
       }
-      // Run immediate initial market poll, historical candle hydration, news & macro providers
-      await this.pollMarketData();
-      await this.hydrateHistoricalCandles();
-      await this.refreshNews();
-      await this.refreshMacroAndProviders(true);
-      this.runAnalysisCycle(false);
-    } catch (err) {
-      console.error('ZodiceEngine D1 init error:', err);
+    })();
+    return this.initPromise;
+  }
+
+  private isValidCloseCode(code?: number): number {
+    if (typeof code !== 'number' || !Number.isInteger(code)) return 1000;
+    if (code === 1000) return 1000;
+    if (code >= 3000 && code <= 4999) return code;
+    return 1000;
+  }
+
+  private closeWebSocketSafe(ws: WebSocket, code = 1000, reason = 'normal'): void {
+    try {
+      if (ws.readyState === 0 || ws.readyState === 1) {
+        ws.close(this.isValidCloseCode(code), reason.slice(0, 120));
+      }
+    } catch {
+      // socket already closed/terminated
+    }
+  }
+
+  private sendToSocket(ws: WebSocket, msg: string): boolean {
+    try {
+      if (ws.readyState !== 1) return false;
+      ws.send(msg);
+      return true;
+    } catch {
+      this.wsMetrics.sendFailures += 1;
+      this.closeWebSocketSafe(ws, 1011, 'send_failed');
+      return false;
+    }
+  }
+
+  private sendSnapshotToSocket(ws: WebSocket): void {
+    const now = Date.now();
+    this.sendToSocket(
+      ws,
+      JSON.stringify({ type: 'overview', payload: this.buildOverview(), ts: now, seq: this.broadcastSeq })
+    );
+    for (const tf of ACTIVE_FIVE_TFS) {
+      if (this.candles[tf].length > 0) {
+        this.sendToSocket(
+          ws,
+          JSON.stringify({
+            type: 'candles',
+            payload: { timeframe: tf, candles: this.candles[tf] },
+            ts: now,
+            seq: this.broadcastSeq,
+          })
+        );
+      }
     }
   }
 
   private broadcast(type: string, payload: unknown): void {
-    const msg = JSON.stringify({ type, payload, ts: Date.now() });
+    this.broadcastSeq += 1;
+    const msg = JSON.stringify({ type, payload, ts: Date.now(), seq: this.broadcastSeq });
     for (const ws of this.ctx.getWebSockets()) {
+      this.sendToSocket(ws, msg);
+    }
+  }
+
+  private async fetchWithRetry(
+    url: string,
+    init: RequestInit = {},
+    opts: { timeoutMs?: number; retries?: number } = {}
+  ): Promise<Response> {
+    const timeoutMs = opts.timeoutMs ?? 6000;
+    const retries = opts.retries ?? 1;
+    let lastErr: unknown = null;
+
+    for (let attempt = 0; attempt <= retries; attempt++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
       try {
-        ws.send(msg);
+        const res = await fetch(url, { ...init, signal: controller.signal });
+        clearTimeout(timer);
+        // Never retry client errors (400/401/403/404) — only transient 429 or 5xx
+        if (res.ok || (res.status < 500 && res.status !== 429) || attempt === retries) {
+          return res;
+        }
+        lastErr = new Error(`HTTP ${res.status}`);
+      } catch (err) {
+        clearTimeout(timer);
+        lastErr = err;
+        if (attempt === retries) throw err;
+      }
+      const backoffMs = 200 * Math.pow(2, attempt) + Math.floor(Math.random() * 100);
+      await new Promise((r) => setTimeout(r, backoffMs));
+    }
+    throw lastErr instanceof Error ? lastErr : new Error('Fetch failed');
+  }
+
+  private getWebSocketHealth() {
+    const sockets = this.ctx.getWebSockets();
+    let oldestConnectedAt: number | null = null;
+    for (const ws of sockets) {
+      try {
+        const att = ws.deserializeAttachment() as { connectedAt?: number } | null;
+        if (att?.connectedAt && (oldestConnectedAt === null || att.connectedAt < oldestConnectedAt)) {
+          oldestConnectedAt = att.connectedAt;
+        }
       } catch {
-        // ignore closed sockets
+        // ignore detached socket
       }
     }
+    return {
+      activeConnections: sockets.length,
+      broadcastSeq: this.broadcastSeq,
+      oldestConnectedAt,
+      ...this.wsMetrics,
+    };
   }
 
   private ingestTick(tick: TickData): void {
@@ -370,9 +502,18 @@ export class ZodiceEngine extends DurableObject<Env> {
     }
   }
 
-  private async fetchYahooCandles(symbol: string, interval: string, range: string): Promise<Candle[]> {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}`;
-    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+  private async fetchYahooCandles(
+    symbol: string,
+    interval: string,
+    range: string,
+    host: 'query1.finance.yahoo.com' | 'query2.finance.yahoo.com' = 'query1.finance.yahoo.com'
+  ): Promise<Candle[]> {
+    const url = `https://${host}/v8/finance/chart/${encodeURIComponent(symbol)}?interval=${encodeURIComponent(interval)}&range=${encodeURIComponent(range)}`;
+    const res = await this.fetchWithRetry(
+      url,
+      { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)' } },
+      { timeoutMs: 6000, retries: 1 }
+    );
     if (!res.ok) return [];
     const json = (await res.json()) as {
       chart?: {
@@ -456,10 +597,11 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.lastCandleHydrateAt = now;
     try {
       const loadSeries = async (interval: string, range: string): Promise<Candle[]> => {
-        const spot = await this.fetchYahooCandles('XAUUSD=X', interval, range);
-        if (spot.length >= 25) return this.alignCandlesToSpot(spot);
-        const futures = await this.fetchYahooCandles('GC=F', interval, range);
-        return this.alignCandlesToSpot(futures);
+        // Yahoo Finance does NOT host XAUUSD=X (returns HTTP 404). Use verified Gold Futures GC=F aligned to live TV spot.
+        const primary = await this.fetchYahooCandles('GC=F', interval, range, 'query1.finance.yahoo.com').catch(() => []);
+        if (primary.length >= 25) return this.alignCandlesToSpot(primary);
+        const mirror = await this.fetchYahooCandles('GC=F', interval, range, 'query2.finance.yahoo.com').catch(() => []);
+        return this.alignCandlesToSpot(mirror);
       };
 
       const [h1, m5] = await Promise.all([
@@ -566,7 +708,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       const ffUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
       if (!gotFresh && now - this.lastNews429At >= 30 * 60_000) {
         try {
-          const res = await fetch(ffUrl, { headers: { 'User-Agent': 'Mozilla/5.0' } });
+          const res = await this.fetchWithRetry(
+            ffUrl,
+            { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)' } },
+            { timeoutMs: 5000, retries: 1 }
+          );
           if (res.status === 429) {
             this.lastNews429At = now;
             if (!gotFresh) providerErr = 'ForexFactory HTTP 429';
@@ -608,8 +754,10 @@ export class ZodiceEngine extends DurableObject<Env> {
         try {
           const from = new Date(now - 24 * 3600_000).toISOString().slice(0, 10);
           const to = new Date(now + 7 * 24 * 3600_000).toISOString().slice(0, 10);
-          const fhRes = await fetch(
-            `https://finnhub.io/api/v1/calendar/economic?from=${from}&to=${to}&token=${encodeURIComponent(this.env.FINNHUB_API_KEY)}`
+          const fhRes = await this.fetchWithRetry(
+            `https://finnhub.io/api/v1/calendar/economic?from=${from}&to=${to}&token=${encodeURIComponent(this.env.FINNHUB_API_KEY)}`,
+            {},
+            { timeoutMs: 5000, retries: 1 }
           );
           if (fhRes.ok) {
             const fhJson = (await fhRes.json()) as {
@@ -723,14 +871,18 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.lastMacroFetchAt = now;
     const t0 = Date.now();
     try {
-      const res = await fetch('https://scanner.tradingview.com/cfd/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          symbols: { tickers: ['TVC:DXY', 'TVC:US10Y', 'OANDA:XAGUSD'] },
-          columns: ['close', 'open', 'change'],
-        }),
-      });
+      const res = await this.fetchWithRetry(
+        'https://scanner.tradingview.com/cfd/scan',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            symbols: { tickers: ['TVC:DXY', 'TVC:US10Y', 'OANDA:XAGUSD'] },
+            columns: ['close', 'open', 'change'],
+          }),
+        },
+        { timeoutMs: 5000, retries: 1 }
+      );
       if (res.ok) {
         const json = (await res.json()) as { data?: Array<{ s?: string; d?: number[] }> };
         const rows = json.data ?? [];
@@ -779,14 +931,18 @@ export class ZodiceEngine extends DurableObject<Env> {
     const tvSymbol = this.preferences.tradingViewXauSymbol || 'OANDA:XAUUSD';
     // 1. Primary: TradingView Scanner CFD endpoint
     try {
-      const res = await fetch('https://scanner.tradingview.com/cfd/scan', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          symbols: { tickers: [tvSymbol] },
-          columns: ['close', 'open', 'change', 'bid', 'ask'],
-        }),
-      });
+      const res = await this.fetchWithRetry(
+        'https://scanner.tradingview.com/cfd/scan',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            symbols: { tickers: [tvSymbol] },
+            columns: ['close', 'open', 'change', 'bid', 'ask'],
+          }),
+        },
+        { timeoutMs: 5000, retries: 1 }
+      );
       if (res.ok) {
         const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
         const row = json.data?.[0]?.d;
@@ -831,8 +987,10 @@ export class ZodiceEngine extends DurableObject<Env> {
     // 2. Optional TwelveData fallback if user set TWELVEDATA_API_KEY secret
     if (this.env.TWELVEDATA_API_KEY) {
       try {
-        const tdRes = await fetch(
-          `https://api.twelvedata.com/price?symbol=XAU/USD&apikey=${encodeURIComponent(this.env.TWELVEDATA_API_KEY)}`
+        const tdRes = await this.fetchWithRetry(
+          `https://api.twelvedata.com/price?symbol=XAU/USD&apikey=${encodeURIComponent(this.env.TWELVEDATA_API_KEY)}`,
+          {},
+          { timeoutMs: 5000, retries: 1 }
         );
         if (tdRes.ok) {
           const tdJson = (await tdRes.json()) as { price?: string };
@@ -1091,65 +1249,197 @@ export class ZodiceEngine extends DurableObject<Env> {
   }
 
   public async alarm(): Promise<void> {
-    await this.ensureInitialized();
-    await this.pollMarketData();
-    const now = Date.now();
-    if (now - this.lastAnalysisAt >= 12_000) {
-      this.lastAnalysisAt = now;
-      await this.hydrateHistoricalCandles(false);
-      await this.refreshNews(false);
-      await this.refreshMacroAndProviders(false);
-      this.runAnalysisCycle(false);
-      if (now - this.lastCandlePersistAt >= 10 * 60_000) {
-        this.lastCandlePersistAt = now;
-        for (const tf of ACTIVE_FIVE_TFS) {
-          if (this.candles[tf].length > 0) {
-            this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf], 10));
+    let nextDelayMs = 12_000;
+    try {
+      this.wsMetrics.alarmRuns += 1;
+      this.wsMetrics.lastAlarmAt = Date.now();
+      await this.ensureInitialized();
+      if (!this.awaitingFreshFeed) {
+        await this.pollMarketData();
+        const now = Date.now();
+        if (now - this.lastAnalysisAt >= 12_000) {
+          this.lastAnalysisAt = now;
+          await this.hydrateHistoricalCandles(false);
+          await this.refreshNews(false);
+          await this.refreshMacroAndProviders(false);
+          this.runAnalysisCycle(false);
+          if (now - this.lastCandlePersistAt >= 10 * 60_000) {
+            this.lastCandlePersistAt = now;
+            for (const tf of ACTIVE_FIVE_TFS) {
+              if (this.candles[tf].length > 0) {
+                this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf], 10));
+              }
+            }
           }
         }
       }
+      this.wsMetrics.lastAlarmError = null;
+      // 1s live price refresh while clients are connected; 12s idle background poll
+      const hasClients = this.ctx.getWebSockets().length > 0;
+      nextDelayMs = hasClients ? 1_000 : 12_000;
+    } catch (err) {
+      this.wsMetrics.lastAlarmError = err instanceof Error ? err.message : String(err);
+      console.error('ZodiceEngine alarm error (rescheduling):', this.wsMetrics.lastAlarmError);
+      nextDelayMs = 5_000;
+    } finally {
+      try {
+        await this.ctx.storage.setAlarm(Date.now() + nextDelayMs);
+      } catch (alarmErr) {
+        console.error('ZodiceEngine setAlarm failed:', alarmErr);
+      }
     }
-    // 1s live price refresh while clients are connected; 12s idle background poll
-    const hasClients = this.ctx.getWebSockets().length > 0;
-    await this.ctx.storage.setAlarm(Date.now() + (hasClients ? 1_000 : 12_000));
   }
 
-  public async webSocketMessage(_ws: WebSocket, _message: string | ArrayBuffer): Promise<void> {
-    // Client keepalive / ping support
+  public async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    await this.ensureInitialized();
+    const now = Date.now();
+    this.wsMetrics.messagesReceived += 1;
+
+    try {
+      const prev = (ws.deserializeAttachment() as {
+        clientId?: string;
+        connectedAt?: number;
+        lastPingAt?: number;
+        lastMessageAt?: number;
+      } | null) ?? { clientId: 'ws_client', connectedAt: now, lastPingAt: now, lastMessageAt: now };
+      ws.serializeAttachment({
+        ...prev,
+        lastMessageAt: now,
+      });
+    } catch {
+      // ignore attachment serialization issues on closing socket
+    }
+
+    const raw = typeof message === 'string' ? message : new TextDecoder().decode(message);
+    if (!raw || raw.length > 4096) return;
+
+    if (raw === 'ping') {
+      this.wsMetrics.pingsHandled += 1;
+      this.sendToSocket(ws, JSON.stringify({ type: 'pong', ts: now, seq: this.broadcastSeq }));
+      return;
+    }
+
+    try {
+      const parsed = JSON.parse(raw) as { type?: string };
+      if (parsed?.type === 'ping') {
+        this.wsMetrics.pingsHandled += 1;
+        try {
+          const prev = (ws.deserializeAttachment() as Record<string, unknown> | null) ?? {};
+          ws.serializeAttachment({ ...prev, lastPingAt: now, lastMessageAt: now });
+        } catch {
+          // ignore
+        }
+        this.sendToSocket(ws, JSON.stringify({ type: 'pong', ts: now, seq: this.broadcastSeq }));
+      } else if (parsed?.type === 'sync') {
+        this.wsMetrics.syncRequests += 1;
+        this.sendSnapshotToSocket(ws);
+      }
+    } catch {
+      // ignore malformed keepalive frame
+    }
   }
 
   public async webSocketClose(ws: WebSocket, code: number, reason: string): Promise<void> {
-    ws.close(code, reason);
+    this.wsMetrics.lastDisconnectCode = code;
+    this.wsMetrics.lastDisconnectAt = Date.now();
+    this.closeWebSocketSafe(ws, code, reason || 'closed');
+  }
+
+  public async webSocketError(ws: WebSocket, error: unknown): Promise<void> {
+    this.wsMetrics.socketErrors += 1;
+    this.wsMetrics.lastDisconnectCode = 1011;
+    this.wsMetrics.lastDisconnectAt = Date.now();
+    console.warn('ZodiceEngine WebSocket error:', error instanceof Error ? error.message : String(error));
+    this.closeWebSocketSafe(ws, 1011, 'socket_error');
   }
 
   public async fetch(request: Request): Promise<Response> {
     await this.ensureInitialized();
     const url = new URL(request.url);
 
-    // WebSocket Upgrade (/ws) using WebSocket Hibernation
+    // WebSocket Upgrade (/ws) using WebSocket Hibernation with persistent attachment state
     if (url.pathname === '/ws' && request.headers.get('Upgrade') === 'websocket') {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
+      const now = Date.now();
+      const clientId = `ws_${now}_${Math.random().toString(36).slice(2, 7)}`;
       this.ctx.acceptWebSocket(server);
+      try {
+        server.serializeAttachment({
+          clientId,
+          connectedAt: now,
+          lastPingAt: now,
+          lastMessageAt: now,
+        });
+      } catch {
+        // ignore if unsupported in mock env
+      }
+      this.wsMetrics.totalConnections += 1;
       await this.ctx.storage.setAlarm(Date.now() + 1_000);
 
-      // Immediately send overview + active 5-TF candles on connect
-      server.send(JSON.stringify({ type: 'overview', payload: this.buildOverview(), ts: Date.now() }));
-      for (const tf of ACTIVE_FIVE_TFS) {
-        if (this.candles[tf].length > 0) {
-          server.send(
-            JSON.stringify({
-              type: 'candles',
-              payload: { timeframe: tf, candles: this.candles[tf] },
-              ts: Date.now(),
-            })
-          );
-        }
-      }
+      // Immediately send full snapshot so reconnecting clients resync with D1 state
+      this.sendSnapshotToSocket(server);
       return new Response(null, { status: 101, webSocket: client });
     }
 
     // Internal RPC routes called by worker/index.ts
+    if (url.pathname === '/internal/system/posture' && request.method === 'GET') {
+      const dbHealth = await this.d1.getSchemaHealth();
+      return Response.json({
+        awaitingFreshFeed: this.awaitingFreshFeed,
+        resetAt: this.lastResetAt,
+        tvStatus: this.tvStatus,
+        counts: dbHealth.tableCounts,
+        ws: this.getWebSocketHealth(),
+      });
+    }
+    if (url.pathname === '/internal/system/reset' && request.method === 'POST') {
+      this.awaitingFreshFeed = true;
+      this.lastResetAt = Date.now();
+      await this.d1.clearSignalsAndHistory();
+      this.signals = [];
+      this.trades = [];
+      this.alerts = [];
+      this.learning = [];
+      this.logs = [];
+      this.latestSignal = null;
+      this.filteredWaitCount = 0;
+      this.pushedSignalWebhookIds.clear();
+      const overview = this.buildOverview();
+      this.broadcast('overview', overview);
+      return Response.json({
+        ok: true,
+        resetAt: this.lastResetAt,
+        awaitingFreshFeed: true,
+        overview,
+      });
+    }
+    if (url.pathname === '/internal/system/resume' && request.method === 'POST') {
+      this.awaitingFreshFeed = false;
+      await this.pollMarketData();
+      await this.hydrateHistoricalCandles(false);
+      await this.refreshNews(false);
+      await this.refreshMacroAndProviders(false);
+      const overview = this.runAnalysisCycle(false);
+      await this.ctx.storage.setAlarm(Date.now() + 1_000);
+      return Response.json({
+        ok: true,
+        awaitingFreshFeed: false,
+        resetAt: this.lastResetAt,
+        overview,
+      });
+    }
+    if (url.pathname === '/internal/db/health' && request.method === 'GET') {
+      const dbHealth = await this.d1.getSchemaHealth();
+      return Response.json({ ...dbHealth, ws: this.getWebSocketHealth() });
+    }
+    if (url.pathname === '/internal/db/repair' && request.method === 'POST') {
+      const dbHealth = await this.d1.repairSchema();
+      return Response.json({ ...dbHealth, repaired: dbHealth.schemaReady, ws: this.getWebSocketHealth() });
+    }
+    if (url.pathname === '/internal/ws/health' && request.method === 'GET') {
+      return Response.json(this.getWebSocketHealth());
+    }
     if (url.pathname === '/internal/overview') {
       return Response.json(this.buildOverview());
     }
@@ -1705,7 +1995,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       headers['x-zodice-signature'] = 'sha256=' + Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, '0')).join('');
     }
     try {
-      const res = await fetch(targetUrl, { method: 'POST', headers, body });
+      const res = await this.fetchWithRetry(
+        targetUrl,
+        { method: 'POST', headers, body },
+        { timeoutMs: 6000, retries: 1 }
+      );
       this.lastSignalWebhookHttpStatus = res.status;
       if (res.ok) {
         this.signalWebhookPushCount += 1;

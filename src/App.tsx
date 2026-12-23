@@ -467,7 +467,7 @@ export default function App() {
     soundAlerts.bindUnlock();
   }, [loadAll]);
 
-  // Incremental WebSocket updates (never refreshes the whole dashboard)
+  // Incremental WebSocket updates with exponential backoff retry, heartbeat watchdog & hibernation resync
   useEffect(() => {
     const envWs = (import.meta as unknown as { env?: Record<string, string | undefined> }).env?.VITE_WS_URL;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -478,12 +478,103 @@ export default function App() {
         : `${proto}//${window.location.host}/ws`);
     let ws: WebSocket | null = null;
     let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let watchdogTimer: number | null = null;
+    let retryAttempt = 0;
+    let hasConnectedOnce = false;
+    let isDisposed = false;
+    let lastMessageAt = Date.now();
+    let lastSeq = 0;
+
+    const clearTimers = () => {
+      if (reconnectTimer !== null) {
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+      }
+      if (pingTimer !== null) {
+        clearInterval(pingTimer);
+        pingTimer = null;
+      }
+      if (watchdogTimer !== null) {
+        clearInterval(watchdogTimer);
+        watchdogTimer = null;
+      }
+    };
+
+    const scheduleReconnect = () => {
+      if (isDisposed || reconnectTimer !== null) return;
+      const baseMs = Math.min(30_000, 1_000 * Math.pow(2, retryAttempt));
+      const jitterMs = Math.floor(Math.random() * 500);
+      retryAttempt = Math.min(retryAttempt + 1, 6);
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        connect();
+      }, baseMs + jitterMs);
+    };
+
+    const sendJson = (payload: Record<string, unknown>) => {
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(JSON.stringify(payload));
+        } catch {
+          // ignore send error; watchdog/onclose will reconnect
+        }
+      }
+    };
 
     const connect = () => {
-      ws = new WebSocket(wsUrl);
+      if (isDisposed) return;
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+        return;
+      }
+      clearTimers();
+      try {
+        ws = new WebSocket(wsUrl);
+      } catch {
+        scheduleReconnect();
+        return;
+      }
+
+      ws.onopen = () => {
+        if (isDisposed) {
+          ws?.close(1000, 'client_unmount');
+          return;
+        }
+        retryAttempt = 0;
+        lastMessageAt = Date.now();
+        if (hasConnectedOnce) {
+          // Request fresh D1/DO snapshot after every reconnect
+          sendJson({ type: 'sync', ts: Date.now() });
+        }
+        hasConnectedOnce = true;
+
+        pingTimer = window.setInterval(() => {
+          sendJson({ type: 'ping', ts: Date.now() });
+        }, 20_000);
+
+        watchdogTimer = window.setInterval(() => {
+          if (Date.now() - lastMessageAt > 50_000) {
+            try {
+              ws?.close(4000, 'heartbeat_timeout');
+            } catch {
+              // ignore
+            }
+          }
+        }, 10_000);
+      };
+
       ws.onmessage = (evt) => {
+        lastMessageAt = Date.now();
         try {
-          const msg = JSON.parse(evt.data) as { type: string; payload: unknown };
+          const msg = JSON.parse(evt.data) as { type: string; payload: unknown; seq?: number };
+          if (msg.type === 'pong') return;
+          if (typeof msg.seq === 'number') {
+            if (lastSeq > 0 && msg.seq > lastSeq + 1) {
+              // Sequence gap detected after hibernation/drop — resync full snapshot
+              sendJson({ type: 'sync', ts: Date.now() });
+            }
+            lastSeq = Math.max(lastSeq, msg.seq);
+          }
           if (msg.type === 'tick') {
             setOverview((prev) =>
               prev ? { ...prev, tick: msg.payload as SystemOverviewPayload['tick'] } : prev
@@ -529,15 +620,58 @@ export default function App() {
           // Ignore malformed WS frame
         }
       };
+
+      ws.onerror = () => {
+        try {
+          ws?.close(4001, 'socket_error');
+        } catch {
+          // ignore
+        }
+      };
+
       ws.onclose = () => {
-        reconnectTimer = window.setTimeout(connect, 3000);
+        if (pingTimer !== null) {
+          clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (watchdogTimer !== null) {
+          clearInterval(watchdogTimer);
+          watchdogTimer = null;
+        }
+        ws = null;
+        scheduleReconnect();
       };
     };
 
+    const handleResume = () => {
+      if (isDisposed || document.visibilityState === 'hidden') return;
+      if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
+        retryAttempt = 0;
+        connect();
+      } else if (ws.readyState === WebSocket.OPEN) {
+        sendJson({ type: 'ping', ts: Date.now() });
+        if (Date.now() - lastMessageAt > 30_000) {
+          sendJson({ type: 'sync', ts: Date.now() });
+        }
+      }
+    };
+
+    window.addEventListener('online', handleResume);
+    document.addEventListener('visibilitychange', handleResume);
+
     connect();
     return () => {
-      if (reconnectTimer) clearTimeout(reconnectTimer);
-      ws?.close();
+      isDisposed = true;
+      window.removeEventListener('online', handleResume);
+      document.removeEventListener('visibilitychange', handleResume);
+      clearTimers();
+      if (ws) {
+        try {
+          ws.close(1000, 'client_unmount');
+        } catch {
+          // ignore
+        }
+      }
     };
   }, []);
 

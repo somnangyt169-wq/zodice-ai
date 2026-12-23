@@ -114,16 +114,46 @@ export default {
     try {
       // ==================== HEALTH & OVERVIEW ====================
       if (pathname === '/api/health') {
-        const ovRes = await getEngineStub(env).fetch('https://zodice-engine/internal/overview');
+        const [ovRes, wsRes] = await Promise.all([
+          getEngineStub(env).fetch('https://zodice-engine/internal/overview'),
+          getEngineStub(env).fetch('https://zodice-engine/internal/ws/health'),
+        ]);
         const ov = (await ovRes.json()) as { tvStatus?: { state?: string; feedStatus?: string } };
+        const ws = (await wsRes.json().catch(() => null)) as Record<string, unknown> | null;
         return jsonResponse({
           ok: true,
           product: 'ZODICE TRADING INTELLIGENT (CLOUDFLARE WORKER + D1 + DO)',
           tvState: ov.tvStatus?.state ?? 'CONNECTING',
           feedStatus: ov.tvStatus?.feedStatus ?? 'DISCONNECTED',
+          storageDegraded: isD1QuotaCooldownActive(),
           zeroApiKeysRequired: true,
+          ws,
           timestamp: Date.now(),
         });
+      }
+
+      if (pathname === '/api/system/posture' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/system/posture');
+      }
+
+      if (pathname === '/api/system/reset' && request.method === 'POST') {
+        return forwardToEngine(env, '/internal/system/reset', { method: 'POST' });
+      }
+
+      if (pathname === '/api/system/resume' && request.method === 'POST') {
+        return forwardToEngine(env, '/internal/system/resume', { method: 'POST' });
+      }
+
+      if (pathname === '/api/db/health' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/db/health');
+      }
+
+      if (pathname === '/api/db/repair' && request.method === 'POST') {
+        return forwardToEngine(env, '/internal/db/repair', { method: 'POST' });
+      }
+
+      if (pathname === '/api/ws/health' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/ws/health');
       }
 
       if (pathname === '/api/overview') {
