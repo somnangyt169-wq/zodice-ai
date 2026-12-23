@@ -331,7 +331,7 @@ export default {
         return forwardToEngine(env, '/internal/providers');
       }
       if (pathname === '/api/providers/refresh' && request.method === 'POST') {
-        return forwardToEngine(env, '/internal/v3');
+        return forwardToEngine(env, '/internal/v3?force=1');
       }
       if (pathname === '/api/providers/configure' && request.method === 'POST') {
         const body = await request.text();

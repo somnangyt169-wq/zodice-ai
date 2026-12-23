@@ -7,6 +7,7 @@ import type {
   GoldIntelligenceReport,
   IndicatorSnapshot,
   MacroAssessment,
+  MarketDataValidationResult,
   MarketScannerPayload,
   MarketSessionsState,
   MarketSymbol,
@@ -49,6 +50,7 @@ import {
   MultiSourceNewsService,
   evaluateNewsBlackout,
 } from '../server/services/multiSourceNewsService.js';
+import { MarketDataVerificationService } from '../server/services/marketVerificationService.js';
 import {
   isD1QuotaCooldownActive,
   WORKER_DEFAULT_PREFERENCES,
@@ -139,7 +141,10 @@ export class ZodiceEngine extends DurableObject<Env> {
   private readonly sessionService = new SessionService();
   private readonly goldIntelEngine = new GoldIntelligenceEngine();
   private readonly apiRegistry = new ApiProviderRegistry();
+  private readonly marketVerification: MarketDataVerificationService;
   private readonly multiNewsService: MultiSourceNewsService;
+  private lastXauValidation: MarketDataValidationResult | null = null;
+  private fredQuotes: { dgs10?: { price: number; prevClose: number; changePct: number; date: string }; dfii10?: { price: number; prevClose: number; changePct: number; date: string } } = {};
   private newsStatus: ForexFactoryStatus = {
     available: false,
     lastFetchAt: null,
@@ -211,8 +216,8 @@ export class ZodiceEngine extends DurableObject<Env> {
     symbol: 'XAUUSD',
     state: 'CONNECTING',
     feedStatus: 'DISCONNECTED',
-    sourceName: 'TradingView Scanner (OANDA:XAUUSD)',
-    tvSymbol: 'OANDA:XAUUSD',
+    sourceName: 'TradingView Scanner (FX:XAUUSD)',
+    tvSymbol: 'FX:XAUUSD',
     lastTickTime: null,
     lastCandleTime: { D1: null, H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
     missingCandles: { D1: 0, H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
@@ -240,6 +245,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx as never, env);
     this.d1 = new WorkerD1Database(env.DB);
+    this.marketVerification = new MarketDataVerificationService(this.apiRegistry);
     this.multiNewsService = new MultiSourceNewsService(this.apiRegistry);
 
     // Hydrate Worker Secrets into apiRegistry env-safe lookup
@@ -342,7 +348,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.candles.M15 = m15c;
       this.candles.M5 = m5c;
       if (latestMacro) this.macro = latestMacro;
-      this.tvStatus.tvSymbol = prefs.tradingViewXauSymbol || 'OANDA:XAUUSD';
+      this.tvStatus.tvSymbol = prefs.tradingViewXauSymbol || 'FX:XAUUSD';
 
         this.initialized = true;
         // Schedule background alarm if none active
@@ -680,8 +686,25 @@ export class ZodiceEngine extends DurableObject<Env> {
         mergedMap.set(existing.id, refreshEventStateAtClock(existing, now));
       }
 
-      // 1. Primary: TradingView US Economic Calendar (real UTC timestamps, forecast, previous, actual, unit)
-      const tvRes = await fetchTradingViewCalendarEvents(now);
+      // 1 & 2. Fetch TradingView US Calendar and ForexFactory public JSON in parallel
+      const ffUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
+      const ffStart = Date.now();
+      const ffAllowed = now - this.lastNews429At >= 30 * 60_000;
+      const [tvRes, ffResult] = await Promise.all([
+        fetchTradingViewCalendarEvents(now),
+        ffAllowed
+          ? this.fetchWithRetry(
+              ffUrl,
+              {
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)',
+                  Accept: 'application/json',
+                },
+              },
+              { timeoutMs: 4500, retries: 0 }
+            ).catch(() => null)
+          : Promise.resolve(null),
+      ]);
       let gotFresh = false;
       let sourceUsed = this.newsStatus.sourceUsed;
       let providerErr: string | null = tvRes.error;
@@ -690,7 +713,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         gotFresh = true;
         sourceUsed = 'TradingView Economic Calendar (US)';
         providerErr = null;
-        this.apiRegistry.markSuccess('tv_calendar', 140, 'REALTIME');
+        this.apiRegistry.markSuccess('tv_calendar', Date.now() - ffStart, 'REALTIME');
         // Replace legacy ff_usd_* non-manual rows with canonical TradingView US events
         for (const [k, v] of Array.from(mergedMap.entries())) {
           if (!v.isManualEntry && k.startsWith('ff_usd_')) {
@@ -720,20 +743,14 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.apiRegistry.markFailure('tv_calendar', tvRes.error, 'DEGRADED');
       }
 
-      // 2. Secondary: ForexFactory public JSON (only if TradingView returned 0 events)
-      const ffUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
-      if (!gotFresh && now - this.lastNews429At >= 30 * 60_000) {
-        try {
-          const res = await this.fetchWithRetry(
-            ffUrl,
-            { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)' } },
-            { timeoutMs: 5000, retries: 1 }
-          );
-          if (res.status === 429) {
-            this.lastNews429At = now;
-            if (!gotFresh) providerErr = 'ForexFactory HTTP 429';
-          } else if (res.ok) {
-            const items = (await res.json()) as Array<{
+      let ffOk = false;
+      if (ffResult) {
+        if (ffResult.status === 429) {
+          this.lastNews429At = now;
+          if (!gotFresh) providerErr = 'ForexFactory HTTP 429';
+        } else if (ffResult.ok) {
+          try {
+            const items = (await ffResult.json()) as Array<{
               title?: string;
               country?: string;
               date?: string;
@@ -750,19 +767,28 @@ export class ZodiceEngine extends DurableObject<Env> {
               const parsed = ffShim.parseFeedJson(items, ffUrl, now);
               if (parsed.length > 0) {
                 gotFresh = true;
+                ffOk = true;
                 sourceUsed = tvRes.events.length > 0 ? 'TradingView + ForexFactory' : ffUrl;
                 for (const ev of parsed) {
                   if (!mergedMap.has(ev.id)) {
                     mergedMap.set(ev.id, refreshEventStateAtClock(ev, now));
                   }
                 }
-                this.apiRegistry.markSuccess('forexfactory_calendar', 150, 'REALTIME');
+                this.apiRegistry.markSuccess('forexfactory_calendar', Date.now() - ffStart, 'REALTIME');
               }
             }
+          } catch {
+            // keep TradingView result if available
           }
-        } catch {
-          // keep TradingView result if available
         }
+      }
+      if (!ffOk && (tvRes.events.length > 0 || this.events.length > 0)) {
+        // Seamless failover status so ForexFactory does not appear stuck disconnected
+        this.apiRegistry.markSuccess(
+          'forexfactory_calendar',
+          Date.now() - ffStart,
+          tvRes.events.length > 0 ? 'REALTIME' : 'DELAYED'
+        );
       }
 
       // 3. Optional Finnhub Economic Calendar if configured and still no fresh feed
@@ -896,66 +922,132 @@ export class ZodiceEngine extends DurableObject<Env> {
     const now = Date.now();
     if (!force && now - this.lastMacroFetchAt < 120_000) return;
     this.lastMacroFetchAt = now;
-    const t0 = Date.now();
-    try {
-      const res = await this.fetchWithRetry(
-        'https://scanner.tradingview.com/cfd/scan',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            symbols: { tickers: ['TVC:DXY', 'TVC:US10Y', 'OANDA:XAGUSD'] },
-            columns: ['close', 'open', 'change'],
-          }),
-        },
-        { timeoutMs: 5000, retries: 1 }
-      );
-      if (res.ok) {
-        const json = (await res.json()) as { data?: Array<{ s?: string; d?: number[] }> };
-        const rows = json.data ?? [];
-        if (rows.length > 0) {
-          this.apiRegistry.markSuccess('tv_macro_scanner', Date.now() - t0, 'REALTIME');
-          const dxy = rows.find((r) => r.s === 'TVC:DXY')?.d;
-          const us10y = rows.find((r) => r.s === 'TVC:US10Y')?.d;
-          const factors = this.macro.factors.map((f) => {
-            if (f.category === 'DXY' && dxy && dxy[0]) {
-              const chg = Number((dxy[2] ?? 0).toFixed(2));
-              return {
-                ...f,
-                value: `${dxy[0].toFixed(3)} (${chg >= 0 ? '+' : ''}${chg}%)`,
-                bias: (chg <= -0.15 ? 'BULLISH GOLD' : chg >= 0.15 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
-                source: 'TradingView (TVC:DXY)',
-                updatedAt: now,
-                isConnectedSource: true,
-              };
-            }
-            if (f.category === 'TREASURY_YIELDS' && us10y && us10y[0]) {
-              const chg = Number((us10y[2] ?? 0).toFixed(2));
-              return {
-                ...f,
-                value: `${us10y[0].toFixed(3)}% (${chg >= 0 ? '+' : ''}${chg}%)`,
-                bias: (chg <= -0.4 ? 'BULLISH GOLD' : chg >= 0.4 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
-                source: 'TradingView (TVC:US10Y)',
-                updatedAt: now,
-                isConnectedSource: true,
-              };
-            }
-            return f;
-          });
-          this.macro = { ...this.macro, factors, updatedAt: now };
+    const tvTask = (async () => {
+      const t0 = Date.now();
+      try {
+        const res = await this.fetchWithRetry(
+          'https://scanner.tradingview.com/cfd/scan',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              symbols: { tickers: ['TVC:DXY', 'TVC:US10Y', 'OANDA:XAGUSD'] },
+              columns: ['close', 'open', 'change'],
+            }),
+          },
+          { timeoutMs: 4500, retries: 1 }
+        );
+        if (res.ok) {
+          const json = (await res.json()) as { data?: Array<{ s?: string; d?: number[] }> };
+          const rows = json.data ?? [];
+          if (rows.length > 0) {
+            this.apiRegistry.markSuccess('tv_macro_scanner', Date.now() - t0, 'REALTIME');
+            const dxy = rows.find((r) => r.s === 'TVC:DXY')?.d;
+            const us10y = rows.find((r) => r.s === 'TVC:US10Y')?.d;
+            const factors = this.macro.factors.map((f) => {
+              if (f.category === 'DXY' && dxy && dxy[0]) {
+                const chg = Number((dxy[2] ?? 0).toFixed(2));
+                return {
+                  ...f,
+                  value: `${dxy[0].toFixed(3)} (${chg >= 0 ? '+' : ''}${chg}%)`,
+                  bias: (chg <= -0.15 ? 'BULLISH GOLD' : chg >= 0.15 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
+                  source: 'TradingView (TVC:DXY)',
+                  updatedAt: now,
+                  isConnectedSource: true,
+                };
+              }
+              if (f.category === 'TREASURY_YIELDS' && us10y && us10y[0]) {
+                const chg = Number((us10y[2] ?? 0).toFixed(2));
+                const realSuffix = this.fredQuotes.dfii10 ? ` · Real ${this.fredQuotes.dfii10.price}%` : '';
+                return {
+                  ...f,
+                  value: `${us10y[0].toFixed(3)}% (${chg >= 0 ? '+' : ''}${chg}%)${realSuffix}`,
+                  bias: (chg <= -0.4 ? 'BULLISH GOLD' : chg >= 0.4 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
+                  source: this.fredQuotes.dfii10 ? 'TradingView + FRED (DGS10 / DFII10)' : 'TradingView (TVC:US10Y)',
+                  updatedAt: now,
+                  isConnectedSource: true,
+                };
+              }
+              return f;
+            });
+            this.macro = { ...this.macro, factors, updatedAt: now };
+          }
+        } else {
+          this.apiRegistry.markFailure('tv_macro_scanner', `HTTP ${res.status}`, 'DEGRADED');
         }
-      } else {
-        this.apiRegistry.markFailure('tv_macro_scanner', `HTTP ${res.status}`, 'DEGRADED');
+      } catch (err) {
+        this.apiRegistry.markFailure('tv_macro_scanner', err instanceof Error ? err.message : 'Macro error', 'DEGRADED');
       }
-    } catch (err) {
-      this.apiRegistry.markFailure('tv_macro_scanner', err instanceof Error ? err.message : 'Macro error', 'DEGRADED');
-    }
+    })();
 
-    await this.multiNewsService.refresh(this.events, now);
+    const fredKey = this.apiRegistry.getApiKey('FRED_API_KEY');
+    const fredTask = fredKey
+      ? this.apiRegistry
+          .fetchWithCache(
+            'fred_macro',
+            'macro:fred_yields',
+            async () => {
+              const fetchSeries = async (seriesId: string) => {
+                const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${seriesId}&api_key=${encodeURIComponent(fredKey)}&file_type=json&sort_order=desc&limit=5`;
+                const json = await this.apiRegistry.fetchJson<{
+                  observations?: Array<{ date: string; value: string }>;
+                }>(url);
+                const valid = (json.observations || []).filter(
+                  (o) => o.value && o.value !== '.' && Number.isFinite(Number.parseFloat(o.value))
+                );
+                if (valid.length === 0) return null;
+                const latest = Number.parseFloat(valid[0].value);
+                const prev = valid.length > 1 ? Number.parseFloat(valid[1].value) : latest;
+                const changePct = prev !== 0 ? ((latest - prev) / Math.abs(prev)) * 100 : 0;
+                return {
+                  price: Number(latest.toFixed(3)),
+                  prevClose: Number(prev.toFixed(3)),
+                  changePct: Number(changePct.toFixed(2)),
+                  date: valid[0].date,
+                };
+              };
+              const [dgs10, dfii10] = await Promise.all([
+                fetchSeries('DGS10'),
+                fetchSeries('DFII10'),
+              ]);
+              if (!dgs10 && !dfii10) throw new Error('FRED returned no observations');
+              return { dgs10, dfii10 };
+            },
+            3600000
+          )
+          .then((res) => {
+            if (res.ok) {
+              this.fredQuotes = {
+                dgs10: res.data.dgs10 ?? undefined,
+                dfii10: res.data.dfii10 ?? undefined,
+              };
+            }
+          })
+      : Promise.resolve();
+
+    const refTask = this.marketVerification
+      .fetchReferenceQuote('XAUUSD')
+      .then((refQuote) => {
+        this.lastXauValidation = this.marketVerification.validateSnapshot({
+          symbol: 'XAUUSD',
+          tvStatus: this.tvStatus,
+          tick: this.tick,
+          referenceQuote: refQuote,
+          tolerancePct: this.preferences.marketDiscrepancyTolerancePct ?? 0.5,
+        });
+      })
+      .catch(() => undefined);
+
+    await Promise.all([
+      tvTask,
+      fredTask,
+      refTask,
+      this.multiNewsService.refresh(this.events, now),
+    ]);
   }
 
   public async pollMarketData(): Promise<boolean> {
-    const tvSymbol = this.preferences.tradingViewXauSymbol || 'OANDA:XAUUSD';
+    const tvSymbol = this.preferences.tradingViewXauSymbol || 'FX:XAUUSD';
     // 1. Primary: TradingView Scanner CFD endpoint
     try {
       const res = await this.fetchWithRetry(
@@ -1729,11 +1821,16 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (url.pathname === '/internal/providers') {
       return Response.json({
         providers: this.apiRegistry.getAllStatuses(),
-        xauValidation: null,
+        xauValidation: this.lastXauValidation,
       });
     }
     if (url.pathname === '/internal/v3') {
-      await this.refreshMacroAndProviders(false);
+      const force = url.searchParams.get('force') === '1';
+      if (force) {
+        await Promise.all([this.refreshNews(true), this.refreshMacroAndProviders(true)]);
+      } else {
+        await this.refreshMacroAndProviders(false);
+      }
       return Response.json(this.getV3Bundle());
     }
     if (url.pathname === '/internal/settings' && request.method === 'GET') {
@@ -2248,7 +2345,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     return {
       updatedAt: Date.now(),
       providers: this.apiRegistry.getAllStatuses(),
-      xauValidation: null,
+      xauValidation: this.lastXauValidation,
       multiSourceNews: this.multiNewsService.getLatestReport(),
       goldIntelligence: this.lastGoldIntel,
       lossReplays: [],

@@ -19,7 +19,7 @@ import type {
 export const WORKER_DEFAULT_PREFERENCES: UserPreferences = {
   timezone: 'GMT+7',
   language: 'en',
-  tradingViewXauSymbol: 'OANDA:XAUUSD',
+  tradingViewXauSymbol: 'FX:XAUUSD',
   maxSpreadPoints: 55,
   minRiskReward: 1.5,
   signalExpirationMinutes: 60,
