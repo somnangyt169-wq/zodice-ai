@@ -30,14 +30,25 @@ function isNearDuplicate(a: string, b: string): boolean {
   return union > 0 && inter / union >= 0.65;
 }
 
+function decodeXmlEntities(text: string): string {
+  return text
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;|&apos;/g, "'")
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex) => String.fromCharCode(Number.parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_m, num) => String.fromCharCode(Number.parseInt(num, 10)));
+}
+
 function parseRssItems(xml: string, publisher: string): Array<{ title: string; url: string; publishedAt: number }> {
   const items: Array<{ title: string; url: string; publishedAt: number }> = [];
   const matches = xml.match(/<item[\s\S]*?<\/item>/gi) || [];
-  for (const block of matches.slice(0, 15)) {
+  for (const block of matches.slice(0, 12)) {
     const rawTitle = block.match(/<title>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/title>/i)?.[1] ?? '';
     const link = block.match(/<link>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/link>/i)?.[1] ?? '';
     const pubDate = block.match(/<pubDate>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/pubDate>/i)?.[1] ?? '';
-    const title = rawTitle.replace(/<[^>]+>/g, '').trim();
+    const title = decodeXmlEntities(rawTitle.replace(/<[^>]+>/g, '')).trim();
     if (!title) continue;
     const ts = pubDate ? Date.parse(pubDate) : Date.now();
     items.push({
@@ -219,7 +230,94 @@ export class MultiSourceNewsService {
     });
 
 
-    // 4. Optional Finnhub News API when FINNHUB_API_KEY is configured in backend env
+    // 2. Public Multi-Source Gold & Macro RSS feeds (Google News Gold, CNBC Economy, Investing Commodities)
+    const rssFeeds = [
+      {
+        publisher: 'Google News Gold & Fed',
+        url: 'https://news.google.com/rss/search?q=XAUUSD+OR+gold+price+Fed&hl=en-US&gl=US&ceid=US:en',
+      },
+      {
+        publisher: 'CNBC Economy',
+        url: 'https://www.cnbc.com/id/20910258/device/rss/rss.html',
+      },
+      {
+        publisher: 'Investing.com Commodities',
+        url: 'https://www.investing.com/rss/news_11.rss',
+      },
+    ];
+    const rssRes = await this.registry.fetchWithCache(
+      'crypto_rss_multi',
+      'news:rss:gold_macro_multi',
+      async () => {
+        const fetched: NewsIntelligenceArticle[] = [];
+        const perSource: MultiSourceNewsReport['sourceSummaries'] = [];
+        await Promise.allSettled(
+          rssFeeds.map(async (feed) => {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 7000);
+            try {
+              const res = await fetch(feed.url, {
+                signal: controller.signal,
+                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)' },
+              });
+              if (!res.ok) {
+                perSource.push({ source: feed.publisher, ok: false, count: 0, freshness: 'UNAVAILABLE' });
+                return;
+              }
+              const xml = await res.text();
+              const parsed = parseRssItems(xml, feed.publisher);
+              perSource.push({
+                source: feed.publisher,
+                ok: parsed.length > 0,
+                count: parsed.length,
+                freshness: parsed.length > 0 ? 'REALTIME' : 'UNAVAILABLE',
+              });
+              for (let i = 0; i < parsed.length; i++) {
+                const item = parsed[i];
+                const scored = scoreHeadline(item.title, now, item.publishedAt);
+                fetched.push({
+                  id: `rss_${feed.publisher.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.publishedAt}_${i}`,
+                  headline: item.title,
+                  headlineKm: item.title,
+                  publisher: feed.publisher,
+                  publishedAt: item.publishedAt,
+                  url: item.url,
+                  category: scored.category,
+                  reliability: 'VERIFIED_MEDIA',
+                  impact: scored.impact,
+                  sentiment: scored.sentiment,
+                  instruments: scored.instruments,
+                  consensusCount: 1,
+                  pricedInAssessment: 'Headlines provide macro context — confirm price action on H1/M15/M5 before entering.',
+                  summaryEn: `${feed.publisher}: ${item.title}`,
+                  summaryKm: `${feed.publisher}: ${item.title}`,
+                });
+              }
+            } finally {
+              clearTimeout(timer);
+            }
+          })
+        );
+        if (fetched.length === 0) {
+          throw new Error('All public RSS feeds returned empty or unreachable');
+        }
+        return { fetched, perSource };
+      },
+      300000
+    );
+    if (rssRes.ok) {
+      rawArticles.push(...rssRes.data.fetched);
+      sourceSummaries.push(...rssRes.data.perSource);
+    } else {
+      sourceSummaries.push({
+        source: 'Public Gold & Macro RSS',
+        ok: false,
+        count: 0,
+        freshness: 'UNAVAILABLE',
+      });
+    }
+
+    // 3. Optional Finnhub News API when FINNHUB_API_KEY is configured in backend env
     const finnhubKey = this.registry.getApiKey('FINNHUB_API_KEY');
     if (finnhubKey) {
       const fhRes = await this.registry.fetchWithCache(

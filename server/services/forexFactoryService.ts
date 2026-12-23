@@ -6,6 +6,7 @@ import type {
   NewsSurprise,
 } from '../../shared/types.js';
 import type { AppDatabase } from '../db/database.js';
+import type { ApiProviderRegistry } from './apiRegistry.js';
 
 const TRACKED_USD_KEYWORDS = [
   'cpi',
@@ -132,7 +133,10 @@ export class ForexFactoryService extends EventEmitter {
   private timer: NodeJS.Timeout | null = null;
   private rateLimitedUntil = 0;
 
-  constructor(private readonly db: AppDatabase) {
+  constructor(
+    private readonly db: AppDatabase,
+    private readonly apiRegistry?: ApiProviderRegistry
+  ) {
     super();
     const cached = this.db.getEconomicEvents(10);
     if (cached.length > 0) {
@@ -357,41 +361,36 @@ export class ForexFactoryService extends EventEmitter {
 
     try {
       // First check public Forex Factory calendar JSON feed (sanctioned public feed)
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(publicJsonUrl, {
-        signal: controller.signal,
-        headers: { 'User-Agent': 'AI_SMART_XAUUSD/2.0' },
-      });
-      clearTimeout(timer);
-
-      if (res.status === 429) {
-        this.rateLimitedUntil = now + 15 * 60 * 1000;
-        const cached = this.db.getEconomicEvents(100);
-        if (cached.length > 0 || tvEvents.length > 0) {
-          const base = cached.length > 0 ? cached : tvEvents;
-          const merged = cached.length > 0 ? this.mergeActuals(base, tvEvents, now) : tvEvents;
-          if (merged.length > 0) {
-            this.db.upsertEconomicEvents(merged);
-            this.emit('events', this.getEvents());
+      const fetchFf = async () => {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 8000);
+        try {
+          const res = await fetch(publicJsonUrl, {
+            signal: controller.signal,
+            headers: { 'User-Agent': 'AI_SMART_XAUUSD/2.0' },
+          });
+          if (res.status === 429) {
+            this.rateLimitedUntil = now + 15 * 60 * 1000;
+            throw new Error('HTTP 429 from Forex Factory public feed');
           }
-          this.status = {
-            available: true,
-            lastFetchAt: now,
-            sourceUsed: tvEvents.length > 0 ? 'TradingView Economic Calendar + FF Cache' : primaryUrl,
-            errorMessage: null,
-            isStale: false,
-          };
-          return this.status;
+          if (!res.ok) {
+            throw new Error(`HTTP ${res.status} from Forex Factory public feed`);
+          }
+          return (await res.json()) as Array<{
+            title?: string;
+            country?: string;
+            date?: string;
+            impact?: string;
+            forecast?: string;
+            previous?: string;
+            actual?: string;
+          }>;
+        } finally {
+          clearTimeout(timer);
         }
-        throw new Error('HTTP 429 from Forex Factory public feed');
-      }
+      };
 
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} from Forex Factory public feed`);
-      }
-
-      const json = (await res.json()) as Array<{
+      let json: Array<{
         title?: string;
         country?: string;
         date?: string;
@@ -400,6 +399,64 @@ export class ForexFactoryService extends EventEmitter {
         previous?: string;
         actual?: string;
       }>;
+
+      if (this.apiRegistry) {
+        const ffRes = await this.apiRegistry.fetchWithCache(
+          'forexfactory_calendar',
+          'calendar:forexfactory_json',
+          fetchFf,
+          600000
+        );
+        if (!ffRes.ok) {
+          if (ffRes.error.includes('429')) {
+            const cached = this.db.getEconomicEvents(100);
+            if (cached.length > 0 || tvEvents.length > 0) {
+              const base = cached.length > 0 ? cached : tvEvents;
+              const merged = cached.length > 0 ? this.mergeActuals(base, tvEvents, now) : tvEvents;
+              if (merged.length > 0) {
+                this.db.upsertEconomicEvents(merged);
+                this.emit('events', this.getEvents());
+              }
+              this.status = {
+                available: true,
+                lastFetchAt: now,
+                sourceUsed: tvEvents.length > 0 ? 'TradingView Economic Calendar + FF Cache' : primaryUrl,
+                errorMessage: null,
+                isStale: false,
+              };
+              return this.status;
+            }
+          }
+          throw new Error(ffRes.error);
+        }
+        json = ffRes.data;
+      } else {
+        try {
+          json = await fetchFf();
+        } catch (ffErr) {
+          const msg = ffErr instanceof Error ? ffErr.message : '';
+          if (msg.includes('429')) {
+            const cached = this.db.getEconomicEvents(100);
+            if (cached.length > 0 || tvEvents.length > 0) {
+              const base = cached.length > 0 ? cached : tvEvents;
+              const merged = cached.length > 0 ? this.mergeActuals(base, tvEvents, now) : tvEvents;
+              if (merged.length > 0) {
+                this.db.upsertEconomicEvents(merged);
+                this.emit('events', this.getEvents());
+              }
+              this.status = {
+                available: true,
+                lastFetchAt: now,
+                sourceUsed: tvEvents.length > 0 ? 'TradingView Economic Calendar + FF Cache' : primaryUrl,
+                errorMessage: null,
+                isStale: false,
+              };
+              return this.status;
+            }
+          }
+          throw ffErr;
+        }
+      }
 
       let parsed = this.parseFeedJson(json, primaryUrl, now);
       if (tvEvents.length > 0) {
@@ -446,81 +503,112 @@ export class ForexFactoryService extends EventEmitter {
     }
   }
 
+  public async refreshTradingViewCalendar(now = Date.now()): Promise<EconomicEvent[]> {
+    const tvEvents = await this.fetchTradingViewUsCalendar(now);
+    if (tvEvents.length > 0) {
+      const cached = this.db.getEconomicEvents(100);
+      const merged = cached.length > 0 ? this.mergeActuals(cached, tvEvents, now) : tvEvents;
+      if (merged.length > 0) {
+        this.db.upsertEconomicEvents(merged);
+        this.emit('events', this.getEvents());
+      }
+    }
+    return tvEvents;
+  }
+
   private async fetchTradingViewUsCalendar(now: number): Promise<EconomicEvent[]> {
-    try {
+    const fetchRaw = async (): Promise<EconomicEvent[]> => {
       const fromIso = new Date(now - 3 * 86400000).toISOString();
       const toIso = new Date(now + 5 * 86400000).toISOString();
       const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&countries=US`;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(url, {
-        signal: controller.signal,
-        headers: {
-          Origin: 'https://www.tradingview.com',
-          Referer: 'https://www.tradingview.com/',
-          'User-Agent': 'Mozilla/5.0',
-        },
-      });
-      clearTimeout(timer);
-      if (!res.ok) return [];
-      const data = (await res.json()) as {
-        result?: Array<{
-          id?: string;
-          title?: string;
-          indicator?: string;
-          date?: string;
-          importance?: number;
-          actual?: number | null;
-          forecast?: number | null;
-          previous?: number | null;
-          unit?: string;
-          currency?: string;
-          source_url?: string;
-        }>;
-      };
-      const items = data.result ?? [];
-      const fmtVal = (v: number | null | undefined, unit?: string): string | null => {
-        if (v === null || v === undefined || Number.isNaN(v)) return null;
-        return `${v}${unit ? unit : ''}`;
-      };
-      const out: EconomicEvent[] = [];
-      for (const item of items) {
-        if (!item.title || !item.date) continue;
-        const ts = Date.parse(item.date);
-        if (Number.isNaN(ts)) continue;
-        const iso = new Date(ts).toISOString();
-        const impact: NewsImpact =
-          item.importance === 1 ? 'HIGH' : item.importance === 0 ? 'MEDIUM' : 'LOW';
-        const actual = fmtVal(item.actual, item.unit);
-        const forecast = fmtVal(item.forecast, item.unit);
-        const previous = fmtVal(item.previous, item.unit);
-        const surprise = classifySurprise(item.title, actual, forecast);
-        const interp = buildInterpretations(item.title, surprise, actual, forecast);
-        out.push({
-          id: this.normalizeEventId(item.title, ts),
-          title: item.title,
-          currency: item.currency || 'USD',
-          date: iso.slice(0, 10),
-          timeUtc: iso.slice(11, 16),
-          timestamp: ts,
-          impact,
-          previous,
-          forecast,
-          actual,
-          releaseStatus: actual ? 'RELEASED' : ts < now - 900000 ? 'DELAYED' : 'UPCOMING',
-          surprise,
-          lifecycle: determineLifecycle(ts, actual, now),
-          usdInterpretation: interp.usd,
-          goldInterpretation: interp.gold,
-          preReleaseAnalysis: `Monitoring ${impact} impact USD release: ${item.title}.`,
-          postReleaseAnalysis: actual
-            ? `Actual ${actual} vs Forecast ${forecast ?? 'N/A'} (${surprise}).`
-            : 'Awaiting official release.',
-          sourceUrl: item.source_url || 'https://www.tradingview.com/economic-calendar/',
-          retrievedAt: now,
+      try {
+        const res = await fetch(url, {
+          signal: controller.signal,
+          headers: {
+            Origin: 'https://www.tradingview.com',
+            Referer: 'https://www.tradingview.com/',
+            'User-Agent': 'Mozilla/5.0',
+          },
         });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} from TradingView Economic Calendar`);
+        }
+        const data = (await res.json()) as {
+          result?: Array<{
+            id?: string;
+            title?: string;
+            indicator?: string;
+            date?: string;
+            importance?: number;
+            actual?: number | null;
+            forecast?: number | null;
+            previous?: number | null;
+            unit?: string;
+            currency?: string;
+            source_url?: string;
+          }>;
+        };
+        const items = data.result ?? [];
+        const fmtVal = (v: number | null | undefined, unit?: string): string | null => {
+          if (v === null || v === undefined || Number.isNaN(v)) return null;
+          return `${v}${unit ? unit : ''}`;
+        };
+        const out: EconomicEvent[] = [];
+        for (const item of items) {
+          if (!item.title || !item.date) continue;
+          const ts = Date.parse(item.date);
+          if (Number.isNaN(ts)) continue;
+          const iso = new Date(ts).toISOString();
+          const impact: NewsImpact =
+            item.importance === 1 ? 'HIGH' : item.importance === 0 ? 'MEDIUM' : 'LOW';
+          const actual = fmtVal(item.actual, item.unit);
+          const forecast = fmtVal(item.forecast, item.unit);
+          const previous = fmtVal(item.previous, item.unit);
+          const surprise = classifySurprise(item.title, actual, forecast);
+          const interp = buildInterpretations(item.title, surprise, actual, forecast);
+          out.push({
+            id: this.normalizeEventId(item.title, ts),
+            title: item.title,
+            currency: item.currency || 'USD',
+            date: iso.slice(0, 10),
+            timeUtc: iso.slice(11, 16),
+            timestamp: ts,
+            impact,
+            previous,
+            forecast,
+            actual,
+            releaseStatus: actual ? 'RELEASED' : ts < now - 900000 ? 'DELAYED' : 'UPCOMING',
+            surprise,
+            lifecycle: determineLifecycle(ts, actual, now),
+            usdInterpretation: interp.usd,
+            goldInterpretation: interp.gold,
+            preReleaseAnalysis: `Monitoring ${impact} impact USD release: ${item.title}.`,
+            postReleaseAnalysis: actual
+              ? `Actual ${actual} vs Forecast ${forecast ?? 'N/A'} (${surprise}).`
+              : 'Awaiting official release.',
+            sourceUrl: item.source_url || 'https://www.tradingview.com/economic-calendar/',
+            retrievedAt: now,
+          });
+        }
+        return out;
+      } finally {
+        clearTimeout(timer);
       }
-      return out;
+    };
+
+    if (this.apiRegistry) {
+      const res = await this.apiRegistry.fetchWithCache(
+        'tv_calendar',
+        'calendar:tv_us',
+        fetchRaw,
+        300000
+      );
+      return res.ok ? res.data : [];
+    }
+    try {
+      return await fetchRaw();
     } catch {
       return [];
     }

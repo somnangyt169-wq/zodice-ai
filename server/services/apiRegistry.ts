@@ -65,13 +65,13 @@ const PROVIDER_SPECS: ProviderSpec[] = [
   },
   {
     id: 'crypto_rss_multi',
-    name: 'Multi-Source Gold & Macro RSS (Kitco / FX / Macro)',
+    name: 'Multi-Source Gold & Macro RSS (Google / CNBC / Investing)',
     category: 'FINANCIAL_NEWS',
     requiresKey: false,
     keyEnvVar: null,
     cacheTtlMs: 300000,
-    rateLimitNote: 'Public syndicated RSS & calendar intelligence; cached 5m',
-    docsUrl: 'https://www.tradingview.com/markets/',
+    rateLimitNote: 'Public syndicated RSS (Gold, US Economy, Commodities); cached 5m',
+    docsUrl: 'https://www.cnbc.com/economy/',
   },
   {
     id: 'gold_api',
@@ -225,24 +225,54 @@ export class ApiProviderRegistry {
       this.markFailure(id, 'Provider is disabled', 'DISCONNECTED');
       return { ok: false, status: this.states.get(id)!, message: 'Provider is disabled.' };
     }
-    if (cur.requiresKey && !this.getApiKey(cur.keyEnvVar || '')) {
+    if (cur.requiresKey && !this.getProviderKey(id, cur.keyEnvVar || '')) {
       this.markFailure(id, `Missing API key (${cur.keyEnvVar})`, 'UNCONFIGURED');
       return { ok: false, status: this.states.get(id)!, message: `Missing API key (${cur.keyEnvVar}).` };
     }
-    const endpoint = this.endpoints.get(id);
+    const keyVal = cur.keyEnvVar ? this.getProviderKey(id, cur.keyEnvVar) : null;
+    const customEndpoint = this.endpoints.get(id);
+    let probeUrl = customEndpoint;
+    const headers: Record<string, string> = {};
+    if (!probeUrl && keyVal) {
+      if (id === 'gold_api') {
+        probeUrl = 'https://www.goldapi.io/api/XAU/USD';
+        headers['x-access-token'] = keyVal;
+      } else if (id === 'finnhub_news') {
+        probeUrl = `https://finnhub.io/api/v1/news?category=forex&token=${encodeURIComponent(keyVal)}`;
+      } else if (id === 'fred_macro') {
+        probeUrl = `https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&api_key=${encodeURIComponent(keyVal)}&file_type=json&limit=1`;
+      } else if (id === 'ai_reasoning') {
+        const openaiKey = this.getApiKey('OPENAI_API_KEY');
+        const anthropicKey = this.getApiKey('ANTHROPIC_API_KEY');
+        if (openaiKey) {
+          probeUrl = 'https://api.openai.com/v1/models';
+          headers['Authorization'] = `Bearer ${openaiKey}`;
+        } else if (anthropicKey) {
+          probeUrl = 'https://api.anthropic.com/v1/models';
+          headers['x-api-key'] = anthropicKey;
+          headers['anthropic-version'] = '2023-06-01';
+        } else if (keyVal && keyVal.startsWith('AIza')) {
+          probeUrl = 'https://generativelanguage.googleapis.com/v1beta/models?pageSize=1';
+          headers['x-goog-api-key'] = keyVal;
+        }
+      }
+    }
     const start = Date.now();
-    if (endpoint && /^https?:\/\//i.test(endpoint)) {
+    if (probeUrl && /^https?:\/\//i.test(probeUrl)) {
       try {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 5000);
-        const res = await fetch(endpoint, { method: 'GET', signal: controller.signal });
+        const timer = setTimeout(() => controller.abort(), 6000);
+        const res = await fetch(probeUrl, { method: 'GET', headers, signal: controller.signal });
         clearTimeout(timer);
-        if (!res.ok && res.status !== 401 && res.status !== 405) {
-          this.markFailure(id, `HTTP ${res.status}`, 'DEGRADED');
+        if (!res.ok) {
+          const status: ApiConnectionStatus = res.status === 429 ? 'RATE_LIMITED' : res.status === 401 || res.status === 403 ? 'DISCONNECTED' : 'DEGRADED';
+          this.markFailure(id, `HTTP ${res.status}`, status);
           return { ok: false, status: this.states.get(id)!, message: `Endpoint returned HTTP ${res.status}` };
         }
-        this.markSuccess(id, Date.now() - start, 'REALTIME');
-        return { ok: true, status: this.states.get(id)!, message: `Connected (${Date.now() - start}ms)` };
+        const latency = Date.now() - start;
+        cur.requestCount += 1;
+        this.markSuccess(id, latency, 'REALTIME');
+        return { ok: true, status: this.states.get(id)!, message: `Connected (${latency}ms)` };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Connection failed';
         this.markFailure(id, msg, 'DEGRADED');
@@ -251,6 +281,19 @@ export class ApiProviderRegistry {
     }
     this.markSuccess(id, 1, 'REALTIME');
     return { ok: true, status: this.states.get(id)!, message: 'Credentials verified on backend.' };
+  }
+
+  private getProviderKey(id: string, primaryEnvVar: string): string | null {
+    const primary = this.getApiKey(primaryEnvVar);
+    if (primary) return primary;
+    if (id === 'ai_reasoning') {
+      return (
+        this.getApiKey('OPENAI_API_KEY') ||
+        this.getApiKey('ANTHROPIC_API_KEY') ||
+        this.getApiKey('AI_WEBHOOK_URL')
+      );
+    }
+    return null;
   }
 
   public markSuccess(providerId: string, latencyMs: number | null = null, freshness: ApiFreshnessStatus = 'REALTIME'): void {
@@ -283,7 +326,7 @@ export class ApiProviderRegistry {
     for (const spec of PROVIDER_SPECS) {
       const cur = this.states.get(spec.id);
       if (!cur || !spec.requiresKey || !spec.keyEnvVar) continue;
-      const configured = Boolean(this.getApiKey(spec.keyEnvVar));
+      const configured = Boolean(this.getProviderKey(spec.id, spec.keyEnvVar));
       if (configured !== cur.configured) {
         this.states.set(spec.id, {
           ...cur,

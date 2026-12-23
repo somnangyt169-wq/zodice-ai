@@ -98,8 +98,9 @@ export class PlatformOrchestrator extends EventEmitter {
       staleThresholdMs: 120000,
       defaultSpread: 0.25,
     });
-    this.forexFactory = new ForexFactoryService(db);
-    this.macroService = new MacroService(db);
+    this.apiRegistry = new ApiProviderRegistry();
+    this.forexFactory = new ForexFactoryService(db, this.apiRegistry);
+    this.macroService = new MacroService(db, this.apiRegistry);
     this.sessionService = new SessionService();
     this.alertService = new AlertService(db);
     this.tradeJournal = new TradeJournalService(db);
@@ -110,7 +111,6 @@ export class PlatformOrchestrator extends EventEmitter {
     this.performanceEngine = new PerformanceEngine();
     this.backtestEngine = new BacktestEngine();
     this.learningEngine = new LearningEngine(db);
-    this.apiRegistry = new ApiProviderRegistry();
     this.marketVerification = new MarketDataVerificationService(this.apiRegistry);
     this.multiSourceNews = new MultiSourceNewsService(this.apiRegistry);
     this.goldIntelEngine = new GoldIntelligenceEngine();
@@ -250,25 +250,31 @@ export class PlatformOrchestrator extends EventEmitter {
 
   public async refreshV3ExternalIntelligence(): Promise<void> {
     try {
+      const ffStatus = this.forexFactory.getStatus();
+      const ffAge = ffStatus.lastFetchAt ? Date.now() - ffStatus.lastFetchAt : Infinity;
+      if (ffAge > 600_000 || this.forexFactory.getEvents(1).length === 0) {
+        await this.forexFactory.refresh();
+      } else {
+        await this.forexFactory.refreshTradingViewCalendar();
+        this.apiRegistry.markSuccess('forexfactory_calendar', null, ffStatus.isStale ? 'DELAYED' : 'REALTIME');
+      }
       const [xauRef] = await Promise.all([
         this.marketVerification.fetchReferenceQuote('XAUUSD'),
+        this.macroService.refreshLiveMacroQuotes(),
         this.multiSourceNews.refresh(this.forexFactory.getEvents(50)),
       ]);
       this.lastXauRef = xauRef;
 
       const xauStatus = this.xauFeed.getStatus();
       if (xauStatus.feedStatus === 'LIVE') {
-        this.apiRegistry.markSuccess('tv_market', 120, 'REALTIME');
+        this.apiRegistry.markSuccess('tv_market', null, 'REALTIME');
       } else {
         this.apiRegistry.markFailure('tv_market', xauStatus.errorMessage || xauStatus.state, 'DEGRADED');
       }
-      const ffEvents = this.forexFactory.getEvents(5);
-      if (ffEvents.length > 0) {
-        this.apiRegistry.markSuccess('forexfactory_calendar', 180, 'REALTIME');
-      }
-      const quotes = this.macroService.getLiveQuotes();
-      if (Object.keys(quotes).length > 0) {
-        this.apiRegistry.markSuccess('tv_macro_scanner', 220, 'REALTIME');
+
+      const aiStatus = this.apiRegistry.getAllStatuses().find((p) => p.id === 'ai_reasoning');
+      if (aiStatus && aiStatus.configured && aiStatus.status === 'DISCONNECTED' && aiStatus.requestCount === 0 && !aiStatus.lastError) {
+        await this.apiRegistry.testProvider('ai_reasoning');
       }
     } catch {
       // Failures are recorded inside provider statuses without crashing analysis

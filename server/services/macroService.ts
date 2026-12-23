@@ -6,6 +6,7 @@ import type {
   ResearchItem,
 } from '../../shared/types.js';
 import type { AppDatabase } from '../db/database.js';
+import type { ApiProviderRegistry } from './apiRegistry.js';
 
 interface LiveMacroQuote {
   symbol: string;
@@ -19,7 +20,10 @@ export class MacroService {
   private liveQuotes: Record<string, LiveMacroQuote> = {};
   private lastFetchAt = 0;
 
-  constructor(private readonly db: AppDatabase) {}
+  constructor(
+    private readonly db: AppDatabase,
+    private readonly apiRegistry?: ApiProviderRegistry
+  ) {}
 
   public getLiveQuotes(): Record<string, LiveMacroQuote> {
     return { ...this.liveQuotes };
@@ -27,10 +31,6 @@ export class MacroService {
 
   public async refreshLiveMacroQuotes(): Promise<void> {
     const now = Date.now();
-    if (now - this.lastFetchAt < 120000 && Object.keys(this.liveQuotes).length > 0) {
-      return;
-    }
-
     const targets = [
       { key: 'DXY', label: 'US Dollar Index (DXY)', tv: 'TVC:DXY', url: 'https://scanner.tradingview.com/cfd/scan' },
       { key: 'US10Y', label: 'US 10Y Treasury Yield', tv: 'TVC:US10Y', url: 'https://scanner.tradingview.com/cfd/scan' },
@@ -38,27 +38,55 @@ export class MacroService {
       { key: 'SILVER', label: 'Silver Spot (XAGUSD)', tv: 'OANDA:XAGUSD', url: 'https://scanner.tradingview.com/cfd/scan' },
     ];
 
-    const fetched: Record<string, LiveMacroQuote> = {};
-    await Promise.allSettled(
-      targets.map(async (t) => {
-        const res = await fetch(t.url, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            symbols: { tickers: [t.tv] },
-            columns: ['close', 'open', 'change'],
-          }),
-        });
-        if (!res.ok) return;
-        const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
-        const row = json.data?.[0]?.d;
-        if (!row || !row[0]) return;
-        const price = Number(row[0].toFixed(3));
-        const prevClose = Number((row[1] || row[0]).toFixed(3));
-        const changePct = Number((row[2] ?? (prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0)).toFixed(2));
-        fetched[t.key] = { symbol: t.tv, price, prevClose, changePct, retrievedAt: now };
-      })
-    );
+    const fetchQuotes = async (): Promise<Record<string, LiveMacroQuote>> => {
+      const fetched: Record<string, LiveMacroQuote> = {};
+      await Promise.allSettled(
+        targets.map(async (t) => {
+          const res = await fetch(t.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              symbols: { tickers: [t.tv] },
+              columns: ['close', 'open', 'change'],
+            }),
+          });
+          if (!res.ok) return;
+          const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
+          const row = json.data?.[0]?.d;
+          if (!row || !row[0]) return;
+          const price = Number(row[0].toFixed(3));
+          const prevClose = Number((row[1] || row[0]).toFixed(3));
+          const changePct = Number((row[2] ?? (prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0)).toFixed(2));
+          fetched[t.key] = { symbol: t.tv, price, prevClose, changePct, retrievedAt: now };
+        })
+      );
+      if (Object.keys(fetched).length === 0) {
+        throw new Error('TradingView macro quotes unavailable');
+      }
+      return fetched;
+    };
+
+    let fetched: Record<string, LiveMacroQuote> = {};
+    if (this.apiRegistry) {
+      const res = await this.apiRegistry.fetchWithCache(
+        'tv_macro_scanner',
+        'macro:tv_quotes',
+        fetchQuotes,
+        120000
+      );
+      if (!res.ok) return;
+      if (res.cached && Object.keys(this.liveQuotes).length > 0) return;
+      fetched = res.data;
+    } else {
+      if (now - this.lastFetchAt < 120000 && Object.keys(this.liveQuotes).length > 0) {
+        return;
+      }
+      try {
+        fetched = await fetchQuotes();
+      } catch {
+        return;
+      }
+    }
 
     if (Object.keys(fetched).length > 0) {
       this.liveQuotes = { ...this.liveQuotes, ...fetched };
