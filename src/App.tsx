@@ -1159,6 +1159,12 @@ export default function App() {
                     analyzing={analyzing}
                     lastAnalyzedAt={lastAnalyzedAt}
                     analyzeError={analyzeError}
+                    onLedgerCleared={(ov) => {
+                      setSignals([]);
+                      setTrades([]);
+                      setAlerts([]);
+                      setOverview(ov);
+                    }}
                   />
                 )}
                 {activeTab === 'ai-workspace' && (
@@ -1170,6 +1176,12 @@ export default function App() {
                     lastAnalyzedAt={lastAnalyzedAt}
                     analyzeError={analyzeError}
                     aiWorkspaceMode
+                    onLedgerCleared={(ov) => {
+                      setSignals([]);
+                      setTrades([]);
+                      setAlerts([]);
+                      setOverview(ov);
+                    }}
                   />
                 )}
                 {activeTab === 'news-signals' && (

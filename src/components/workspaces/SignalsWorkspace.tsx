@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { BarChart3, Brain, CheckCircle2, ChevronDown, ChevronUp, Cpu, Play, ShieldAlert, ThumbsDown, ThumbsUp, XCircle, Zap } from 'lucide-react';
+import { BarChart3, Brain, CheckCircle2, ChevronDown, ChevronUp, Cpu, Play, ShieldAlert, ThumbsDown, ThumbsUp, Trash2, XCircle, Zap } from 'lucide-react';
 import type {
   BacktestReport,
   MarketSymbol,
@@ -19,6 +19,7 @@ interface Props {
   lastAnalyzedAt?: number | null;
   analyzeError?: string | null;
   aiWorkspaceMode?: boolean;
+  onLedgerCleared?: (overview: SystemOverviewPayload) => void;
 }
 
 export const SignalsWorkspace: React.FC<Props> = ({
@@ -30,6 +31,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
   lastAnalyzedAt,
   analyzeError,
   aiWorkspaceMode = false,
+  onLedgerCleared,
 }) => {
   const { language, dict } = useTranslation();
   const zodiceSummary = overview.zodiceSummary;
@@ -55,6 +57,8 @@ export const SignalsWorkspace: React.FC<Props> = ({
   const [expandedCardId, setExpandedCardId] = useState<string | null>(null);
   const [laneFilter, setLaneFilter] = useState<'ALL' | 'DESK' | 'TERMINAL'>('ALL');
   const [periodFilter, setPeriodFilter] = useState<'30D' | '90D' | 'ALL'>('ALL');
+  const [clearingLedger, setClearingLedger] = useState(false);
+  const [confirmClearLedger, setConfirmClearLedger] = useState(false);
 
   const formatDateTime = (ms: number) => {
     const d = new Date(ms);
@@ -1053,10 +1057,53 @@ export const SignalsWorkspace: React.FC<Props> = ({
           <h3 className="text-xs font-bold uppercase tracking-wider text-slate-300">
             Signal History Ledger · Actionable Trade Signals Only (WAIT Filtered)
           </h3>
-          <span className="text-[11px] font-mono text-cyan-300/90">
-            {actionableSignals.length} trade signal{actionableSignals.length === 1 ? '' : 's'}
-            {filteredWaitCount > 0 ? ` · ${filteredWaitCount} WAIT suppressed` : ''}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[11px] font-mono text-cyan-300/90">
+              {actionableSignals.length} trade signal{actionableSignals.length === 1 ? '' : 's'}
+              {filteredWaitCount > 0 ? ` · ${filteredWaitCount} WAIT suppressed` : ''}
+            </span>
+            {actionableSignals.length > 0 && !confirmClearLedger && (
+              <button
+                type="button"
+                onClick={() => setConfirmClearLedger(true)}
+                className="inline-flex items-center gap-1 rounded border border-bear/40 bg-bear/10 px-2 py-1 text-[10px] font-bold text-bear-bright hover:bg-bear/20"
+              >
+                <Trash2 className="h-3 w-3" /> Clear Ledger
+              </button>
+            )}
+            {confirmClearLedger && (
+              <div className="inline-flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={clearingLedger}
+                  onClick={async () => {
+                    setClearingLedger(true);
+                    try {
+                      const res = await api.clearSignals();
+                      setConfirmClearLedger(false);
+                      if (onLedgerCleared) {
+                        onLedgerCleared(res.overview);
+                      } else {
+                        onAnalyzeNow();
+                      }
+                    } finally {
+                      setClearingLedger(false);
+                    }
+                  }}
+                  className="rounded border border-bear bg-bear/30 px-2 py-1 text-[10px] font-bold text-white hover:bg-bear/50"
+                >
+                  {clearingLedger ? 'Clearing...' : 'Confirm Clear'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearLedger(false)}
+                  className="rounded border border-white/15 px-2 py-1 text-[10px] text-slate-300 hover:bg-white/10"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="zodice-table-wrap max-h-72 overflow-y-auto">
           <table className="w-full min-w-[680px] text-left text-xs font-mono">

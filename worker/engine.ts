@@ -938,26 +938,28 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.zodiceSummary = evaluation.summary;
     this.lastSuccessfulAnalysisAt = Date.now();
 
-    // Enforce 1-hour expiry, LIMIT fill, cancel-if-TP1-before-fill, and TP1-close (SL disabled)
-    if (this.latestSignal && (this.latestSignal.decision === 'BUY' || this.latestSignal.decision === 'SELL')) {
-      const sig = this.latestSignal;
+    // Enforce 1-hour expiry, LIMIT fill, cancel-if-TP1-before-fill, and TP1-close across ALL active signals
+    const updatedSignals: SignalRecord[] = [];
+    let anyChanged = false;
+    for (const sig of this.signals) {
+      if (sig.decision !== 'BUY' && sig.decision !== 'SELL') {
+        updatedSignals.push(sig);
+        continue;
+      }
       const isBuy = sig.decision === 'BUY';
       const oneHourLimit = sig.createdAt + 3600_000;
       const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
+      let nextSig: SignalRecord | null = null;
 
       if ((sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING') && nowMs >= effectiveExpiry) {
-        this.latestSignal = {
+        nextSig = {
           ...sig,
           status: 'EXPIRED',
           updatedAt: nowMs,
           invalidationReason: 'Signal expired automatically (unreached within 1 hour).',
         };
-        this.signals = [this.latestSignal, ...this.signals.filter((s) => s.id !== sig.id)].slice(0, 250);
-        this.ctx.waitUntil(this.d1.saveSignal(this.latestSignal));
-        this.broadcast('signal_update', this.latestSignal);
       } else if (this.tick && (sig.status === 'CONFIRMED' || sig.status === 'LIVE')) {
         const price = isBuy ? this.tick.bid : this.tick.ask;
-        let nextSig: SignalRecord | null = null;
         if (sig.status === 'CONFIRMED') {
           if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
             nextSig = { ...sig, status: 'CANCELLED', updatedAt: nowMs, invalidationReason: 'TP1 reached before pending entry filled; plan cancelled.' };
@@ -965,36 +967,59 @@ export class ZodiceEngine extends DurableObject<Env> {
             nextSig = { ...sig, status: 'LIVE', updatedAt: nowMs };
           }
         } else if (sig.status === 'LIVE') {
-          // Once TP1 is reached, close trade as win and disable SL (never hunt TP2/TP3)
           if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
             nextSig = { ...sig, status: 'TP1 HIT', updatedAt: nowMs, invalidationReason: 'TP1 reached — trade closed successfully (SL disabled).' };
           } else if ((isBuy && price <= sig.stopLoss) || (!isBuy && price >= sig.stopLoss)) {
             nextSig = { ...sig, status: 'STOP LOSS HIT', updatedAt: nowMs, invalidationReason: 'Price hit Stop Loss.' };
           }
         }
-        if (nextSig) {
+      }
+
+      if (nextSig) {
+        anyChanged = true;
+        updatedSignals.push(nextSig);
+        this.ctx.waitUntil(this.d1.saveSignal(nextSig));
+        if (this.latestSignal?.id === sig.id) {
           this.latestSignal = nextSig;
-          this.signals = [nextSig, ...this.signals.filter((s) => s.id !== nextSig!.id)].slice(0, 250);
-          this.ctx.waitUntil(this.d1.saveSignal(nextSig));
           this.broadcast('signal_update', nextSig);
         }
+      } else {
+        updatedSignals.push(sig);
       }
     }
+    if (anyChanged) {
+      this.signals = updatedSignals.slice(0, 250);
+    }
 
-    const hasActiveTradePlan =
-      this.latestSignal &&
-      (this.latestSignal.decision === 'BUY' || this.latestSignal.decision === 'SELL') &&
-      (this.latestSignal.status === 'CONFIRMED' || this.latestSignal.status === 'LIVE') &&
-      nowMs < this.latestSignal.expiresAt;
+    // Check active trade plan across BOTH latestSignal and persisted signals (prevents DO eviction spam)
+    const activeTradePlan = this.signals.find((s) => {
+      if (s.decision !== 'BUY' && s.decision !== 'SELL') return false;
+      if (s.status !== 'CONFIRMED' && s.status !== 'LIVE') return false;
+      const effExp = s.expiresAt > 0 ? Math.min(s.expiresAt, s.createdAt + 3600_000) : s.createdAt + 3600_000;
+      return nowMs < effExp;
+    });
+    const hasActiveTradePlan = Boolean(activeTradePlan);
+    if (activeTradePlan && this.latestSignal?.id !== activeTradePlan.id) {
+      this.latestSignal = activeTradePlan;
+    }
 
     const candidate = evaluation.signal;
     const isActionable = candidate.decision === 'BUY' || candidate.decision === 'SELL';
     if (isActionable) {
-      if (!hasActiveTradePlan || forceSignalSave || !this.latestSignal || this.latestSignal.status === 'EXPIRED') {
+      // Strict deduplication: never save duplicate direction+entry setups within 60 minutes (within $2.00)
+      const isDuplicateRecent = this.signals.some(
+        (s) =>
+          s.decision === candidate.decision &&
+          nowMs - s.createdAt < 3600_000 &&
+          Math.abs(s.entryPrice - candidate.entryPrice) <= 2.0
+      );
+      if (!hasActiveTradePlan && !isDuplicateRecent) {
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
         this.broadcast('signal_update', candidate);
+      } else if (forceSignalSave && activeTradePlan) {
+        this.latestSignal = activeTradePlan;
       }
     } else {
       // Strictly keep WAIT states out of D1 & Signal History Ledger
@@ -1342,6 +1367,35 @@ export class ZodiceEngine extends DurableObject<Env> {
 
     if (url.pathname === '/internal/filtered-wait-count') {
       return Response.json({ filteredWaitCount: this.filteredWaitCount });
+    }
+    if (url.pathname === '/internal/signals/clear' && request.method === 'POST') {
+      await this.d1.clearSignalsAndHistory();
+      this.signals = [];
+      this.trades = [];
+      this.alerts = [];
+      this.learning = [];
+      this.logs = [];
+      this.latestSignal = null;
+      this.filteredWaitCount = 0;
+      if (this.zodiceSummary?.dailySignalCounter) {
+        this.zodiceSummary = {
+          ...this.zodiceSummary,
+          dailySignalCounter: {
+            ...this.zodiceSummary.dailySignalCounter,
+            signalsGenerated: 0,
+            buySignals: 0,
+            sellSignals: 0,
+            pendingLimitSignals: 0,
+            confirmedEntries: 0,
+            executedTrades: 0,
+            wins: 0,
+            losses: 0,
+          },
+        };
+      }
+      const overview = this.buildOverview();
+      this.broadcast('overview', overview);
+      return Response.json({ ok: true, clearedAt: Date.now(), overview });
     }
     if (url.pathname === '/internal/ai/institutional/status' && request.method === 'GET') {
       return Response.json({

@@ -923,4 +923,17 @@ export class WorkerD1Database {
         .run();
     });
   }
+
+  public async clearSignalsAndHistory(): Promise<void> {
+    await this.writeSafe(['signals:', 'active_signals:', 'trades:', 'alerts:', 'learning:'], async () => {
+      await this.db.batch([
+        this.db.prepare('DELETE FROM signals'),
+        this.db.prepare('DELETE FROM trades'),
+        this.db.prepare('DELETE FROM learning_outcomes'),
+        this.db.prepare('DELETE FROM backtest_runs'),
+        this.db.prepare('DELETE FROM alerts'),
+        this.db.prepare('DELETE FROM system_logs'),
+      ]);
+    });
+  }
 }

@@ -226,6 +226,32 @@ export class PlatformOrchestrator extends EventEmitter {
     return { ok: true, resetAt, awaitingFreshFeed: true, purged, overview };
   }
 
+  public clearSignalsAndHistory(): SystemOverviewPayload {
+    this.alertService.resetCache();
+    this.db.clearSignalsAndHistory();
+    this.latestSignal = null;
+    this.filteredWaitCount = 0;
+    if (this.zodiceSummary?.dailySignalCounter) {
+      this.zodiceSummary = {
+        ...this.zodiceSummary,
+        dailySignalCounter: {
+          ...this.zodiceSummary.dailySignalCounter,
+          signalsGenerated: 0,
+          buySignals: 0,
+          sellSignals: 0,
+          pendingLimitSignals: 0,
+          confirmedEntries: 0,
+          executedTrades: 0,
+          wins: 0,
+          losses: 0,
+        },
+      };
+    }
+    const overview = this.getOverview();
+    this.emit('overview', overview);
+    return overview;
+  }
+
   public start(): void {
     this.forexFactory.start();
     if (!this.awaitingFreshFeed) {
@@ -549,7 +575,16 @@ export class PlatformOrchestrator extends EventEmitter {
         tp1Dist >= 10.0 &&
         tp1Dist <= 15.0;
 
-      if (isActionableTrade) {
+      const isDuplicateRecent = allXauSignals.some(
+        (s) =>
+          s.decision === candidate.decision &&
+          nowMs - s.createdAt < 3600 * 1000 &&
+          Math.abs(s.entryPrice - candidate.entryPrice) <= 2.0
+      );
+
+      if (isDuplicateRecent) {
+        this.latestSignal = candidate;
+      } else if (isActionableTrade) {
         // Persist to database immediately before exposing on UI or WebSocket
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;

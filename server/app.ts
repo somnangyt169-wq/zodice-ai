@@ -239,6 +239,11 @@ export function createApp(
     });
   });
 
+  app.post('/api/signals/clear', (_req, res) => {
+    const overview = orchestrator.clearSignalsAndHistory();
+    res.json({ ok: true, clearedAt: Date.now(), overview });
+  });
+
   app.get('/api/scanner', (_req, res) => {
     res.json(orchestrator.getMarketScanner());
   });

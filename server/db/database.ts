@@ -936,4 +936,23 @@ export class AppDatabase {
     }
     return { resetAt, purged };
   }
+
+  public clearSignalsAndHistory(): void {
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec(`
+        DELETE FROM signals;
+        DELETE FROM trades;
+        DELETE FROM learning_outcomes;
+        DELETE FROM backtest_runs;
+        DELETE FROM alerts;
+        DELETE FROM system_logs;
+        DELETE FROM sqlite_sequence WHERE name IN ('signals','trades','learning_outcomes','backtest_runs','alerts','system_logs');
+      `);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+  }
 }

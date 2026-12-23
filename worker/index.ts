@@ -203,6 +203,10 @@ export default {
         return forwardToEngine(env, '/internal/analyze', { method: 'POST' });
       }
 
+      if (pathname === '/api/signals/clear' && request.method === 'POST') {
+        return forwardToEngine(env, '/internal/signals/clear', { method: 'POST' });
+      }
+
       if (pathname === '/api/signals/institutional-json' && request.method === 'GET') {
         return forwardToEngine(env, '/internal/institutional-json');
       }

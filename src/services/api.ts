@@ -346,4 +346,5 @@ export const api = {
     }),
   getV3Intelligence: () => request<V3IntelligenceBundle>('/api/v3/intelligence'),
   createBackup: () => request<{ ok: boolean; filePath: string }>('/api/backup', { method: 'POST' }),
+  clearSignals: () => request<{ ok: boolean; clearedAt: number; overview: SystemOverviewPayload }>('/api/signals/clear', { method: 'POST' }),
 };
