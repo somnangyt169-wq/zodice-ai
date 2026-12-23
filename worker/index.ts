@@ -570,6 +570,13 @@ export default {
         await d1.markAllAlertsRead();
         return jsonResponse({ ok: true });
       }
+      if (pathname === '/api/alerts/test' && request.method === 'POST') {
+        const body = await request.text();
+        return forwardToEngine(env, '/internal/alerts/test', {
+          method: 'POST',
+          body: body || '{}',
+        });
+      }
 
       if (pathname === '/api/research' && request.method === 'GET') {
         return jsonResponse({ items: await d1.getResearchItems(100) });

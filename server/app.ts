@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import path from 'node:path';
 import fs from 'node:fs';
-import type { MarketSymbol, SignalRecord, SignalStatus, Timeframe, TradeSource, UserPreferences } from '../shared/types.js';
+import type { AlertRecord, MarketSymbol, SignalRecord, SignalStatus, Timeframe, TradeSource, UserPreferences } from '../shared/types.js';
 import type { PlatformOrchestrator } from './services/orchestrator.js';
 import { routeStrategies } from './engines/strategyRouter.js';
 import { formatInstitutionalJson } from './engines/institutionalJsonFormatter.js';
@@ -536,6 +536,72 @@ export function createApp(
   app.post('/api/alerts/read-all', (_req, res) => {
     orchestrator.db.markAllAlertsRead();
     res.json({ ok: true });
+  });
+
+  app.post('/api/alerts/test', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const allowedTypes = new Set<AlertRecord['type']>([
+      'NEW_BUY',
+      'NEW_SELL',
+      'ENTRY_TRIGGERED',
+      'TP1',
+      'TP2',
+      'TP3',
+      'STOP_LOSS',
+      'SIGNAL_INVALIDATED',
+      'HIGH_IMPACT_NEWS',
+      'LIQUIDITY_SWEEP',
+      'BOS',
+      'CHOCH',
+      'SPREAD_WARNING',
+      'TV_DISCONNECTED',
+      'STALE_DATA',
+    ]);
+    const allowedSeverities = new Set<AlertRecord['severity']>([
+      'INFO',
+      'WARNING',
+      'CRITICAL',
+      'SUCCESS',
+    ]);
+    const type =
+      typeof body.type === 'string' && allowedTypes.has(body.type as AlertRecord['type'])
+        ? (body.type as AlertRecord['type'])
+        : 'NEW_BUY';
+    const severity =
+      typeof body.severity === 'string' &&
+      allowedSeverities.has(body.severity as AlertRecord['severity'])
+        ? (body.severity as AlertRecord['severity'])
+        : 'SUCCESS';
+    const now = Date.now();
+    const title =
+      typeof body.title === 'string' && body.title.trim()
+        ? body.title.trim().slice(0, 120)
+        : 'Database Alert Test — XAUUSD';
+    const message =
+      typeof body.message === 'string' && body.message.trim()
+        ? body.message.trim().slice(0, 600)
+        : `Test alert saved to database at ${new Date(now).toISOString()}. WebSocket broadcast active.`;
+
+    const alert: AlertRecord = {
+      id: `alt_test_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      type,
+      severity,
+      title,
+      message,
+      timestamp: now,
+      read: false,
+      telegramSent: false,
+      metadata: { test: true, source: 'LOCAL_SQLITE' },
+    };
+
+    orchestrator.db.saveAlert(alert);
+    orchestrator.emit('alert', alert);
+    res.json({
+      ok: true,
+      persistedToD1: true,
+      storage: 'LOCAL_SQLITE',
+      alert,
+    });
   });
 
   // ==================== AI CHAT & SCREENSHOT ====================

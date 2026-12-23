@@ -1210,25 +1210,26 @@ export class WorkerD1Database {
     );
   }
 
-  public async saveAlert(a: AlertRecord): Promise<void> {
+  public async saveAlert(a: AlertRecord): Promise<boolean> {
     const existing = (d1StaleCache.get('alerts:100') as AlertRecord[] | undefined) ?? [];
     d1StaleCache.set('alerts:100', [a, ...existing.filter((x) => x.id !== a.id)].slice(0, 100));
-    await this.writeSafe(['alerts:'], async () => {
+    return this.writeSafe(['alerts:'], async () => {
+      await this.ensureSchema();
       await this.db
         .prepare(
           `INSERT OR REPLACE INTO alerts (id, type, severity, title, message, timestamp, read, telegram_sent, metadata_json)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
-          a.id,
-          a.type,
-          a.severity,
-          a.title,
-          a.message,
-          a.timestamp,
-          a.read ? 1 : 0,
-          a.telegramSent ? 1 : 0,
-          a.metadata ? JSON.stringify(a.metadata) : null
+          safeText(a.id, `alt_${Date.now()}`),
+          safeText(a.type, 'HIGH_IMPACT_NEWS'),
+          safeText(a.severity, 'INFO'),
+          safeText(a.title, 'Alert'),
+          safeText(a.message),
+          safeInt(a.timestamp, Date.now()),
+          safeBoolInt(a.read),
+          safeBoolInt(a.telegramSent),
+          a.metadata ? safeJson(a.metadata, '{}') : null
         )
         .run();
     });

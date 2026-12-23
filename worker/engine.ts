@@ -1440,6 +1440,77 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (url.pathname === '/internal/ws/health' && request.method === 'GET') {
       return Response.json(this.getWebSocketHealth());
     }
+    if (url.pathname === '/internal/alerts/test' && request.method === 'POST') {
+      let body: Record<string, unknown> = {};
+      try {
+        body = (await request.json()) as Record<string, unknown>;
+      } catch {
+        body = {};
+      }
+      const allowedTypes = new Set<AlertRecord['type']>([
+        'NEW_BUY',
+        'NEW_SELL',
+        'ENTRY_TRIGGERED',
+        'TP1',
+        'TP2',
+        'TP3',
+        'STOP_LOSS',
+        'SIGNAL_INVALIDATED',
+        'HIGH_IMPACT_NEWS',
+        'LIQUIDITY_SWEEP',
+        'BOS',
+        'CHOCH',
+        'SPREAD_WARNING',
+        'TV_DISCONNECTED',
+        'STALE_DATA',
+      ]);
+      const allowedSeverities = new Set<AlertRecord['severity']>([
+        'INFO',
+        'WARNING',
+        'CRITICAL',
+        'SUCCESS',
+      ]);
+      const type =
+        typeof body.type === 'string' && allowedTypes.has(body.type as AlertRecord['type'])
+          ? (body.type as AlertRecord['type'])
+          : 'NEW_BUY';
+      const severity =
+        typeof body.severity === 'string' &&
+        allowedSeverities.has(body.severity as AlertRecord['severity'])
+          ? (body.severity as AlertRecord['severity'])
+          : 'SUCCESS';
+      const now = Date.now();
+      const title =
+        typeof body.title === 'string' && body.title.trim()
+          ? body.title.trim().slice(0, 120)
+          : 'Cloudflare D1 Alert Test — XAUUSD';
+      const message =
+        typeof body.message === 'string' && body.message.trim()
+          ? body.message.trim().slice(0, 600)
+          : `Test alert saved to Cloudflare D1 (zodice-ai-db) at ${new Date(now).toISOString()}. WebSocket sync active.`;
+
+      const alert: AlertRecord = {
+        id: `alt_test_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        type,
+        severity,
+        title,
+        message,
+        timestamp: now,
+        read: false,
+        telegramSent: false,
+        metadata: { test: true, source: 'CLOUDFLARE_D1' },
+      };
+
+      const persistedToD1 = await this.d1.saveAlert(alert);
+      this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
+      this.broadcast('alert', alert);
+      return Response.json({
+        ok: persistedToD1,
+        persistedToD1,
+        storage: 'CLOUDFLARE_D1',
+        alert,
+      });
+    }
     if (url.pathname === '/internal/overview') {
       return Response.json(this.buildOverview());
     }

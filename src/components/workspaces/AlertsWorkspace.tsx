@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bell, CheckCheck, Play, Volume2, VolumeX } from 'lucide-react';
+import { Bell, CheckCheck, Play, Send, Volume2, VolumeX } from 'lucide-react';
 import type { AlertRecord } from '../../../shared/types';
 import { api } from '../../services/api';
 import {
@@ -27,6 +27,13 @@ export const AlertsWorkspace: React.FC<Props> = ({
   const [volume, setVolume] = useState<number>(() => Math.round(soundAlerts.getVolume() * 100));
   const [activeTone, setActiveTone] = useState<AcousticAlertType | null>(null);
   const [testingAll, setTestingAll] = useState(false);
+  const [testTitle, setTestTitle] = useState('Cloudflare D1 Alert Test — XAUUSD');
+  const [testMessage, setTestMessage] = useState(
+    'Test alert verified in database and pushed live via WebSocket.'
+  );
+  const [testSeverity, setTestSeverity] = useState<AlertRecord['severity']>('SUCCESS');
+  const [sendingTest, setSendingTest] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const timersRef = useRef<number[]>([]);
 
   const isMuted = soundMuted ?? localMuted;
@@ -96,6 +103,38 @@ export const AlertsWorkspace: React.FC<Props> = ({
     onReload();
   };
 
+  const handleSendTestAlert = async () => {
+    setSendingTest(true);
+    setTestResult(null);
+    try {
+      const res = await api.sendTestAlert({
+        title: testTitle.trim() || undefined,
+        message: testMessage.trim() || undefined,
+        severity: testSeverity,
+        type:
+          testSeverity === 'CRITICAL'
+            ? 'HIGH_IMPACT_NEWS'
+            : testSeverity === 'WARNING'
+              ? 'SPREAD_WARNING'
+              : 'NEW_BUY',
+      });
+      setTestResult({
+        ok: res.ok,
+        text: res.ok
+          ? `Saved to ${res.storage} (${res.alert.id})`
+          : 'Alert broadcast sent, but database write failed.',
+      });
+      onReload();
+    } catch (err) {
+      setTestResult({
+        ok: false,
+        text: err instanceof Error ? err.message : 'Failed to send test alert.',
+      });
+    } finally {
+      setSendingTest(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="zodice-card flex flex-wrap items-center justify-between gap-3 p-4">
@@ -114,6 +153,64 @@ export const AlertsWorkspace: React.FC<Props> = ({
         >
           <CheckCheck className="h-3.5 w-3.5" /> Mark All Read
         </button>
+      </div>
+
+      {/* Database / D1 Test Alert Message Sender */}
+      <div className="zodice-card space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-bold text-white">Test Alert Message (D1 / Database)</h3>
+            <p className="text-xs text-slate-400">
+              Write a test alert row to the database and broadcast it live over WebSocket
+            </p>
+          </div>
+          {testResult && (
+            <span
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
+                testResult.ok
+                  ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
+                  : 'border-rose-400/35 bg-rose-500/10 text-rose-300'
+              }`}
+            >
+              {testResult.text}
+            </span>
+          )}
+        </div>
+        <div className="grid grid-cols-1 gap-2.5 md:grid-cols-4">
+          <input
+            type="text"
+            value={testTitle}
+            onChange={(e) => setTestTitle(e.target.value)}
+            placeholder="Alert title"
+            className="min-h-[42px] rounded-xl border border-white/[0.12] bg-black/30 px-3 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400/60 md:col-span-2"
+          />
+          <select
+            value={testSeverity}
+            onChange={(e) => setTestSeverity(e.target.value as AlertRecord['severity'])}
+            className="min-h-[42px] rounded-xl border border-white/[0.12] bg-black/40 px-3 text-xs text-white outline-none focus:border-cyan-400/60"
+          >
+            <option value="SUCCESS">SUCCESS</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="CRITICAL">CRITICAL</option>
+          </select>
+          <button
+            type="button"
+            disabled={sendingTest}
+            onClick={handleSendTestAlert}
+            className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl border border-gold/40 bg-gold/15 px-4 text-xs font-semibold text-gold transition hover:bg-gold/25 disabled:opacity-50"
+          >
+            <Send className="h-3.5 w-3.5" />
+            {sendingTest ? 'Sending...' : 'Send Test Alert'}
+          </button>
+        </div>
+        <textarea
+          rows={2}
+          value={testMessage}
+          onChange={(e) => setTestMessage(e.target.value)}
+          placeholder="Test alert message..."
+          className="w-full rounded-xl border border-white/[0.12] bg-black/30 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-cyan-400/60"
+        />
       </div>
 
       {/* Acoustic Alert Sound Tester */}
