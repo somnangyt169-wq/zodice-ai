@@ -830,4 +830,110 @@ export class AppDatabase {
       researchItems: data.researchItems?.length || 0,
     };
   }
+
+  // ==================== ENGINE POSTURE & ZERO-STATE RESET ====================
+
+  public getEnginePosture(): { awaitingFreshFeed: boolean; resetAt: number | null } {
+    const row = this.db
+      .prepare('SELECT value_json FROM preferences WHERE key = ?')
+      .get('engine_posture') as { value_json: string } | undefined;
+    if (!row) return { awaitingFreshFeed: false, resetAt: null };
+    try {
+      const parsed = JSON.parse(row.value_json) as {
+        awaitingFreshFeed?: boolean;
+        resetAt?: number | null;
+      };
+      return {
+        awaitingFreshFeed: Boolean(parsed.awaitingFreshFeed),
+        resetAt: typeof parsed.resetAt === 'number' ? parsed.resetAt : null,
+      };
+    } catch {
+      return { awaitingFreshFeed: false, resetAt: null };
+    }
+  }
+
+  public saveEnginePosture(posture: { awaitingFreshFeed: boolean; resetAt: number | null }): void {
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO preferences (key, value_json, updated_at) VALUES (?, ?, ?)'
+      )
+      .run('engine_posture', JSON.stringify(posture), Date.now());
+  }
+
+  public getTableCounts(): {
+    signals: number;
+    trades: number;
+    learningOutcomes: number;
+    marketAnalysis: number;
+    candlesCache: number;
+    btcCandlesCache: number;
+    backtestRuns: number;
+    alerts: number;
+    macroAssessments: number;
+  } {
+    const count = (table: string): number => {
+      const row = this.db.prepare(`SELECT COUNT(*) as n FROM ${table}`).get() as { n: number };
+      return Number(row?.n ?? 0);
+    };
+    return {
+      signals: count('signals'),
+      trades: count('trades'),
+      learningOutcomes: count('learning_outcomes'),
+      marketAnalysis: count('market_analysis'),
+      candlesCache: count('candles_cache'),
+      btcCandlesCache: count('btc_candles_cache'),
+      backtestRuns: count('backtest_runs'),
+      alerts: count('alerts'),
+      macroAssessments: count('macro_assessments'),
+    };
+  }
+
+  public purgeTradingState(): {
+    resetAt: number;
+    purged: {
+      signals: number;
+      trades: number;
+      learningOutcomes: number;
+      marketAnalysis: number;
+      candlesCache: number;
+      btcCandlesCache: number;
+      backtestRuns: number;
+      alerts: number;
+      macroAssessments: number;
+    };
+  } {
+    const resetAt = Date.now();
+    const purged = this.getTableCounts();
+    this.db.exec('BEGIN');
+    try {
+      this.db.exec(`
+        DELETE FROM signals;
+        DELETE FROM trades;
+        DELETE FROM learning_outcomes;
+        DELETE FROM market_analysis;
+        DELETE FROM candles_cache;
+        DELETE FROM btc_candles_cache;
+        DELETE FROM backtest_runs;
+        DELETE FROM alerts;
+        DELETE FROM macro_assessments;
+      `);
+      this.saveEnginePosture({ awaitingFreshFeed: true, resetAt });
+      this.db
+        .prepare(
+          'INSERT INTO system_logs (level, service, message, details_json, timestamp) VALUES (?, ?, ?, ?, ?)'
+        )
+        .run(
+          'INFO',
+          'SYSTEM',
+          'Zero-state reset complete — active signal buffer, historical trades, and caches purged; awaiting fresh data feed.',
+          JSON.stringify(purged),
+          resetAt
+        );
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return { resetAt, purged };
+  }
 }

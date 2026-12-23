@@ -30,8 +30,31 @@ export function createApp(
       product: 'ZODICE TRADING INTELLIGENT (TRADINGVIEW ONLY)',
       tvState: orchestrator.xauFeed.getStatus().state,
       feedStatus: orchestrator.xauFeed.getStatus().feedStatus,
+      awaitingFreshFeed: orchestrator.isAwaitingFreshFeed(),
       zeroApiKeysRequired: true,
       timestamp: Date.now(),
+    });
+  });
+
+  app.get('/api/system/posture', (_req, res) => {
+    res.json({
+      ...orchestrator.getEnginePosture(),
+      tvStatus: orchestrator.xauFeed.getStatus(),
+      counts: orchestrator.db.getTableCounts(),
+    });
+  });
+
+  app.post('/api/system/reset', (_req, res) => {
+    const result = orchestrator.resetSystemState();
+    res.json(result);
+  });
+
+  app.post('/api/system/resume', (_req, res) => {
+    const overview = orchestrator.resumeListeningEngine();
+    res.json({
+      ok: true,
+      ...orchestrator.getEnginePosture(),
+      overview,
     });
   });
 
@@ -78,12 +101,29 @@ export function createApp(
   });
 
   app.post('/api/tv/ingest', (req, res) => {
+    const hasFreshData = Boolean(
+      req.body?.tick ||
+        (req.body?.candles &&
+          Object.values(req.body.candles).some((arr) => Array.isArray(arr) && arr.length > 0))
+    );
     orchestrator.xauFeed.ingest(req.body);
-    res.json({ ok: true, status: orchestrator.xauFeed.getStatus() });
+    if (hasFreshData) {
+      orchestrator.markFreshDataReceived();
+    }
+    res.json({
+      ok: true,
+      awaitingFreshFeed: orchestrator.isAwaitingFreshFeed(),
+      status: orchestrator.xauFeed.getStatus(),
+    });
   });
 
   app.post('/api/tv/webhook', (req, res) => {
-    orchestrator.xauFeed.ingestWebhook(req.body);
+    const ingested = orchestrator.xauFeed.ingestWebhook(req.body);
+    if (!ingested.ok) {
+      res.status(400).json({ ok: false, error: ingested.reason || 'Webhook rejected' });
+      return;
+    }
+    orchestrator.markFreshDataReceived();
     const overview = orchestrator.runFullAnalysisCycle();
     res.json({ ok: true, market: 'XAUUSD', status: orchestrator.xauFeed.getStatus(), overview });
   });
@@ -162,6 +202,7 @@ export function createApp(
         M1: m1,
       },
     });
+    orchestrator.markFreshDataReceived();
     const overview = orchestrator.runFullAnalysisCycle(true);
     res.json({ ok: true, mode: 'HISTORICAL_REPLAY', overview });
   });

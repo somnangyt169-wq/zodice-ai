@@ -9,6 +9,10 @@ export class AlertService extends EventEmitter {
     super();
   }
 
+  public resetCache(): void {
+    this.lastAlertKeys.clear();
+  }
+
   public async trigger(
     type: AlertType,
     severity: AlertRecord['severity'],

@@ -1538,6 +1538,10 @@ export interface SystemOverviewPayload {
   multiSourceNews?: MultiSourceNewsReport | null;
   apiProviders?: ApiProviderStatus[];
   newsSignals?: NewsSignalCard[];
+  enginePosture?: {
+    awaitingFreshFeed: boolean;
+    resetAt: number | null;
+  };
 }
 
 export interface MarketScannerRow {

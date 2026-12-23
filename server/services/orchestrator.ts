@@ -86,6 +86,8 @@ export class PlatformOrchestrator extends EventEmitter {
   private macro: MacroAssessment;
   private lastSuccessfulAnalysisAt: number | null = null;
   private analysisTimer: NodeJS.Timeout | null = null;
+  private awaitingFreshFeed = false;
+  private lastResetAt: number | null = null;
 
   constructor(public readonly db: AppDatabase) {
     super();
@@ -115,23 +117,131 @@ export class PlatformOrchestrator extends EventEmitter {
     this.institutionalAi = new InstitutionalAiWebhookEngine();
     this.lossReplayEngine = new LossAnalysisEngine();
 
-    this.macro =
-      db.getLatestMacroAssessment() || this.macroService.evaluateMacro(this.forexFactory.getEvents());
-    const storedSignals = db.getSignals(1, 'XAUUSD', true);
-    this.latestSignal = storedSignals[0] ?? null;
+    const posture = db.getEnginePosture();
+    this.awaitingFreshFeed = posture.awaitingFreshFeed;
+    this.lastResetAt = posture.resetAt;
+
+    if (this.awaitingFreshFeed) {
+      this.macro = this.buildNeutralMacro();
+      this.latestSignal = null;
+      this.zodiceSummary = null;
+      this.xauFeed.resetToZeroState(
+        'Zero-state posture — awaiting fresh data feed before generating new signals.'
+      );
+    } else {
+      this.macro =
+        db.getLatestMacroAssessment() || this.macroService.evaluateMacro(this.forexFactory.getEvents());
+      const storedSignals = db.getSignals(1, 'XAUUSD', true);
+      this.latestSignal = storedSignals[0] ?? null;
+    }
 
     this.wireEvents();
   }
 
-  public start(): void {
-    this.xauFeed.start();
-    this.forexFactory.start();
-    void this.macroService.refreshLiveMacroQuotes().then(() => this.runFullAnalysisCycle());
-    void this.refreshV3ExternalIntelligence();
-    this.runFullAnalysisCycle();
+  public isAwaitingFreshFeed(): boolean {
+    return this.awaitingFreshFeed;
+  }
 
-    // Seamless continuous monitoring every 12 seconds (within 10–15s specification)
+  private buildNeutralMacro(): MacroAssessment {
+    return {
+      classification: 'UNKNOWN',
+      score: 0,
+      summary: 'Zero-state posture — awaiting fresh market and macro data feeds.',
+      factors: [],
+      updatedAt: this.lastResetAt ?? Date.now(),
+    };
+  }
+
+  public getEnginePosture(): { awaitingFreshFeed: boolean; resetAt: number | null } {
+    return { awaitingFreshFeed: this.awaitingFreshFeed, resetAt: this.lastResetAt };
+  }
+
+  public markFreshDataReceived(): void {
+    if (!this.awaitingFreshFeed) return;
+    this.awaitingFreshFeed = false;
+    this.db.saveEnginePosture({ awaitingFreshFeed: false, resetAt: this.lastResetAt });
+    this.db.log(
+      'INFO',
+      'SYSTEM',
+      'Fresh data feed detected — listening engine resumed from zero-state posture.'
+    );
+  }
+
+  public resumeListeningEngine(): SystemOverviewPayload {
+    this.markFreshDataReceived();
+    this.xauFeed.start();
+    void this.macroService.refreshLiveMacroQuotes();
+    void this.refreshV3ExternalIntelligence();
+    const overview = this.getOverview();
+    this.emit('overview', overview);
+    return overview;
+  }
+
+  public resetSystemState(): {
+    ok: true;
+    resetAt: number;
+    awaitingFreshFeed: true;
+    purged: ReturnType<AppDatabase['purgeTradingState']>['purged'];
+    overview: SystemOverviewPayload;
+  } {
+    this.awaitingFreshFeed = true;
+    this.alertService.resetCache();
+    const { resetAt, purged } = this.db.purgeTradingState();
+    this.lastResetAt = resetAt;
+
+    this.xauFeed.resetToZeroState(
+      'Zero-state posture — awaiting fresh data feed before generating new signals.'
+    );
+
+    this.indicators = {
+      D1: null,
+      H4: null,
+      H1: null,
+      M30: null,
+      M15: null,
+      M5: null,
+      M1: null,
+    };
+    this.analysis = {
+      D1: null,
+      H4: null,
+      H1: null,
+      M30: null,
+      M15: null,
+      M5: null,
+      M1: null,
+    };
+    this.tfCacheKey = {};
+    this.latestSignal = null;
+    this.zodiceSummary = null;
+    this.filteredWaitCount = 0;
+    this.lastXauRef = null;
+    this.lastXauValidation = null;
+    this.lastGoldIntel = null;
+    this.lastSuccessfulAnalysisAt = null;
+    this.macro = this.buildNeutralMacro();
+
+    const overview = this.getOverview();
+    this.emit('overview', overview);
+    return { ok: true, resetAt, awaitingFreshFeed: true, purged, overview };
+  }
+
+  public start(): void {
+    this.forexFactory.start();
+    if (!this.awaitingFreshFeed) {
+      this.xauFeed.start();
+      void this.macroService.refreshLiveMacroQuotes().then(() => this.runFullAnalysisCycle());
+      void this.refreshV3ExternalIntelligence();
+      this.runFullAnalysisCycle();
+    } else {
+      this.xauFeed.resetToZeroState(
+        'Zero-state posture — awaiting fresh data feed before generating new signals.'
+      );
+    }
+
+    // Seamless continuous monitoring every 12 seconds (paused while awaiting fresh data feeds)
     this.analysisTimer = setInterval(() => {
+      if (this.awaitingFreshFeed) return;
       void this.macroService.refreshLiveMacroQuotes();
       void this.refreshV3ExternalIntelligence();
       this.runFullAnalysisCycle();
@@ -212,6 +322,7 @@ export class PlatformOrchestrator extends EventEmitter {
 
     this.xauFeed.on('status', (status) => {
       this.emit('tv_status', status);
+      if (this.awaitingFreshFeed) return;
       if (status.state === 'DISCONNECTED') {
         void this.alertService.trigger(
           'TV_DISCONNECTED',
@@ -238,6 +349,7 @@ export class PlatformOrchestrator extends EventEmitter {
     });
 
     this.forexFactory.on('events', (events) => {
+      if (this.awaitingFreshFeed) return;
       this.macro = this.macroService.evaluateMacro(events);
       this.emit('news_update', { events, macro: this.macro });
     });
@@ -269,6 +381,11 @@ export class PlatformOrchestrator extends EventEmitter {
   }
 
   public runFullAnalysisCycle(forceSignalSave = false): SystemOverviewPayload {
+    if (this.awaitingFreshFeed) {
+      const overview = this.getOverview();
+      this.emit('overview', overview);
+      return overview;
+    }
     // Capture an atomic synchronized 6-TF + Tick snapshot so all 6 engines evaluate the same market state
     const tvStatus = this.xauFeed.getStatus();
     const tick = this.xauFeed.getTick();
@@ -515,6 +632,7 @@ export class PlatformOrchestrator extends EventEmitter {
       multiSourceNews: this.multiSourceNews.getLatestReport(),
       apiProviders: this.apiRegistry.getAllStatuses(),
       newsSignals: this.getNewsSignals(),
+      enginePosture: this.getEnginePosture(),
     };
   }
 

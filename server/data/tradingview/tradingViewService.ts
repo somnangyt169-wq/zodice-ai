@@ -131,13 +131,17 @@ export class TradingViewMarketService extends EventEmitter {
     this.defaultSpread = options.defaultSpread ?? 0.35;
     this.symbolSpec = { ...DEFAULT_XAUUSD_SPEC };
 
-    // Recover cached historical candles from persistent DB across active timeframes (not marked live until real TV tick arrives)
-    for (const tf of ALL_TIMEFRAMES) {
-      const cached = this.db.getCachedCandles(tf, 300, this.symbol);
-      if (cached.length > 0) {
-        this.candles[tf] = cached;
-        this.lastCandleTime[tf] = cached[cached.length - 1].time * 1000;
+    // Recover cached historical candles from persistent DB across active timeframes (skip in zero-state posture)
+    if (!this.db.getEnginePosture().awaitingFreshFeed) {
+      for (const tf of ALL_TIMEFRAMES) {
+        const cached = this.db.getCachedCandles(tf, 300, this.symbol);
+        if (cached.length > 0) {
+          this.candles[tf] = cached;
+          this.lastCandleTime[tf] = cached[cached.length - 1].time * 1000;
+        }
       }
+    } else {
+      this.errorMessage = 'Zero-state posture — awaiting fresh data feed before generating new signals.';
     }
   }
 
@@ -172,6 +176,60 @@ export class TradingViewMarketService extends EventEmitter {
       this.watchdogTimer = null;
     }
     this.stopTradingViewWs();
+  }
+
+  public resetToZeroState(
+    reason = 'Zero-state reset complete — awaiting fresh data feed before generating new signals.'
+  ): void {
+    this.stop();
+    this.lastTick = null;
+    this.lastTickTime = null;
+    this.volume24h = null;
+    this.lastWebhookDedupKey = '';
+    this.reconnectAttempts = 0;
+    this.tvQuoteState = {
+      bid: 0,
+      ask: 0,
+      lp: 0,
+      open: 0,
+      ch: 0,
+      chp: 0,
+      vol: 0,
+      chReceived: false,
+      chpReceived: false,
+    };
+    this.candles = {
+      D1: [],
+      H4: [],
+      H1: [],
+      M30: [],
+      M15: [],
+      M5: [],
+      M1: [],
+    };
+    this.lastCandleTime = {
+      D1: null,
+      H4: null,
+      H1: null,
+      M30: null,
+      M15: null,
+      M5: null,
+      M1: null,
+    };
+    this.missingCandles = {
+      D1: 0,
+      H4: 0,
+      H1: 0,
+      M30: 0,
+      M15: 0,
+      M5: 0,
+      M1: 0,
+    };
+    this.sourceName = `TradingView (${this.tvSymbol})`;
+    this.setState('DISCONNECTED', reason);
+    for (const tf of ['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]) {
+      this.emit('candles', { symbol: this.symbol, timeframe: tf, candles: [] });
+    }
   }
 
   public setTvSymbol(tvSymbol: string): void {
