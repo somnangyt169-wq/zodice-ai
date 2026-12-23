@@ -564,11 +564,10 @@ export default {
 
       // ==================== ALERTS, RESEARCH, SETTINGS ====================
       if (pathname === '/api/alerts' && request.method === 'GET') {
-        return jsonResponse({ alerts: await d1.getAlerts(100) });
+        return forwardToEngine(env, '/internal/alerts');
       }
       if (pathname === '/api/alerts/read-all' && request.method === 'POST') {
-        await d1.markAllAlertsRead();
-        return jsonResponse({ ok: true });
+        return forwardToEngine(env, '/internal/alerts/read-all', { method: 'POST' });
       }
       if (pathname === '/api/alerts/test' && request.method === 'POST') {
         const body = await request.text();

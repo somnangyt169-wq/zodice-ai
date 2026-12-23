@@ -1334,6 +1334,9 @@ export default function App() {
                   <AlertsWorkspace
                     alerts={alerts}
                     onReload={loadAll}
+                    onAlertCreated={(alert) =>
+                      setAlerts((prev) => [alert, ...prev.filter((x) => x.id !== alert.id)].slice(0, 100))
+                    }
                     soundMuted={soundMuted}
                     onToggleSound={handleToggleSound}
                   />

@@ -12,6 +12,7 @@ import { useTranslation } from '../../i18n/LanguageContext';
 interface Props {
   alerts: AlertRecord[];
   onReload: () => void;
+  onAlertCreated?: (alert: AlertRecord) => void;
   soundMuted?: boolean;
   onToggleSound?: () => void;
 }
@@ -19,6 +20,7 @@ interface Props {
 export const AlertsWorkspace: React.FC<Props> = ({
   alerts,
   onReload,
+  onAlertCreated,
   soundMuted,
   onToggleSound,
 }) => {
@@ -33,7 +35,10 @@ export const AlertsWorkspace: React.FC<Props> = ({
   );
   const [testSeverity, setTestSeverity] = useState<AlertRecord['severity']>('SUCCESS');
   const [sendingTest, setSendingTest] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [testResult, setTestResult] = useState<{
+    tone: 'success' | 'warning' | 'error';
+    text: string;
+  } | null>(null);
   const timersRef = useRef<number[]>([]);
 
   const isMuted = soundMuted ?? localMuted;
@@ -118,16 +123,26 @@ export const AlertsWorkspace: React.FC<Props> = ({
               ? 'SPREAD_WARNING'
               : 'NEW_BUY',
       });
-      setTestResult({
-        ok: res.ok,
-        text: res.ok
-          ? `Saved to ${res.storage} (${res.alert.id})`
-          : 'Alert broadcast sent, but database write failed.',
-      });
-      onReload();
+      if (res.alert && onAlertCreated) {
+        onAlertCreated(res.alert);
+      }
+      if (res.d1QuotaExceeded || !res.persistedToD1) {
+        setTestResult({
+          tone: 'warning',
+          text: res.d1QuotaExceeded
+            ? `Saved to Durable Object backup (D1 daily write limit reached — resets 00:00 UTC)`
+            : `Saved to ${res.storage} (${res.alert.id})`,
+        });
+      } else {
+        setTestResult({
+          tone: 'success',
+          text: `Saved to ${res.storage} (${res.alert.id})`,
+        });
+        onReload();
+      }
     } catch (err) {
       setTestResult({
-        ok: false,
+        tone: 'error',
         text: err instanceof Error ? err.message : 'Failed to send test alert.',
       });
     } finally {
@@ -167,9 +182,11 @@ export const AlertsWorkspace: React.FC<Props> = ({
           {testResult && (
             <span
               className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium ${
-                testResult.ok
+                testResult.tone === 'success'
                   ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-300'
-                  : 'border-rose-400/35 bg-rose-500/10 text-rose-300'
+                  : testResult.tone === 'warning'
+                    ? 'border-amber-400/40 bg-amber-500/10 text-amber-200'
+                    : 'border-rose-400/35 bg-rose-500/10 text-rose-300'
               }`}
             >
               {testResult.text}

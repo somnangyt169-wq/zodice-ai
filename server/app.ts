@@ -599,6 +599,7 @@ export function createApp(
     res.json({
       ok: true,
       persistedToD1: true,
+      d1QuotaExceeded: false,
       storage: 'LOCAL_SQLITE',
       alert,
     });

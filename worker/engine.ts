@@ -49,7 +49,12 @@ import {
   MultiSourceNewsService,
   evaluateNewsBlackout,
 } from '../server/services/multiSourceNewsService.js';
-import { WORKER_DEFAULT_PREFERENCES, WorkerD1Database, type LearningOutcomeRow } from './db.js';
+import {
+  isD1QuotaCooldownActive,
+  WORKER_DEFAULT_PREFERENCES,
+  WorkerD1Database,
+  type LearningOutcomeRow,
+} from './db.js';
 import type { Env } from './types.js';
 
 const ACTIVE_FIVE_TFS: Timeframe[] = ['H4', 'H1', 'M30', 'M15', 'M5'];
@@ -146,7 +151,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastNews429At = 0;
   private newsRefreshPromise: Promise<ForexFactoryStatus> | null = null;
   private lastCandleHydrateAt = 0;
-  private lastCandlePersistAt = 0;
+  private lastEventsFingerprint = '';
   private lastMacroFetchAt = 0;
   private lastAnalysisAt = 0;
   private lastSuccessfulAnalysisAt: number | null = null;
@@ -254,7 +259,14 @@ export class ZodiceEngine extends DurableObject<Env> {
       },
       onSaveEvents: (events) => {
         this.events = events;
-        this.ctx.waitUntil(this.d1.saveEconomicEvents(events));
+        if (!isD1QuotaCooldownActive()) {
+          const capped = events.slice(0, 60);
+          const fp = this.computeEventsFingerprint(capped);
+          if (fp !== this.lastEventsFingerprint) {
+            this.lastEventsFingerprint = fp;
+            this.ctx.waitUntil(this.d1.saveEconomicEvents(capped));
+          }
+        }
       },
       onLog: (level, service, msg) => {
         this.ctx.waitUntil(this.d1.log(level, service, msg));
@@ -272,9 +284,10 @@ export class ZodiceEngine extends DurableObject<Env> {
       try {
         // Ensure D1 schema tables/indexes exist before reading or batching
         await this.d1.ensureSchema(false);
-        const [storedPrefs, prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
+        const [storedPrefs, storedAlerts, prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
         await Promise.all([
           this.ctx.storage.get<UserPreferences>('preferences'),
+          this.ctx.storage.get<AlertRecord[]>('alerts'),
           this.d1.getPreferences(),
           this.d1.getSignals(100, 'XAUUSD', true),
           this.d1.getEconomicEvents(100),
@@ -304,12 +317,22 @@ export class ZodiceEngine extends DurableObject<Env> {
           ...(storedPrefs?.indicators ?? {}),
         },
       };
+      const alertMap = new Map<string, AlertRecord>();
+      for (const a of alts) alertMap.set(a.id, a);
+      for (const a of storedAlerts ?? []) {
+        const prev = alertMap.get(a.id);
+        alertMap.set(a.id, prev ? { ...prev, ...a, read: prev.read || a.read } : a);
+      }
+      const mergedAlerts = Array.from(alertMap.values())
+        .sort((a, b) => b.timestamp - a.timestamp)
+        .slice(0, 100);
       this.preferences = mergedPrefs;
       this.signals = sigs;
       this.latestSignal = sigs[0] ?? null;
       this.events = evs;
+      this.lastEventsFingerprint = this.computeEventsFingerprint(evs.slice(0, 60));
       this.trades = trs;
-      this.alerts = alts;
+      this.alerts = mergedAlerts;
       this.researchItems = resItems;
       this.learning = learn;
       this.logs = logs;
@@ -622,21 +645,14 @@ export class ZodiceEngine extends DurableObject<Env> {
       };
 
       let updated = false;
-      const shouldPersist = Date.now() - this.lastCandlePersistAt >= 10 * 60_000;
       for (const tf of ACTIVE_FIVE_TFS) {
         const bars = next[tf];
         if (bars && bars.length >= 25) {
           this.candles[tf] = bars;
           this.tvStatus.lastCandleTime[tf] = bars[bars.length - 1].time * 1000;
-          if (shouldPersist) {
-            this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf], 15));
-          }
           this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
           updated = true;
         }
-      }
-      if (updated && shouldPersist) {
-        this.lastCandlePersistAt = Date.now();
       }
       if (updated) {
         this.apiRegistry.markSuccess('tv_market', 180, 'REALTIME');
@@ -807,11 +823,16 @@ export class ZodiceEngine extends DurableObject<Env> {
       const finalEvents = Array.from(mergedMap.values()).sort((a, b) => a.timestamp - b.timestamp);
       this.events = finalEvents;
       if (gotFresh && finalEvents.length > 0) {
-        this.ctx.waitUntil(
-          this.d1.saveEconomicEvents(finalEvents.slice(0, 150)).catch((dbErr) => {
-            console.error('saveEconomicEvents D1 error:', dbErr);
-          })
-        );
+        const cappedEvents = finalEvents.slice(0, 60);
+        const fingerprint = this.computeEventsFingerprint(cappedEvents);
+        if (fingerprint !== this.lastEventsFingerprint && !isD1QuotaCooldownActive()) {
+          this.lastEventsFingerprint = fingerprint;
+          this.ctx.waitUntil(
+            this.d1.saveEconomicEvents(cappedEvents).catch((dbErr) => {
+              console.error('saveEconomicEvents D1 error:', dbErr);
+            })
+          );
+        }
         this.newsStatus = {
           available: true,
           lastFetchAt: now,
@@ -836,6 +857,12 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.newsRefreshPromise = null;
     });
     return this.newsRefreshPromise;
+  }
+
+  private computeEventsFingerprint(events: EconomicEvent[]): string {
+    return events
+      .map((e) => `${e.id}:${e.actual ?? ''}:${e.forecast ?? ''}:${e.previous ?? ''}:${e.impact}`)
+      .join('|');
   }
 
   public getNewsStatus(now = Date.now()): ForexFactoryStatus {
@@ -1263,14 +1290,6 @@ export class ZodiceEngine extends DurableObject<Env> {
           await this.refreshNews(false);
           await this.refreshMacroAndProviders(false);
           this.runAnalysisCycle(false);
-          if (now - this.lastCandlePersistAt >= 10 * 60_000) {
-            this.lastCandlePersistAt = now;
-            for (const tf of ACTIVE_FIVE_TFS) {
-              if (this.candles[tf].length > 0) {
-                this.ctx.waitUntil(this.d1.saveCandles(tf, this.candles[tf], 10));
-              }
-            }
-          }
         }
       }
       this.wsMetrics.lastAlarmError = null;
@@ -1397,6 +1416,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.awaitingFreshFeed = true;
       this.lastResetAt = Date.now();
       await this.d1.clearSignalsAndHistory();
+      await this.ctx.storage.delete('alerts');
       this.signals = [];
       this.trades = [];
       this.alerts = [];
@@ -1439,6 +1459,22 @@ export class ZodiceEngine extends DurableObject<Env> {
     }
     if (url.pathname === '/internal/ws/health' && request.method === 'GET') {
       return Response.json(this.getWebSocketHealth());
+    }
+    if (url.pathname === '/internal/alerts' && request.method === 'GET') {
+      const degraded = isD1QuotaCooldownActive();
+      return Response.json({
+        alerts: this.alerts,
+        storageDegraded: degraded,
+        source: degraded ? 'DURABLE_OBJECT_FALLBACK' : 'CLOUDFLARE_D1',
+      });
+    }
+    if (url.pathname === '/internal/alerts/read-all' && request.method === 'POST') {
+      this.alerts = this.alerts.map((a) => ({ ...a, read: true }));
+      await this.ctx.storage.put('alerts', this.alerts);
+      if (!isD1QuotaCooldownActive()) {
+        this.ctx.waitUntil(this.d1.markAllAlertsRead());
+      }
+      return Response.json({ ok: true, alerts: this.alerts });
     }
     if (url.pathname === '/internal/alerts/test' && request.method === 'POST') {
       let body: Record<string, unknown> = {};
@@ -1487,7 +1523,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       const message =
         typeof body.message === 'string' && body.message.trim()
           ? body.message.trim().slice(0, 600)
-          : `Test alert saved to Cloudflare D1 (zodice-ai-db) at ${new Date(now).toISOString()}. WebSocket sync active.`;
+          : `Test alert saved to database at ${new Date(now).toISOString()}. WebSocket sync active.`;
 
       const alert: AlertRecord = {
         id: `alt_test_${now}_${Math.random().toString(36).slice(2, 7)}`,
@@ -1502,13 +1538,21 @@ export class ZodiceEngine extends DurableObject<Env> {
       };
 
       const persistedToD1 = await this.d1.saveAlert(alert);
-      this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
-      this.broadcast('alert', alert);
+      const storage = persistedToD1 ? 'CLOUDFLARE_D1' : 'DURABLE_OBJECT_FALLBACK';
+      const d1QuotaExceeded = isD1QuotaCooldownActive();
+      const storedAlert: AlertRecord = {
+        ...alert,
+        metadata: { test: true, source: storage },
+      };
+      this.alerts = [storedAlert, ...this.alerts.filter((a) => a.id !== storedAlert.id)].slice(0, 100);
+      await this.ctx.storage.put('alerts', this.alerts);
+      this.broadcast('alert', storedAlert);
       return Response.json({
-        ok: persistedToD1,
+        ok: true,
         persistedToD1,
-        storage: 'CLOUDFLARE_D1',
-        alert,
+        d1QuotaExceeded,
+        storage,
+        alert: storedAlert,
       });
     }
     if (url.pathname === '/internal/overview') {
@@ -1746,6 +1790,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     }
     if (url.pathname === '/internal/signals/clear' && request.method === 'POST') {
       await this.d1.clearSignalsAndHistory();
+      await this.ctx.storage.delete('alerts');
       this.signals = [];
       this.trades = [];
       this.alerts = [];

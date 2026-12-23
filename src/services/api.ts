@@ -226,7 +226,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ exitPrice }),
     }),
-  getAlerts: () => request<{ alerts: AlertRecord[] }>('/api/alerts'),
+  getAlerts: () =>
+    request<{ alerts: AlertRecord[]; storageDegraded?: boolean; source?: string }>('/api/alerts'),
   markAlertsRead: () => request<{ ok: boolean }>('/api/alerts/read-all', { method: 'POST' }),
   sendTestAlert: (payload?: {
     title?: string;
@@ -234,13 +235,16 @@ export const api = {
     severity?: AlertRecord['severity'];
     type?: AlertRecord['type'];
   }) =>
-    request<{ ok: boolean; persistedToD1: boolean; storage: string; alert: AlertRecord }>(
-      '/api/alerts/test',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload ?? {}),
-      }
-    ),
+    request<{
+      ok: boolean;
+      persistedToD1: boolean;
+      d1QuotaExceeded?: boolean;
+      storage: string;
+      alert: AlertRecord;
+    }>('/api/alerts/test', {
+      method: 'POST',
+      body: JSON.stringify(payload ?? {}),
+    }),
   chat: (question: string) =>
     request<{ answer: string; engine: string }>('/api/ai/chat', {
       method: 'POST',
