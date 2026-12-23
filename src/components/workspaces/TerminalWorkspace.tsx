@@ -204,7 +204,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
 
         <div className="mt-3 max-h-64 zodice-table-wrap">
           <table className="w-full min-w-[540px] text-left text-xs font-mono">
-            <thead className="sticky top-0 bg-[#0d1326]/90 backdrop-blur-[12px] text-slate-300 border-b border-white/[0.12]">
+            <thead className="sticky top-0 bg-[#0d1326]/95 text-slate-300 border-b border-white/[0.12]">
               <tr>
                 <th className="py-2 pr-3">Time (UTC)</th>
                 <th className="py-2 pr-3">Open</th>

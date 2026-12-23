@@ -16,6 +16,7 @@
     "db:migrate:remote": "wrangler d1 migrations apply zodice-ai-db --remote",
     "test": "vitest run",
     "test:watch": "vitest",
+    "lint": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.server.json --noEmit && tsc -p tsconfig.worker.json --noEmit"
   },
   "dependencies": {

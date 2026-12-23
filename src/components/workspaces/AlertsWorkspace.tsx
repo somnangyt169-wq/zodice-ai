@@ -324,7 +324,7 @@ export const AlertsWorkspace: React.FC<Props> = ({
             return (
               <div
                 key={a.id}
-                className={`rounded-xl border p-3 text-xs backdrop-blur-md ${
+                className={`rounded-xl border p-3 text-xs ${
                   isSellAlert
                     ? a.read
                       ? 'border-rose-400/25 bg-[rgba(13,19,38,0.58)] text-slate-300'

@@ -752,7 +752,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   return (
     <div ref={containerRef} className="relative w-full min-w-0 select-none touch-none overflow-hidden rounded-2xl">
       {/* Glassmorphic OHLC & Indicator HUD */}
-      <div className="pointer-events-none absolute left-2 top-2 sm:left-3 sm:top-2.5 z-10 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl bg-[#070d1c]/80 backdrop-blur-md px-2.5 py-1 text-[10px] sm:text-[11px] font-mono border border-white/[0.1] shadow-lg">
+      <div className="pointer-events-none absolute left-2 top-2 sm:left-3 sm:top-2.5 z-10 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl bg-[#070d1c]/90 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono border border-white/[0.1] shadow-lg">
         <span className="text-cyan-300 font-semibold whitespace-nowrap">XAUUSD · {timeframe}</span>
         {hoverInfo.candle ? (
           <>
@@ -774,7 +774,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       </div>
 
       {/* Responsive Floating Chart Controls (48x48px hit targets on mobile, compact on desktop) */}
-      <div className="mt-2 flex items-center justify-end gap-1 lg:mt-0 lg:absolute lg:right-[86px] lg:bottom-9 z-10 rounded-xl bg-[#070d1c]/85 backdrop-blur-md p-1 border border-white/[0.1] shadow-lg w-fit ml-auto">
+      <div className="mt-2 flex items-center justify-end gap-1 lg:mt-0 lg:absolute lg:right-[86px] lg:bottom-9 z-10 rounded-xl bg-[#070d1c]/90 p-1 border border-white/[0.1] shadow-lg w-fit ml-auto">
         <button
           type="button"
           onClick={() => zoomByFactor(0.8)}

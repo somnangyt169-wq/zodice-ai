@@ -485,6 +485,37 @@ export default function App() {
     let isDisposed = false;
     let lastMessageAt = Date.now();
     let lastSeq = 0;
+    let pendingTick: SystemOverviewPayload['tick'] | null = null;
+    let pendingOverview: SystemOverviewPayload | null = null;
+    let tickFlushTimer: number | null = null;
+    const isCoarseMobile =
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      window.innerWidth < 1024;
+    const tickIntervalMs = isCoarseMobile ? 850 : 500;
+
+    const flushPending = () => {
+      if (tickFlushTimer !== null) {
+        clearTimeout(tickFlushTimer);
+        tickFlushTimer = null;
+      }
+      if (pendingOverview) {
+        const nextOv = pendingOverview;
+        pendingOverview = null;
+        pendingTick = null;
+        setOverview(nextOv);
+        return;
+      }
+      if (pendingTick) {
+        const nextTick = pendingTick;
+        pendingTick = null;
+        setOverview((prev) => (prev ? { ...prev, tick: nextTick } : prev));
+      }
+    };
+
+    const scheduleTickFlush = () => {
+      if (tickFlushTimer !== null || document.hidden) return;
+      tickFlushTimer = window.setTimeout(flushPending, tickIntervalMs);
+    };
 
     const clearTimers = () => {
       if (reconnectTimer !== null) {
@@ -498,6 +529,10 @@ export default function App() {
       if (watchdogTimer !== null) {
         clearInterval(watchdogTimer);
         watchdogTimer = null;
+      }
+      if (tickFlushTimer !== null) {
+        clearTimeout(tickFlushTimer);
+        tickFlushTimer = null;
       }
     };
 
@@ -550,17 +585,18 @@ export default function App() {
 
         pingTimer = window.setInterval(() => {
           sendJson({ type: 'ping', ts: Date.now() });
-        }, 20_000);
+        }, 25_000);
 
         watchdogTimer = window.setInterval(() => {
-          if (Date.now() - lastMessageAt > 50_000) {
+          if (document.hidden) return;
+          if (Date.now() - lastMessageAt > 55_000) {
             try {
               ws?.close(4000, 'heartbeat_timeout');
             } catch {
               // ignore
             }
           }
-        }, 10_000);
+        }, 15_000);
       };
 
       ws.onmessage = (evt) => {
@@ -576,17 +612,25 @@ export default function App() {
             lastSeq = Math.max(lastSeq, msg.seq);
           }
           if (msg.type === 'tick') {
-            setOverview((prev) =>
-              prev ? { ...prev, tick: msg.payload as SystemOverviewPayload['tick'] } : prev
-            );
+            pendingTick = msg.payload as SystemOverviewPayload['tick'];
+            if (!document.hidden) {
+              scheduleTickFlush();
+            }
           } else if (msg.type === 'tv_status') {
+            if (document.hidden) return;
             setOverview((prev) =>
               prev
                 ? { ...prev, tvStatus: msg.payload as SystemOverviewPayload['tvStatus'] }
                 : prev
             );
           } else if (msg.type === 'overview') {
-            setOverview(msg.payload as SystemOverviewPayload);
+            if (document.hidden) {
+              pendingOverview = msg.payload as SystemOverviewPayload;
+            } else {
+              pendingOverview = null;
+              pendingTick = null;
+              setOverview(msg.payload as SystemOverviewPayload);
+            }
           } else if (msg.type === 'candles') {
             // Live candle update — keep the ZODICE SMC chart in sync with TradingView
             const { timeframe, candles } = msg.payload as { timeframe: Timeframe; candles: Candle[] };
@@ -648,6 +692,7 @@ export default function App() {
 
     const handleResume = () => {
       if (isDisposed || document.visibilityState === 'hidden') return;
+      flushPending();
       if (!ws || ws.readyState === WebSocket.CLOSED || ws.readyState === WebSocket.CLOSING) {
         retryAttempt = 0;
         connect();
@@ -739,7 +784,7 @@ export default function App() {
 
       {/* Desktop Glassmorphism Collapsible Sidebar */}
       <aside
-        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 z-30 border-r border-white/[0.14] bg-[#0d1326]/60 backdrop-blur-[12px] shadow-[8px_0_32px_rgba(0,0,0,0.45)] transition-[width] duration-200 ease-out ${
+        className={`hidden lg:flex lg:flex-col lg:fixed lg:inset-y-0 z-30 border-r border-white/[0.14] bg-[#0b1022]/90 shadow-[8px_0_24px_rgba(0,0,0,0.42)] transition-[width] duration-150 ease-out ${
           sidebarCollapsed ? 'lg:w-[74px]' : 'lg:w-64'
         }`}
       >
@@ -828,7 +873,7 @@ export default function App() {
                 </span>
               </div>
               <div className="flex items-center justify-between">
-                <span>API KEYS</span>
+                <span>DEVELOPER</span>
                 <span className="text-cyan-300 font-semibold">{i18n.apiKeysZero}</span>
               </div>
             </>
@@ -845,7 +890,7 @@ export default function App() {
       </aside>
 
       {/* Mobile Top Bar (compact <=56px sticky header, 48x48px touch targets) */}
-      <header className="sticky top-0 z-30 flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.14] bg-[#0d1326]/65 backdrop-blur-[12px] shadow-[0_6px_24px_rgba(0,0,0,0.4)] px-3 py-1 zodice-safe-top lg:hidden">
+      <header className="sticky top-0 z-30 flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.14] bg-[#0b1022]/95 shadow-[0_6px_18px_rgba(0,0,0,0.4)] px-3 py-1 zodice-safe-top lg:hidden">
         <button
           type="button"
           onClick={() => handleSelectNav('overview')}
@@ -906,10 +951,10 @@ export default function App() {
           aria-label="Navigation Menu"
         >
           <div
-            className="fixed inset-0 bg-black/65 backdrop-blur-sm"
+            className="fixed inset-0 bg-black/75"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative ml-auto flex h-full w-full max-w-[340px] flex-col border-l border-white/[0.14] bg-[#0d1326]/80 backdrop-blur-[12px] shadow-2xl zodice-drawer-enter">
+          <aside className="relative ml-auto flex h-full w-full max-w-[340px] flex-col border-l border-white/[0.14] bg-[#0b1022]/95 shadow-2xl zodice-drawer-enter">
             <div className="flex min-h-[56px] items-center justify-between gap-2 border-b border-white/[0.1] px-4 py-2 zodice-safe-top">
               <div className="min-w-0">
                 <div className="text-sm font-bold tracking-tight text-white truncate">Menu</div>
@@ -1007,8 +1052,9 @@ export default function App() {
                 );
               })}
             </div>
-            <div className="zodice-safe-bottom border-t border-white/[0.08] px-4 py-2 text-[11px] font-mono text-slate-400">
-              News Risk: <strong className="text-slate-200">{overview?.newsRisk || 'UNKNOWN'}</strong>
+            <div className="zodice-safe-bottom border-t border-white/[0.08] px-4 py-2 text-[11px] font-mono text-slate-400 flex items-center justify-between gap-2">
+              <span>News Risk: <strong className="text-slate-200">{overview?.newsRisk || 'UNKNOWN'}</strong></span>
+              <span>DEVELOPER: <strong className="text-cyan-300">{i18n.apiKeysZero}</strong></span>
             </div>
           </aside>
         </div>
@@ -1021,7 +1067,7 @@ export default function App() {
         }`}
       >
         {/* Desktop Frosted Glass Header */}
-        <div className="hidden lg:flex sticky top-0 z-20 items-center justify-between border-b border-white/[0.14] bg-[#0d1326]/60 px-6 py-3 text-xs backdrop-blur-[12px] shadow-[0_6px_24px_rgba(0,0,0,0.34)]">
+        <div className="hidden lg:flex sticky top-0 z-20 items-center justify-between border-b border-white/[0.14] bg-[#0b1022]/90 px-6 py-3 text-xs shadow-[0_6px_18px_rgba(0,0,0,0.34)]">
           <div className="flex items-center gap-4">
             <span className="font-bold text-white tracking-tight whitespace-nowrap">
               {tNav(language, activeTab, NAV_ITEMS.find((n) => n.id === activeTab)?.label || 'Overview')}
@@ -1368,7 +1414,7 @@ export default function App() {
       {/* Mobile Bottom Navigation (5-Tab Thumb-Zone Grid · 48x48px min hit targets) */}
       <nav
         aria-label="Primary Mobile Navigation"
-        className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-stretch border-t border-white/[0.14] bg-[#0d1326]/75 backdrop-blur-[12px] shadow-[0_-8px_28px_rgba(0,0,0,0.45)] zodice-safe-bottom lg:hidden"
+        className="fixed bottom-0 inset-x-0 z-30 grid grid-cols-5 items-stretch border-t border-white/[0.14] bg-[#0b1022]/95 shadow-[0_-6px_20px_rgba(0,0,0,0.45)] zodice-safe-bottom lg:hidden"
       >
         {(
           [

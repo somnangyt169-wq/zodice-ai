@@ -25,18 +25,35 @@ async function bootstrap(): Promise<void> {
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
 
+  wss.on('error', (err) => {
+    console.warn('WebSocket server warning:', err.message);
+  });
+
+  function safeSend(ws: WebSocket, msg: string): void {
+    if (ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(msg);
+      } catch {
+        // Ignore send errors on closing sockets
+      }
+    }
+  }
+
   function broadcast(type: string, payload: unknown): void {
+    if (wss.clients.size === 0) return;
     const msg = JSON.stringify({ type, payload, ts: Date.now() });
     for (const client of wss.clients) {
-      if (client.readyState === WebSocket.OPEN) {
-        client.send(msg);
-      }
+      safeSend(client, msg);
     }
   }
 
   // On new WS connection — send full overview, alerts & candle snapshot immediately
   wss.on('connection', (ws) => {
-    ws.send(
+    ws.on('error', () => {
+      // Ignore client socket errors
+    });
+    safeSend(
+      ws,
       JSON.stringify({
         type: 'overview',
         payload: orchestrator.getOverview(),
@@ -89,11 +106,39 @@ async function bootstrap(): Promise<void> {
     });
   });
 
+  let lastOverviewBroadcast = 0;
+  let pendingOverview: unknown = null;
+  let overviewTimer: NodeJS.Timeout | null = null;
+  const OVERVIEW_MIN_INTERVAL_MS = 1500;
+
+  const scheduleOverviewBroadcast = (overview: unknown) => {
+    const now = Date.now();
+    const elapsed = now - lastOverviewBroadcast;
+    if (elapsed >= OVERVIEW_MIN_INTERVAL_MS) {
+      lastOverviewBroadcast = now;
+      pendingOverview = null;
+      broadcast('overview', overview);
+      return;
+    }
+    pendingOverview = overview;
+    if (!overviewTimer) {
+      overviewTimer = setTimeout(() => {
+        overviewTimer = null;
+        if (pendingOverview !== null) {
+          const next = pendingOverview;
+          pendingOverview = null;
+          lastOverviewBroadcast = Date.now();
+          broadcast('overview', next);
+        }
+      }, OVERVIEW_MIN_INTERVAL_MS - elapsed);
+    }
+  };
+
   orchestrator.on('tick', (tick) => broadcast('tick', tick));
   orchestrator.on('tv_status', (status) => broadcast('tv_status', status));
   orchestrator.on('signal_update', (signal) => broadcast('signal_update', signal));
   orchestrator.on('alert', (alert) => broadcast('alert', alert));
-  orchestrator.on('overview', (overview) => broadcast('overview', overview));
+  orchestrator.on('overview', scheduleOverviewBroadcast);
   // Broadcast live candle updates so the ZODICE SMC chart stays in sync with TradingView
   orchestrator.on('candles', (data) => broadcast('candles', data));
 
@@ -104,6 +149,7 @@ async function bootstrap(): Promise<void> {
       server: {
         middlewareMode: true,
         hmr: false,
+        ws: false,
         allowedHosts: true,
       },
       appType: 'spa',
@@ -120,6 +166,10 @@ async function bootstrap(): Promise<void> {
   });
 
   const shutdown = () => {
+    if (overviewTimer) {
+      clearTimeout(overviewTimer);
+      overviewTimer = null;
+    }
     orchestrator.stop();
     void viteServer?.close();
     db.close();

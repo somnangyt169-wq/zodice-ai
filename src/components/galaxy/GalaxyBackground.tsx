@@ -6,10 +6,10 @@ export const DEFAULT_GALAXY_SETTINGS: GalaxyAppearanceSettings = {
   galaxyEnabled: true,
   starAnimation: true,
   particleAnimation: true,
-  nebulaAnimation: true,
-  animationIntensity: 'MEDIUM',
+  nebulaAnimation: false,
+  animationIntensity: 'LOW',
   brightness: 1.0,
-  glowIntensity: 1.0,
+  glowIntensity: 0.75,
   reducedMotion: false,
   layoutDensity: 'COMFORTABLE',
 };
@@ -39,17 +39,17 @@ function isMobileDevice(): boolean {
 }
 
 /**
- * Cinematic 4K Cosmic Galaxy & Rotating Black Hole Background:
- * - High-res generated spiral galaxy + black hole artwork with subtle slow drift on desktop
- * - Soft dark cosmic scrim & radial vignette for crisp glassmorphism readability
- * - Multi-layered pure CSS twinkling starfields
- * - Pre-baked luminous cosmic dust particles (zero per-frame gradient allocations)
- * Automatically scales down GPU passes on mobile phones to keep scrolling smooth and cool.
+ * Low-Power Cosmic Galaxy Background:
+ * - Static high-res spiral galaxy artwork (zero live CSS filter / blend-mode recomposition)
+ * - Lightweight dark scrim for crisp glass readability
+ * - Single CSS starfield layer on mobile, two on desktop (static on LOW intensity / mobile)
+ * - Optional low-fps, DPR-capped dust canvas (renders once statically on LOW intensity / mobile)
  */
 export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
   const cfg = settings ?? DEFAULT_GALAXY_SETTINGS;
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const mobile = isMobileDevice();
+  const isLowPower = cfg.animationIntensity === 'LOW' || cfg.reducedMotion;
 
   useEffect(() => {
     const glowVal = cfg.galaxyEnabled ? cfg.glowIntensity : 0.25;
@@ -58,12 +58,16 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
       'data-density',
       cfg.layoutDensity === 'COMPACT' ? 'compact' : 'comfortable'
     );
+    document.documentElement.setAttribute(
+      'data-power',
+      isLowPower || mobile ? 'low' : 'balanced'
+    );
     if (cfg.reducedMotion) {
       document.documentElement.classList.add('zodice-reduced-motion');
     } else {
       document.documentElement.classList.remove('zodice-reduced-motion');
     }
-  }, [cfg]);
+  }, [cfg.galaxyEnabled, cfg.glowIntensity, cfg.layoutDensity, cfg.reducedMotion, isLowPower, mobile]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -80,175 +84,146 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
     let isOsReduced = mediaQuery?.matches ?? false;
     const handleMediaChange = (e: MediaQueryListEvent) => {
       isOsReduced = e.matches;
+      if (isOsReduced) {
+        window.cancelAnimationFrame(rafId);
+      }
     };
     mediaQuery?.addEventListener?.('change', handleMediaChange);
 
     let isMob = isMobileDevice();
     let width = window.innerWidth;
     let height = window.innerHeight;
-    let dpr = isMob ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
+    let dpr = 1; // Keep 1x DPR for ultra-low GPU fill rate and cool battery life
 
-    const resize = () => {
-      isMob = isMobileDevice();
-      width = window.innerWidth;
-      height = window.innerHeight;
-      dpr = isMob ? 1 : Math.min(window.devicePixelRatio || 1, 1.5);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-
-    const intensityScale =
-      cfg.animationIntensity === 'HIGH' ? 1.3 : cfg.animationIntensity === 'LOW' ? 0.65 : 1.0;
-
-    const areaFactor = Math.min(1.35, Math.max(0.55, (width * height) / (1440 * 900)));
-    const dustCount = isMob
-      ? Math.max(12, Math.round(20 * intensityScale))
-      : Math.round(80 * areaFactor * intensityScale);
-
-    // Palette harmonized with the deep blue, purple, cyan, and warm orange galaxy
     const palette = [
-      '255, 255, 255', // crisp star white
-      '186, 230, 253', // icy blue
-      '196, 181, 253', // royal violet
-      '253, 186, 116', // warm cosmic orange
-      '253, 224, 71',  // amber gold dust
-      '103, 232, 249', // luminous cyan
+      '255, 255, 255',
+      '186, 230, 253',
+      '196, 181, 253',
+      '253, 186, 116',
+      '103, 232, 249',
     ];
 
-    // Pre-render one tiny radial-glow sprite per hue once (eliminates thousands of gradients/sec)
-    const spriteSize = 32;
-    const halfSprite = spriteSize / 2;
-    const glowSprites = new Map<string, HTMLCanvasElement>();
-    if (!isMob && typeof document !== 'undefined') {
-      for (const hue of palette) {
-        const off = document.createElement('canvas');
-        off.width = spriteSize;
-        off.height = spriteSize;
-        const octx = off.getContext('2d');
-        if (octx) {
-          const grad = octx.createRadialGradient(halfSprite, halfSprite, 0, halfSprite, halfSprite, halfSprite);
-          grad.addColorStop(0, `rgba(${hue}, 0.65)`);
-          grad.addColorStop(0.4, `rgba(${hue}, 0.2)`);
-          grad.addColorStop(1, `rgba(${hue}, 0)`);
-          octx.fillStyle = grad;
-          octx.fillRect(0, 0, spriteSize, spriteSize);
-          glowSprites.set(hue, off);
-        }
-      }
-    }
+    const intensityScale =
+      cfg.animationIntensity === 'HIGH' ? 1.15 : cfg.animationIntensity === 'LOW' ? 0.6 : 0.85;
+
+    const dustCount = isMob
+      ? Math.max(10, Math.round(14 * intensityScale))
+      : Math.max(18, Math.round(32 * intensityScale));
 
     const particles: DustParticle[] = [];
     for (let i = 0; i < dustCount; i++) {
-      const depth: 1 | 2 | 3 = i % 7 === 0 ? 3 : i % 3 === 0 ? 2 : 1;
-      const speedMul = depth === 3 ? 1.6 : depth === 2 ? 1.0 : 0.55;
+      const depth: 1 | 2 | 3 = i % 6 === 0 ? 3 : i % 3 === 0 ? 2 : 1;
+      const speedMul = depth === 3 ? 1.1 : depth === 2 ? 0.75 : 0.45;
       particles.push({
         x: Math.random() * width,
         y: Math.random() * height,
-        r:
-          depth === 3
-            ? 1.7 + Math.random() * 1.3
-            : depth === 2
-              ? 1.0 + Math.random() * 0.85
-              : 0.55 + Math.random() * 0.6,
-        baseAlpha:
-          depth === 3
-            ? 0.34 + Math.random() * 0.34
-            : depth === 2
-              ? 0.24 + Math.random() * 0.28
-              : 0.16 + Math.random() * 0.22,
+        r: depth === 3 ? 1.8 : depth === 2 ? 1.2 : 0.8,
+        baseAlpha: depth === 3 ? 0.42 : depth === 2 ? 0.28 : 0.18,
         phase: Math.random() * Math.PI * 2,
-        twinkleSpeed: 0.45 + Math.random() * 1.1,
-        vx: (2.2 + Math.random() * 5.2) * speedMul * (i % 5 === 0 ? -0.4 : 1),
-        vy: (-1.4 - Math.random() * 3.6) * speedMul,
+        twinkleSpeed: 0.4 + Math.random() * 0.7,
+        vx: (1.5 + Math.random() * 2.8) * speedMul * (i % 5 === 0 ? -0.4 : 1),
+        vy: (-1.0 - Math.random() * 2.0) * speedMul,
         hue: palette[i % palette.length],
         depth,
       });
     }
 
-    let rafId = 0;
-    let lastTs = performance.now();
-    let lastDrawTs = 0;
-    let isPaused = document.hidden;
-    const minFrameMs = isMob ? 50 : 16; // ~20fps on mobile phones to stay cool & fluid
+    const animateEnabled =
+      !isMob &&
+      !cfg.reducedMotion &&
+      !isOsReduced &&
+      cfg.animationIntensity !== 'LOW';
 
-    const renderFrame = (now: number) => {
-      if (now - lastDrawTs < minFrameMs) {
-        if (!cfg.reducedMotion && !isOsReduced && !isPaused) {
-          rafId = window.requestAnimationFrame(renderFrame);
-        }
-        return;
-      }
-      lastDrawTs = now;
-      const dt = Math.min(0.08, (now - lastTs) / 1000);
-      lastTs = now;
+    const drawStaticOrFrame = (now: number, advance: boolean, dt: number) => {
       const t = now * 0.001;
-      const animateMotion = !cfg.reducedMotion && !isOsReduced;
-      const brightness = Math.max(0.4, Math.min(1.4, cfg.brightness));
-
+      const brightness = Math.max(0.4, Math.min(1.3, cfg.brightness));
       ctx.clearRect(0, 0, width, height);
 
       for (let i = 0; i < particles.length; i++) {
         const p = particles[i];
-        if (animateMotion) {
+        if (advance) {
           p.x += p.vx * dt * intensityScale;
           p.y += p.vy * dt * intensityScale;
-          if (p.y < -16) p.y = height + 16;
-          if (p.y > height + 16) p.y = -16;
-          if (p.x < -16) p.x = width + 16;
-          if (p.x > width + 16) p.x = -16;
+          if (p.y < -12) p.y = height + 12;
+          if (p.y > height + 12) p.y = -12;
+          if (p.x < -12) p.x = width + 12;
+          if (p.x > width + 12) p.x = -12;
         }
-
         const twinkle =
-          animateMotion && cfg.starAnimation
-            ? 0.55 + 0.45 * Math.sin(t * p.twinkleSpeed + p.phase)
-            : 0.85;
-        const alpha = Math.min(0.95, p.baseAlpha * twinkle * brightness);
+          advance && cfg.starAnimation
+            ? 0.65 + 0.35 * Math.sin(t * p.twinkleSpeed + p.phase)
+            : 0.9;
+        const alpha = Math.min(0.85, p.baseAlpha * twinkle * brightness);
 
-        // Soft pre-baked luminous outer halo (desktop only for cool mobile battery life)
-        if (!isMob && p.depth >= 2 && cfg.glowIntensity > 0.1) {
-          const sprite = glowSprites.get(p.hue);
-          if (sprite) {
-            const glowR = p.r * (p.depth === 3 ? 4.2 : 2.9) * Math.max(0.7, cfg.glowIntensity);
-            ctx.globalAlpha = alpha;
-            ctx.drawImage(sprite, p.x - glowR, p.y - glowR, glowR * 2, glowR * 2);
-            ctx.globalAlpha = 1;
-          }
-        }
-
-        // Crisp luminous particle core
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
         ctx.fillStyle = `rgba(${p.hue}, ${alpha.toFixed(2)})`;
         ctx.fill();
       }
+    };
 
-      if (animateMotion && !isPaused) {
+    const resize = () => {
+      isMob = isMobileDevice();
+      width = window.innerWidth;
+      height = window.innerHeight;
+      dpr = cfg.animationIntensity === 'HIGH' && !isMob ? Math.min(window.devicePixelRatio || 1, 1.25) : 1;
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      canvas.style.width = `${width}px`;
+      canvas.style.height = `${height}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      drawStaticOrFrame(performance.now(), false, 0);
+    };
+    resize();
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let lastDrawTs = 0;
+    let isPaused = document.hidden;
+    const minFrameMs = cfg.animationIntensity === 'HIGH' ? 42 : 66; // ~15-24fps max for low CPU/GPU
+
+    const renderFrame = (now: number) => {
+      if (!animateEnabled || isPaused || isOsReduced) return;
+      if (now - lastDrawTs < minFrameMs) {
         rafId = window.requestAnimationFrame(renderFrame);
+        return;
       }
+      lastDrawTs = now;
+      const dt = Math.min(0.12, (now - lastTs) / 1000);
+      lastTs = now;
+      drawStaticOrFrame(now, true, dt);
+      rafId = window.requestAnimationFrame(renderFrame);
     };
 
     const handleVisibility = () => {
       isPaused = document.hidden;
-      if (!isPaused) {
+      window.cancelAnimationFrame(rafId);
+      if (!isPaused && animateEnabled && !isOsReduced) {
         lastTs = performance.now();
-        window.cancelAnimationFrame(rafId);
         rafId = window.requestAnimationFrame(renderFrame);
-      } else {
-        window.cancelAnimationFrame(rafId);
       }
     };
 
-    window.addEventListener('resize', resize, { passive: true });
+    let resizeTimer: number | null = null;
+    const onResize = () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null;
+        resize();
+      }, 150);
+    };
+
+    window.addEventListener('resize', onResize, { passive: true });
     document.addEventListener('visibilitychange', handleVisibility);
-    renderFrame(performance.now());
+
+    if (animateEnabled && !isPaused) {
+      rafId = window.requestAnimationFrame(renderFrame);
+    }
 
     return () => {
+      if (resizeTimer !== null) window.clearTimeout(resizeTimer);
       window.cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
+      window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', handleVisibility);
       mediaQuery?.removeEventListener?.('change', handleMediaChange);
     };
@@ -258,7 +233,6 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
     cfg.particleAnimation,
     cfg.animationIntensity,
     cfg.brightness,
-    cfg.glowIntensity,
     cfg.reducedMotion,
   ]);
 
@@ -275,73 +249,64 @@ export const GalaxyBackground: React.FC<Props> = ({ settings }) => {
     );
   }
 
-  const animateNebula = !mobile && cfg.nebulaAnimation && !cfg.reducedMotion;
-  const imgBrightness = Math.max(0.45, Math.min(1.15, cfg.brightness * 0.88));
+  // Only animate nebula drift when explicitly on HIGH intensity desktop
+  const animateNebula =
+    !mobile && cfg.nebulaAnimation && cfg.animationIntensity === 'HIGH' && !cfg.reducedMotion;
+  const staticStars = mobile || isLowPower || !cfg.starAnimation;
 
   return (
     <div
       aria-hidden="true"
-      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#000000]"
+      className="pointer-events-none fixed inset-0 z-0 overflow-hidden bg-[#000000] contain-strict"
     >
-      {/* Layer 1: High-Resolution 4K Spiral Galaxy & Rotating Black Hole Artwork */}
+      {/* Layer 1: Static Spiral Galaxy Artwork (no live CSS filter recomposition) */}
       <img
         src={cosmicGalaxyBg}
         alt=""
         decoding="async"
+        loading="eager"
         className={`absolute inset-0 h-full w-full object-cover object-center select-none ${
           animateNebula ? 'zodice-cosmos-drift' : ''
         }`}
         style={{
-          opacity: Math.min(0.96, 0.82 * cfg.brightness),
-          ...(mobile
-            ? {}
-            : { filter: `brightness(${imgBrightness}) saturate(1.12) contrast(1.06)` }),
+          opacity: Math.min(0.92, 0.72 * cfg.brightness),
         }}
       />
 
-      {/* Layer 2: Soft Atmospheric Blue / Purple / Orange Nebula Pulse */}
+      {/* Layer 2: Soft Atmospheric Nebula Tint (zero blend-mode cost) */}
       <div
-        className={`absolute inset-0 ${mobile ? '' : 'mix-blend-screen'}`}
+        className="absolute inset-0"
         style={{
-          opacity: animateNebula ? 0.36 : 0.2,
+          opacity: animateNebula ? 0.34 : 0.22,
           background:
-            'radial-gradient(ellipse 48% 42% at 70% 52%, rgba(249, 115, 22, 0.24) 0%, rgba(139, 92, 246, 0.22) 45%, transparent 74%), radial-gradient(ellipse 36% 34% at 28% 52%, rgba(56, 189, 248, 0.22) 0%, rgba(109, 40, 217, 0.16) 50%, transparent 76%)',
+            'radial-gradient(ellipse 48% 42% at 70% 52%, rgba(249, 115, 22, 0.22) 0%, rgba(139, 92, 246, 0.2) 45%, transparent 74%), radial-gradient(ellipse 36% 34% at 28% 52%, rgba(56, 189, 248, 0.2) 0%, rgba(109, 40, 217, 0.14) 50%, transparent 76%)',
         }}
       />
 
-      {/* Layer 3: Subtle Contrast Scrim & Edge Vignette for Crisp Glassmorphism Readability */}
+      {/* Layer 3: Contrast Scrim & Vignette for Crisp Readability Without Heavy Blur */}
       <div
         className="absolute inset-0"
         style={{
           background:
-            'radial-gradient(circle at 50% 48%, rgba(4, 7, 20, 0.18) 0%, rgba(4, 7, 20, 0.42) 62%, rgba(0, 0, 0, 0.72) 100%)',
+            'radial-gradient(circle at 50% 48%, rgba(4, 7, 20, 0.28) 0%, rgba(4, 7, 20, 0.56) 64%, rgba(0, 0, 0, 0.8) 100%)',
         }}
       />
 
-      {/* Layer 4: Multi-Layered Pure CSS Twinkling Starfields (lighter layer count on mobile) */}
+      {/* Layer 4: Lightweight Starfield (static on mobile / LOW power) */}
       <div
-        className={`zodice-starfield zodice-starfield-xs ${mobile ? '' : 'mix-blend-screen'}`}
-        style={{ opacity: Math.min(0.9, 0.65 * cfg.brightness) }}
+        className={`zodice-starfield zodice-starfield-xs ${staticStars ? 'zodice-static-layer' : ''}`}
+        style={{ opacity: Math.min(0.85, 0.6 * cfg.brightness) }}
       />
       {!mobile && (
-        <>
-          <div
-            className="zodice-starfield zodice-starfield-sm mix-blend-screen"
-            style={{ opacity: Math.min(0.95, 0.78 * cfg.brightness) }}
-          />
-          <div
-            className="zodice-starfield zodice-starfield-md mix-blend-screen"
-            style={{ opacity: Math.min(0.95, 0.8 * cfg.brightness) }}
-          />
-        </>
+        <div
+          className={`zodice-starfield zodice-starfield-sm ${staticStars ? 'zodice-static-layer' : ''}`}
+          style={{ opacity: Math.min(0.85, 0.65 * cfg.brightness) }}
+        />
       )}
 
-      {/* Layer 5: Fine Luminous Cosmic Dust Particles Drifting Slowly Across Foreground */}
+      {/* Layer 5: Low-Power Cosmic Dust Canvas (static render on mobile / LOW power) */}
       {cfg.particleAnimation && (
-        <canvas
-          ref={canvasRef}
-          className={`absolute inset-0 h-full w-full ${mobile ? '' : 'mix-blend-screen'}`}
-        />
+        <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
       )}
     </div>
   );

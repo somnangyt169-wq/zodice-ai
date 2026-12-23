@@ -70,6 +70,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
   // and onAnalyzeNow is never invoked inside a React state updater function)
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (document.hidden) return;
       setNowMs(Date.now());
       if (autoAnalyze && onAnalyzeNowRef.current) {
         countdownRef.current -= 1;
@@ -249,7 +250,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             <Zap className={`h-4 w-4 shrink-0 ${analyzing ? 'animate-pulse' : ''}`} />
             <span className="truncate">{analyzing ? dict.common.analyzing : dict.common.analyzeNow} (4H · 1H · 30M · 15M · 5M)</span>
           </button>
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-white/[0.03] backdrop-blur-md px-3.5 py-2 text-[11px]">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-[#0b1022]/75 px-3.5 py-2 text-[11px]">
             <span className="text-slate-400">
               <strong className="text-cyan-300">5-TF SMC Engine</strong> · Top-down 4H → 1H → 30M → 15M → 5M · WAIT logs filtered
             </span>

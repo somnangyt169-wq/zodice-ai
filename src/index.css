@@ -15,20 +15,20 @@
   --mobile-nav-h: 64px;
   --glass-bg: linear-gradient(
     155deg,
-    rgba(24, 34, 68, 0.56) 0%,
-    rgba(13, 19, 38, 0.6) 46%,
-    rgba(6, 10, 24, 0.66) 100%
+    rgba(22, 31, 62, 0.78) 0%,
+    rgba(12, 18, 36, 0.82) 46%,
+    rgba(6, 10, 24, 0.86) 100%
   );
-  --glass-bg-elevated: rgba(13, 19, 38, 0.72);
-  --glass-tile-bg: rgba(9, 14, 30, 0.5);
+  --glass-bg-elevated: rgba(13, 19, 38, 0.88);
+  --glass-tile-bg: rgba(9, 14, 30, 0.72);
   --glass-border: rgba(165, 190, 235, 0.18);
   --glass-border-glow: rgba(56, 189, 248, 0.45);
-  --glass-blur: 14px;
+  --glass-blur: 6px;
 }
 
 @media (max-width: 1023px), (pointer: coarse) {
   :root {
-    --glass-blur: 6px;
+    --glass-blur: 0px;
   }
 }
 
@@ -252,7 +252,15 @@
 
 .zodice-cosmos-drift {
   animation: zodiceCosmosDrift 38s ease-in-out infinite;
-  will-change: transform;
+}
+
+.contain-strict {
+  contain: strict;
+}
+
+.zodice-static-layer {
+  animation: none !important;
+  will-change: auto !important;
 }
 
 /* ==================== MULTI-LAYERED PURE CSS TWINKLING STARFIELD ==================== */
@@ -261,7 +269,6 @@
   inset: 0;
   pointer-events: none;
   background-repeat: repeat;
-  will-change: opacity;
 }
 
 /* Layer A: Fine deep-field cosmic dust */
@@ -522,6 +529,16 @@
   }
 }
 
+.zodice-reduced-motion *,
+[data-power="low"] .zodice-starfield,
+[data-power="low"] .zodice-nebula-core,
+[data-power="low"] .zodice-blackhole-halo,
+[data-power="low"] .zodice-blackhole-lens,
+[data-power="low"] .zodice-blackhole-disk,
+[data-power="low"] .zodice-cosmos-drift {
+  animation: none !important;
+}
+
 .zodice-reduced-motion * {
   animation-duration: 0.001ms !important;
   animation-iteration-count: 1 !important;
@@ -611,9 +628,26 @@
   }
 
   @media (max-width: 1023px), (pointer: coarse) {
-    .zodice-cosmos-drift {
+    .zodice-cosmos-drift,
+    .zodice-starfield-xs,
+    .zodice-starfield-sm,
+    .zodice-starfield-md,
+    .zodice-starfield-lg,
+    .zodice-nebula-core,
+    .zodice-blackhole-halo,
+    .zodice-blackhole-lens,
+    .zodice-blackhole-disk,
+    .zodice-nebula-drift {
       animation: none !important;
       transform: none !important;
+    }
+    .zodice-glass,
+    .zodice-card,
+    .zodice-glass-header,
+    .zodice-btn-ghost,
+    .zodice-input {
+      backdrop-filter: none !important;
+      -webkit-backdrop-filter: none !important;
     }
     .zodice-btn,
     .zodice-input,
@@ -624,34 +658,29 @@
       min-width: var(--touch-target-min);
       min-height: var(--touch-target-min);
     }
-    .zodice-btn-ghost,
-    .zodice-input {
-      backdrop-filter: none !important;
-      -webkit-backdrop-filter: none !important;
-    }
   }
 
-  /* ==================== HIGH-END COSMIC GLASSMORPHISM SURFACES ==================== */
+  /* ==================== FAST LOW-POWER COSMIC GLASS SURFACES ==================== */
   .zodice-glass {
     background: var(--glass-bg);
-    backdrop-filter: blur(var(--glass-blur)) saturate(150%);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(150%);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
     border: 1px solid var(--glass-border);
     box-shadow:
-      0 16px 44px rgba(0, 0, 0, 0.56),
-      inset 0 1px 0 rgba(255, 255, 255, 0.14);
-    @apply rounded-2xl transition-[border-color,transform,box-shadow,background-color] duration-200 ease-out;
+      0 10px 28px rgba(0, 0, 0, 0.45),
+      inset 0 1px 0 rgba(255, 255, 255, 0.12);
+    contain: layout style;
+    @apply rounded-2xl transition-[border-color,background-color] duration-150 ease-out;
   }
 
   .zodice-card {
     background: var(--glass-bg);
-    backdrop-filter: blur(var(--glass-blur)) saturate(145%);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(145%);
     border: 1px solid rgba(148, 163, 184, 0.17);
     box-shadow:
-      0 14px 38px rgba(0, 0, 0, 0.52),
-      inset 0 1px 0 rgba(255, 255, 255, 0.11);
-    @apply rounded-2xl transition-[border-color,transform,box-shadow,background-color] duration-200 ease-out;
+      0 8px 24px rgba(0, 0, 0, 0.42),
+      inset 0 1px 0 rgba(255, 255, 255, 0.1);
+    contain: layout style;
+    @apply rounded-2xl transition-[border-color,background-color] duration-150 ease-out;
   }
 
   .zodice-card-interactive {
@@ -731,33 +760,33 @@
   }
 
   .zodice-glass-header {
-    background: rgba(13, 19, 38, 0.64);
-    backdrop-filter: blur(14px) saturate(155%);
-    -webkit-backdrop-filter: blur(14px) saturate(155%);
+    background: rgba(13, 19, 38, 0.84);
+    backdrop-filter: blur(var(--glass-blur));
+    -webkit-backdrop-filter: blur(var(--glass-blur));
     border-color: rgba(165, 190, 235, 0.18);
-    box-shadow: 0 8px 28px rgba(0, 0, 0, 0.42);
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.38);
   }
 
   .zodice-btn {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold transition-[transform,background-color,border-color,color,box-shadow,opacity] duration-150 ease-out active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/50 whitespace-nowrap;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl font-semibold transition-[transform,background-color,border-color,color,opacity] duration-150 ease-out active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none focus:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300/50 whitespace-nowrap;
   }
 
   .zodice-btn-gold {
     @apply zodice-btn bg-gradient-to-r from-cyan-400 via-sky-400 to-violet-400 text-slate-950 font-bold hover:brightness-110;
-    box-shadow: 0 6px 26px rgba(56, 189, 248, 0.32);
+    box-shadow: 0 4px 18px rgba(56, 189, 248, 0.28);
   }
 
   .zodice-btn-cosmic {
     @apply zodice-btn bg-gradient-to-r from-violet-500 via-indigo-500 to-cyan-400 text-white font-bold hover:brightness-110;
-    box-shadow: 0 6px 26px rgba(139, 92, 246, 0.36);
+    box-shadow: 0 4px 18px rgba(139, 92, 246, 0.3);
   }
 
   .zodice-btn-ghost {
-    @apply zodice-btn border border-white/[0.16] bg-[#0d1326]/60 backdrop-blur-[12px] text-slate-100 hover:border-cyan-300/50 hover:bg-indigo-950/60 hover:text-white;
+    @apply zodice-btn border border-white/[0.16] bg-[#0d1326]/80 text-slate-100 hover:border-cyan-300/50 hover:bg-indigo-950/75 hover:text-white;
   }
 
   .zodice-input {
-    @apply rounded-xl border border-white/[0.18] bg-[#080d1e]/70 backdrop-blur-[12px] px-3 py-2 text-base lg:text-xs text-slate-50 placeholder:text-slate-400 transition-[border-color,box-shadow,background-color] duration-150 ease-out focus:border-cyan-300/65 focus:bg-[#0d1530]/80 focus:outline-none focus:ring-2 focus:ring-cyan-400/25;
+    @apply rounded-xl border border-white/[0.18] bg-[#080d1e]/85 px-3 py-2 text-base lg:text-xs text-slate-50 placeholder:text-slate-400 transition-[border-color,background-color] duration-150 ease-out focus:border-cyan-300/65 focus:bg-[#0d1530]/90 focus:outline-none focus:ring-2 focus:ring-cyan-400/25;
   }
 
   .zodice-ambient-bg {
@@ -765,58 +794,48 @@
   }
 }
 
-/* ==================== UNIVERSAL GLASSMORPHISM & READABILITY HARMONIZATION ==================== */
+/* ==================== FAST LOW-POWER SURFACES (ZERO NESTED BLUR) ==================== */
 @layer utilities {
   .bg-panel {
-    background-color: rgba(13, 19, 38, 0.58) !important;
-    backdrop-filter: blur(14px) saturate(145%);
-    -webkit-backdrop-filter: blur(14px) saturate(145%);
+    background-color: rgba(13, 19, 38, 0.78) !important;
     box-shadow:
-      0 10px 30px rgba(0, 0, 0, 0.42),
+      0 6px 20px rgba(0, 0, 0, 0.34),
       inset 0 1px 0 rgba(255, 255, 255, 0.08);
   }
 
   .bg-terminal {
-    background-color: rgba(8, 12, 28, 0.52) !important;
-    backdrop-filter: blur(10px) saturate(135%);
-    -webkit-backdrop-filter: blur(10px) saturate(135%);
+    background-color: rgba(8, 12, 28, 0.74) !important;
   }
 
   .bg-panel\/70,
   .bg-panel\/75,
   .bg-panel\/80,
   .bg-panel\/90 {
-    background-color: rgba(13, 19, 38, 0.56) !important;
-    backdrop-filter: blur(12px) saturate(140%);
-    -webkit-backdrop-filter: blur(12px) saturate(140%);
+    background-color: rgba(13, 19, 38, 0.76) !important;
   }
 
   .bg-terminal\/60,
   .bg-terminal\/70,
   .bg-terminal\/75,
   .bg-terminal\/80 {
-    background-color: rgba(8, 12, 28, 0.46) !important;
-    backdrop-filter: blur(10px) saturate(130%);
-    -webkit-backdrop-filter: blur(10px) saturate(130%);
+    background-color: rgba(8, 12, 28, 0.68) !important;
   }
 
   .border-borderSubtle {
     border-color: rgba(148, 163, 184, 0.17) !important;
   }
 
-  /* Upgrade muted slate-500 labels for crisp WCAG readability on frosted dark glass */
+  /* Upgrade muted slate-500 labels for crisp WCAG readability on dark glass */
   .text-slate-500 {
     color: #94a3b8;
   }
 
-  /* High-contrast glass table treatment */
+  /* Fast crisp table treatment */
   table thead {
-    background-color: rgba(13, 19, 38, 0.72);
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
+    background-color: rgba(13, 19, 38, 0.92);
   }
   table tbody tr {
-    transition: background-color 140ms ease-out;
+    transition: background-color 120ms ease-out;
   }
   table tbody tr:hover {
     background-color: rgba(56, 189, 248, 0.08);

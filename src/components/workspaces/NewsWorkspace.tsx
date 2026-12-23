@@ -56,9 +56,11 @@ export const NewsWorkspace: React.FC<Props> = ({
     actual: '',
   });
 
-  // Live 1-second UI countdown tick (backend event_timestamp_utc remains authoritative)
+  // Live 1-second UI countdown tick (pauses when tab/app is hidden to save battery)
   useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+    const id = window.setInterval(() => {
+      if (!document.hidden) setNowMs(Date.now());
+    }, 1000);
     return () => window.clearInterval(id);
   }, []);
 
