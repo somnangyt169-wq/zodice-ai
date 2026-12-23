@@ -254,11 +254,14 @@ export class MultiSourceNewsService {
         await Promise.allSettled(
           rssFeeds.map(async (feed) => {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 3500);
+            const timer = setTimeout(() => controller.abort(), 2500);
             try {
               const res = await fetch(feed.url, {
                 signal: controller.signal,
-                headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)' },
+                headers: {
+                  'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)',
+                  Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+                },
               });
               if (!res.ok) {
                 perSource.push({ source: feed.publisher, ok: false, count: 0, freshness: 'UNAVAILABLE' });

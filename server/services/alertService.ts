@@ -19,9 +19,10 @@ export class AlertService extends EventEmitter {
     title: string,
     message: string,
     metadata?: Record<string, unknown>,
-    dedupeWindowMs = 60000
+    dedupeWindowMs = 60000,
+    dedupeKey?: string
   ): Promise<AlertRecord | null> {
-    const key = `${type}:${title}`;
+    const key = dedupeKey || `${type}:${title}`;
     const now = Date.now();
     const prev = this.lastAlertKeys.get(key);
     if (prev && now - prev < dedupeWindowMs) {
@@ -41,30 +42,42 @@ export class AlertService extends EventEmitter {
       metadata,
     };
 
+    // Persist and broadcast over WebSocket IMMEDIATELY so UI never waits on Telegram
+    this.db.saveAlert(alert);
+    this.emit('alert', alert);
+
     const prefs = this.db.getPreferences();
     if (prefs.telegramEnabled && prefs.telegramBotToken && prefs.telegramChatId) {
-      alert.telegramSent = await this.sendTelegram(
+      void this.sendTelegram(
         prefs.telegramBotToken,
         prefs.telegramChatId,
         `[${severity}] ${title}\n${message}`
-      );
+      ).then((sent) => {
+        if (sent) {
+          alert.telegramSent = true;
+          this.db.saveAlert(alert);
+        }
+      });
     }
 
-    this.db.saveAlert(alert);
-    this.emit('alert', alert);
     return alert;
   }
 
   private async sendTelegram(token: string, chatId: string, text: string): Promise<boolean> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4000);
     try {
       const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ chat_id: chatId, text }),
+        signal: controller.signal,
       });
       return res.ok;
     } catch {
       return false;
+    } finally {
+      clearTimeout(timer);
     }
   }
 }

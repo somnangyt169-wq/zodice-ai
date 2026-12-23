@@ -88,6 +88,8 @@ export class PlatformOrchestrator extends EventEmitter {
   private macro: MacroAssessment;
   private lastSuccessfulAnalysisAt: number | null = null;
   private analysisTimer: NodeJS.Timeout | null = null;
+  private externalRefreshTimer: NodeJS.Timeout | null = null;
+  private candleAnalysisDebounce: NodeJS.Timeout | null = null;
   private awaitingFreshFeed = false;
   private lastResetAt: number | null = null;
 
@@ -96,7 +98,7 @@ export class PlatformOrchestrator extends EventEmitter {
     const prefs = db.getPreferences();
     this.xauFeed = new TradingViewMarketService(db, {
       symbol: 'XAUUSD',
-      tvSymbol: prefs.tradingViewXauSymbol || 'OANDA:XAUUSD',
+      tvSymbol: prefs.tradingViewXauSymbol || 'FX:XAUUSD',
       staleThresholdMs: 120000,
       defaultSpread: 0.25,
     });
@@ -336,6 +338,17 @@ export class PlatformOrchestrator extends EventEmitter {
       this.latestSignal = normalized;
     }
     this.emit('signal_update', normalized);
+    if (normalized.decision === 'BUY' || normalized.decision === 'SELL') {
+      void this.alertService.trigger(
+        normalized.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+        normalized.status === 'STOP LOSS HIT' ? 'WARNING' : 'SUCCESS',
+        `ZODICE ${normalized.decision} (${normalized.status}): XAUUSD`,
+        normalized.explanation || `Entry ${normalized.entryPrice} · SL ${normalized.stopLoss} · TP1 ${normalized.tp1}`,
+        { signalId: normalized.id, decision: normalized.decision, status: normalized.status },
+        600_000,
+        `signal:${normalized.id}:${normalized.status}`
+      );
+    }
     this.emit('overview', this.getOverview());
     return {
       ok: true,
@@ -349,8 +362,9 @@ export class PlatformOrchestrator extends EventEmitter {
     this.forexFactory.start();
     if (!this.awaitingFreshFeed) {
       this.xauFeed.start();
-      void this.macroService.refreshLiveMacroQuotes().then(() => this.runFullAnalysisCycle());
-      void this.refreshV3ExternalIntelligence();
+      void this.refreshV3ExternalIntelligence().then(() => {
+        if (!this.awaitingFreshFeed) this.runFullAnalysisCycle();
+      });
       this.runFullAnalysisCycle();
     } else {
       this.xauFeed.resetToZeroState(
@@ -358,28 +372,39 @@ export class PlatformOrchestrator extends EventEmitter {
       );
     }
 
-    // Seamless continuous monitoring every 12 seconds (paused while awaiting fresh data feeds)
+    // Fast local analysis every 5 seconds (cached indicators keep CPU < 1ms)
     this.analysisTimer = setInterval(() => {
       if (this.awaitingFreshFeed) return;
-      void this.macroService.refreshLiveMacroQuotes();
-      void this.refreshV3ExternalIntelligence();
       this.runFullAnalysisCycle();
-    }, 12000);
+    }, 5000);
+
+    // Parallel external provider refresh every 15 seconds (each provider is TTL-cached)
+    this.externalRefreshTimer = setInterval(() => {
+      if (this.awaitingFreshFeed) return;
+      void this.refreshV3ExternalIntelligence();
+    }, 15000);
   }
 
   public async refreshV3ExternalIntelligence(): Promise<void> {
     try {
       const ffStatus = this.forexFactory.getStatus();
       const ffAge = ffStatus.lastFetchAt ? Date.now() - ffStatus.lastFetchAt : Infinity;
-      if (ffAge > 600_000 || this.forexFactory.getEvents(1).length === 0) {
-        await this.forexFactory.refresh();
-      } else {
-        await this.forexFactory.refreshTradingViewCalendar();
-        this.apiRegistry.markSuccess('forexfactory_calendar', null, ffStatus.isStale ? 'DELAYED' : 'REALTIME');
-      }
+      const needsFfRefresh = ffAge > 600_000 || this.forexFactory.getEvents(1).length === 0;
+
+      const ffTask = needsFfRefresh
+        ? this.forexFactory.refresh()
+        : this.forexFactory.refreshTradingViewCalendar().then(() => {
+            this.apiRegistry.markSuccess(
+              'forexfactory_calendar',
+              null,
+              ffStatus.isStale ? 'DELAYED' : 'REALTIME'
+            );
+          });
+
       const [xauRef] = await Promise.all([
         this.marketVerification.fetchReferenceQuote('XAUUSD'),
         this.macroService.refreshLiveMacroQuotes(),
+        ffTask,
         this.multiSourceNews.refresh(this.forexFactory.getEvents(50)),
       ]);
       this.lastXauRef = xauRef;
@@ -406,6 +431,14 @@ export class PlatformOrchestrator extends EventEmitter {
     if (this.analysisTimer) {
       clearInterval(this.analysisTimer);
       this.analysisTimer = null;
+    }
+    if (this.externalRefreshTimer) {
+      clearInterval(this.externalRefreshTimer);
+      this.externalRefreshTimer = null;
+    }
+    if (this.candleAnalysisDebounce) {
+      clearTimeout(this.candleAnalysisDebounce);
+      this.candleAnalysisDebounce = null;
     }
   }
 
@@ -435,7 +468,10 @@ export class PlatformOrchestrator extends EventEmitter {
                   : 'SIGNAL_INVALIDATED',
           sig.status === 'STOP LOSS HIT' ? 'WARNING' : 'INFO',
           `ZODICE ${sig.status}: ${sig.decision} XAUUSD`,
-          sig.invalidationReason || sig.explanation
+          sig.invalidationReason || sig.explanation,
+          { signalId: sig.id, decision: sig.decision, status: sig.status },
+          600_000,
+          `signal:${sig.id}:${sig.status}`
         );
       }
 
@@ -478,6 +514,13 @@ export class PlatformOrchestrator extends EventEmitter {
       this.computeTimeframe(timeframe);
       // Emit updated candles so WebSocket clients can refresh the SMC chart in real-time
       this.emit('candles', { timeframe, candles: this.xauFeed.getCandles(timeframe) });
+      // Trigger rapid analysis after candle updates (debounced 1.2s) for near-instant signal alerts
+      if (!this.awaitingFreshFeed && !this.candleAnalysisDebounce) {
+        this.candleAnalysisDebounce = setTimeout(() => {
+          this.candleAnalysisDebounce = null;
+          if (!this.awaitingFreshFeed) this.runFullAnalysisCycle();
+        }, 1200);
+      }
     });
 
     this.forexFactory.on('events', (events) => {
@@ -688,14 +731,24 @@ export class PlatformOrchestrator extends EventEmitter {
           'SUCCESS',
           `ZODICE ${candidate.decision} Signal: XAUUSD`,
           candidate.explanation,
-          undefined,
-          300000
+          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice },
+          600_000,
+          `signal:${candidate.id}:${candidate.status}`
         );
       } else if (isBuyOrSell) {
-        // Ensure any non-CONFIRMED BUY/SELL signal rendered on screen is persisted in DB first
+        // Ensure any non-CONFIRMED BUY/SELL signal rendered on screen is persisted in DB and alerted immediately
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         this.emit('signal_update', candidate);
+        void this.alertService.trigger(
+          candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+          'INFO',
+          `ZODICE ${candidate.decision} (${candidate.status}): XAUUSD`,
+          candidate.explanation || `Entry ${candidate.entryPrice} · SL ${candidate.stopLoss} · TP1 ${candidate.tp1}`,
+          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice },
+          600_000,
+          `signal:${candidate.id}:${candidate.status}`
+        );
       } else {
         this.filteredWaitCount += 1;
         this.latestSignal = candidate;

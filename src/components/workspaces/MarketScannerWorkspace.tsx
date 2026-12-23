@@ -27,7 +27,7 @@ export const MarketScannerWorkspace: React.FC<Props> = ({
               {dict.nav['market-scanner']} — {dict.common.goldMarket}
             </h2>
             <p className="text-xs text-slate-300">
-              Independent 5-timeframe (4H · 1H · 30M · 15M · 5M) TradingView scan on Gold (OANDA:XAUUSD).
+              Independent 5-timeframe (4H · 1H · 30M · 15M · 5M) TradingView scan on Gold (FX:XAUUSD).
             </p>
           </div>
         </div>

@@ -55,7 +55,7 @@ import { GalaxyLoader } from './components/galaxy/GalaxyLoader';
 const FALLBACK_PREFERENCES: UserPreferences = {
   timezone: 'GMT+7',
   language: 'en',
-  tradingViewXauSymbol: 'OANDA:XAUUSD',
+  tradingViewXauSymbol: 'FX:XAUUSD',
   maxSpreadPoints: 55,
   minRiskReward: 1.5,
   signalExpirationMinutes: 60,
@@ -608,6 +608,9 @@ export default function App() {
                   .slice(0, 100)
               );
             }
+          } else if (msg.type === 'alerts') {
+            const incoming = Array.isArray(msg.payload) ? (msg.payload as AlertRecord[]) : [];
+            setAlerts(incoming.slice(0, 100));
           } else if (msg.type === 'alert') {
             const alt = msg.payload as AlertRecord;
             setAlerts((prev) => [alt, ...prev.filter((x) => x.id !== alt.id)].slice(0, 100));

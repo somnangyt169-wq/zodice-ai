@@ -382,8 +382,12 @@ export class ApiProviderRegistry {
           return data;
         } catch (err) {
           lastErr = err;
+          const errMsg = err instanceof Error ? err.message : '';
+          if (errMsg.includes('429') || errMsg.includes('401') || errMsg.includes('403')) {
+            break;
+          }
           if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 200));
+            await new Promise((r) => setTimeout(r, 120));
           }
         }
       }
@@ -403,13 +407,17 @@ export class ApiProviderRegistry {
       const data = await promise;
       return { ok: true, data, cached: false };
     } catch (err) {
+      if (hit) {
+        if (state) state.cacheHits += 1;
+        return { ok: true, data: hit.value as T, cached: true };
+      }
       return { ok: false, error: err instanceof Error ? err.message : 'Request failed' };
     } finally {
       this.inflight.delete(cacheKey);
     }
   }
 
-  public async fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 6000): Promise<T> {
+  public async fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 5000): Promise<T> {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {

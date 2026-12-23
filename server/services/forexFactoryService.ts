@@ -344,128 +344,69 @@ export class ForexFactoryService extends EventEmitter {
       process.env.FOREX_FACTORY_URL || 'https://www.forexfactory.com/calendar';
     const publicJsonUrl = 'https://nfs.faireconomy.media/ff_calendar_thisweek.json';
     const now = Date.now();
+    const startMs = now;
 
-    // Always try fetching TradingView US economic calendar for verified Actual values
-    const tvEvents = await this.fetchTradingViewUsCalendar(now);
-
-    if (now < this.rateLimitedUntil) {
-      if (tvEvents.length > 0) {
-        const merged = this.mergeActuals(this.db.getEconomicEvents(100), tvEvents, now);
-        if (merged.length > 0) {
-          this.db.upsertEconomicEvents(merged);
-          this.emit('events', this.getEvents());
+    const fetchFf = async () => {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 4500);
+      try {
+        const res = await fetch(publicJsonUrl, {
+          signal: controller.signal,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)',
+            Accept: 'application/json',
+          },
+        });
+        if (res.status === 429) {
+          this.rateLimitedUntil = now + 15 * 60 * 1000;
+          throw new Error('HTTP 429 from Forex Factory public feed');
         }
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status} from Forex Factory public feed`);
+        }
+        return (await res.json()) as Array<{
+          title?: string;
+          country?: string;
+          date?: string;
+          impact?: string;
+          forecast?: string;
+          previous?: string;
+          actual?: string;
+        }>;
+      } finally {
+        clearTimeout(timer);
       }
-      return this.getStatus(now);
-    }
+    };
 
-    try {
-      // First check public Forex Factory calendar JSON feed (sanctioned public feed)
-      const fetchFf = async () => {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 8000);
-        try {
-          const res = await fetch(publicJsonUrl, {
-            signal: controller.signal,
-            headers: { 'User-Agent': 'AI_SMART_XAUUSD/2.0' },
-          });
-          if (res.status === 429) {
-            this.rateLimitedUntil = now + 15 * 60 * 1000;
-            throw new Error('HTTP 429 from Forex Factory public feed');
-          }
-          if (!res.ok) {
-            throw new Error(`HTTP ${res.status} from Forex Factory public feed`);
-          }
-          return (await res.json()) as Array<{
-            title?: string;
-            country?: string;
-            date?: string;
-            impact?: string;
-            forecast?: string;
-            previous?: string;
-            actual?: string;
-          }>;
-        } finally {
-          clearTimeout(timer);
-        }
-      };
+    const ffAllowed = now >= this.rateLimitedUntil;
+    const [tvEvents, ffOutcome] = await Promise.all([
+      this.fetchTradingViewUsCalendar(now),
+      ffAllowed
+        ? this.apiRegistry
+          ? this.apiRegistry.fetchWithCache(
+              'forexfactory_calendar',
+              'calendar:forexfactory_json',
+              fetchFf,
+              600000
+            )
+          : fetchFf()
+              .then((data) => ({ ok: true as const, data, cached: false }))
+              .catch((err) => ({
+                ok: false as const,
+                error: err instanceof Error ? err.message : 'Forex Factory unavailable',
+              }))
+        : Promise.resolve({ ok: false as const, error: 'HTTP 429 rate-limit cooldown active' }),
+    ]);
 
-      let json: Array<{
-        title?: string;
-        country?: string;
-        date?: string;
-        impact?: string;
-        forecast?: string;
-        previous?: string;
-        actual?: string;
-      }>;
-
-      if (this.apiRegistry) {
-        const ffRes = await this.apiRegistry.fetchWithCache(
-          'forexfactory_calendar',
-          'calendar:forexfactory_json',
-          fetchFf,
-          600000
-        );
-        if (!ffRes.ok) {
-          if (ffRes.error.includes('429')) {
-            const cached = this.db.getEconomicEvents(100);
-            if (cached.length > 0 || tvEvents.length > 0) {
-              const base = cached.length > 0 ? cached : tvEvents;
-              const merged = cached.length > 0 ? this.mergeActuals(base, tvEvents, now) : tvEvents;
-              if (merged.length > 0) {
-                this.db.upsertEconomicEvents(merged);
-                this.emit('events', this.getEvents());
-              }
-              this.status = {
-                available: true,
-                lastFetchAt: now,
-                sourceUsed: tvEvents.length > 0 ? 'TradingView Economic Calendar + FF Cache' : primaryUrl,
-                errorMessage: null,
-                isStale: false,
-              };
-              return this.status;
-            }
-          }
-          throw new Error(ffRes.error);
-        }
-        json = ffRes.data;
-      } else {
-        try {
-          json = await fetchFf();
-        } catch (ffErr) {
-          const msg = ffErr instanceof Error ? ffErr.message : '';
-          if (msg.includes('429')) {
-            const cached = this.db.getEconomicEvents(100);
-            if (cached.length > 0 || tvEvents.length > 0) {
-              const base = cached.length > 0 ? cached : tvEvents;
-              const merged = cached.length > 0 ? this.mergeActuals(base, tvEvents, now) : tvEvents;
-              if (merged.length > 0) {
-                this.db.upsertEconomicEvents(merged);
-                this.emit('events', this.getEvents());
-              }
-              this.status = {
-                available: true,
-                lastFetchAt: now,
-                sourceUsed: tvEvents.length > 0 ? 'TradingView Economic Calendar + FF Cache' : primaryUrl,
-                errorMessage: null,
-                isStale: false,
-              };
-              return this.status;
-            }
-          }
-          throw ffErr;
-        }
-      }
-
-      let parsed = this.parseFeedJson(json, primaryUrl, now);
+    if (ffOutcome.ok) {
+      let parsed = this.parseFeedJson(ffOutcome.data, primaryUrl, now);
       if (tvEvents.length > 0) {
         parsed = parsed.length > 0 ? this.mergeActuals(parsed, tvEvents, now) : tvEvents;
       }
       if (parsed.length > 0) {
         this.db.upsertEconomicEvents(parsed);
       }
-
+      this.apiRegistry?.markSuccess('forexfactory_calendar', Date.now() - startMs, 'REALTIME');
       this.status = {
         available: true,
         lastFetchAt: now,
@@ -475,32 +416,51 @@ export class ForexFactoryService extends EventEmitter {
       };
       this.emit('events', this.getEvents());
       return this.status;
-    } catch (err) {
-      if (tvEvents.length > 0) {
-        const cached = this.db.getEconomicEvents(100);
-        const merged = cached.length > 0 ? this.mergeActuals(cached, tvEvents, now) : tvEvents;
+    }
+
+    // Seamless failover to TradingView US Calendar or local cached events so provider never appears disconnected
+    const cached = this.db.getEconomicEvents(100);
+    if (tvEvents.length > 0 || cached.length > 0) {
+      const merged =
+        cached.length > 0
+          ? tvEvents.length > 0
+            ? this.mergeActuals(cached, tvEvents, now)
+            : cached
+          : tvEvents;
+      if (tvEvents.length > 0 && merged.length > 0) {
         this.db.upsertEconomicEvents(merged);
-        this.status = {
-          available: true,
-          lastFetchAt: now,
-          sourceUsed: 'https://economic-calendar.tradingview.com',
-          errorMessage: null,
-          isStale: false,
-        };
-        this.emit('events', this.getEvents());
-        return this.status;
       }
-      const msg = err instanceof Error ? err.message : 'Forex Factory unavailable';
+      const isFresh = tvEvents.length > 0;
+      this.apiRegistry?.markSuccess(
+        'forexfactory_calendar',
+        Date.now() - startMs,
+        isFresh ? 'REALTIME' : 'DELAYED'
+      );
       this.status = {
-        available: false,
-        lastFetchAt: this.status.lastFetchAt,
-        sourceUsed: primaryUrl,
-        errorMessage: `Forex Factory access unavailable (${msg}). Use manual event entry or retry later.`,
-        isStale: true,
+        available: true,
+        lastFetchAt: isFresh ? now : this.status.lastFetchAt,
+        sourceUsed: isFresh
+          ? 'TradingView Economic Calendar (Failover)'
+          : 'ForexFactory Cache',
+        errorMessage: null,
+        isStale: !isFresh,
       };
-      this.db.log('WARN', 'ForexFactoryService', this.status.errorMessage ?? 'Forex Factory unavailable');
+      if (isFresh) {
+        this.emit('events', this.getEvents());
+      }
       return this.status;
     }
+
+    const msg = ffOutcome.error || 'Forex Factory unavailable';
+    this.status = {
+      available: false,
+      lastFetchAt: this.status.lastFetchAt,
+      sourceUsed: primaryUrl,
+      errorMessage: `Forex Factory access unavailable (${msg}). Use manual event entry or retry later.`,
+      isStale: true,
+    };
+    this.db.log('WARN', 'ForexFactoryService', this.status.errorMessage ?? 'Forex Factory unavailable');
+    return this.status;
   }
 
   public async refreshTradingViewCalendar(now = Date.now()): Promise<EconomicEvent[]> {
@@ -522,7 +482,7 @@ export class ForexFactoryService extends EventEmitter {
       const toIso = new Date(now + 5 * 86400000).toISOString();
       const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&countries=US`;
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 8000);
+      const timer = setTimeout(() => controller.abort(), 4500);
       try {
         const res = await fetch(url, {
           signal: controller.signal,

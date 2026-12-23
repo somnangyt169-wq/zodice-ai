@@ -162,7 +162,7 @@ export class BacktestEngine {
 
       const mockStatus: TradingViewStatus = {
         symbol: 'XAUUSD',
-        tvSymbol: 'OANDA:XAUUSD',
+        tvSymbol: 'FX:XAUUSD',
         sourceName: 'TradingView Historical Replay',
         state: 'CONNECTED',
         feedStatus: 'LIVE',

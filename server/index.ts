@@ -25,12 +25,19 @@ async function bootstrap(): Promise<void> {
     }
   }
 
-  // On new WS connection — send full candle snapshot so the SMC chart is fresh
+  // On new WS connection — send full overview, alerts & candle snapshot immediately
   wss.on('connection', (ws) => {
     ws.send(
       JSON.stringify({
         type: 'overview',
         payload: orchestrator.getOverview(),
+        ts: Date.now(),
+      })
+    );
+    ws.send(
+      JSON.stringify({
+        type: 'alerts',
+        payload: orchestrator.db.getAlerts(100),
         ts: Date.now(),
       })
     );
@@ -41,6 +48,36 @@ async function bootstrap(): Promise<void> {
         ws.send(JSON.stringify({ type: 'candles', payload: { timeframe: tf, candles }, ts: Date.now() }));
       }
     }
+
+    ws.on('message', (raw) => {
+      try {
+        const msg = JSON.parse(raw.toString()) as { type?: string };
+        if (msg.type === 'ping') {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
+          }
+        } else if (msg.type === 'sync') {
+          if (ws.readyState === WebSocket.OPEN) {
+            ws.send(
+              JSON.stringify({
+                type: 'overview',
+                payload: orchestrator.getOverview(),
+                ts: Date.now(),
+              })
+            );
+            ws.send(
+              JSON.stringify({
+                type: 'alerts',
+                payload: orchestrator.db.getAlerts(100),
+                ts: Date.now(),
+              })
+            );
+          }
+        }
+      } catch {
+        // Ignore malformed client frames
+      }
+    });
   });
 
   orchestrator.on('tick', (tick) => broadcast('tick', tick));

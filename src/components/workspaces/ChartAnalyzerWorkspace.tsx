@@ -216,7 +216,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
         {chartMode === 'TRADINGVIEW' ? (
           <TradingViewChart
             timeframe={tf}
-            symbol="OANDA:XAUUSD"
+            symbol={overview.tvStatus.tvSymbol || 'FX:XAUUSD'}
             height={expanded ? 520 : deskMode ? 420 : 380}
           />
         ) : (

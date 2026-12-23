@@ -13,14 +13,14 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
   const { dict } = useTranslation();
   const { tvStatus, tick, symbolSpec } = overview;
   const [tf, setTf] = useState<Timeframe>('M15');
-  const [tvSymbol, setTvSymbol] = useState(tvStatus.tvSymbol || 'OANDA:XAUUSD');
+  const [tvSymbol, setTvSymbol] = useState(tvStatus.tvSymbol || 'FX:XAUUSD');
   const [saving, setSaving] = useState(false);
   const [replaying, setReplaying] = useState(false);
 
   const handleUpdateTvSymbol = async () => {
     setSaving(true);
     try {
-      await api.saveSettings({ tradingViewXauSymbol: tvSymbol.trim() || 'OANDA:XAUUSD' });
+      await api.saveSettings({ tradingViewXauSymbol: tvSymbol.trim() || 'FX:XAUUSD' });
     } catch (err) {
       console.warn('Update TradingView symbol failed:', err instanceof Error ? err.message : err);
     } finally {
@@ -86,7 +86,7 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
             value={tvSymbol}
             onChange={(e) => setTvSymbol(e.target.value)}
             className="flex-1 min-w-[200px] rounded-lg border border-borderSubtle bg-terminal px-3 py-1.5 text-xs font-mono text-slate-200 focus:border-gold focus:outline-none"
-            placeholder="OANDA:XAUUSD"
+            placeholder="FX:XAUUSD"
           />
           <button
             onClick={handleUpdateTvSymbol}

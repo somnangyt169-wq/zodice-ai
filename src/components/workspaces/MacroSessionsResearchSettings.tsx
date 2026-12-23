@@ -533,9 +533,9 @@ export const SettingsWorkspace: React.FC<{
         <div>
           <label className="block text-slate-400 mb-1">TradingView XAUUSD Symbol</label>
           <input
-            value={form.tradingViewXauSymbol || 'OANDA:XAUUSD'}
+            value={form.tradingViewXauSymbol || 'FX:XAUUSD'}
             onChange={(e) => setForm({ ...form, tradingViewXauSymbol: e.target.value })}
-            placeholder="OANDA:XAUUSD"
+            placeholder="FX:XAUUSD"
             className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
           />
         </div>
