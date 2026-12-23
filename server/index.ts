@@ -1,8 +1,17 @@
+import fs from 'node:fs';
 import http from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
 import { AppDatabase } from './db/database.js';
 import { PlatformOrchestrator } from './services/orchestrator.js';
 import { createApp } from './app.js';
+
+if (fs.existsSync('.env') && typeof process.loadEnvFile === 'function') {
+  try {
+    process.loadEnvFile('.env');
+  } catch {
+    // Ignore malformed .env without blocking startup
+  }
+}
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = process.env.HOST || '0.0.0.0';

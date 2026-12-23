@@ -46,7 +46,7 @@ export class MarketDataVerificationService {
             timestamp: (json.timestamp ? json.timestamp * 1000 : Date.now()),
           } satisfies ReferencePriceQuote;
         },
-        60000
+        300000
       );
       if (goldRes.ok) return goldRes.data;
     }

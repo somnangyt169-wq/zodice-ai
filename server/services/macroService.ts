@@ -116,6 +116,70 @@ export class MacroService {
         this.db.saveResearchItem(item);
       }
     }
+
+    // Fetch Federal Reserve Economic Data (FRED) when FRED_API_KEY is configured (cached 1h)
+    const fredKey = this.apiRegistry?.getApiKey('FRED_API_KEY');
+    if (fredKey && this.apiRegistry) {
+      const fredRes = await this.apiRegistry.fetchWithCache(
+        'fred_macro',
+        'macro:fred_yields',
+        async () => {
+          const fetchSeries = async (seriesId: string) => {
+            const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${seriesId}&api_key=${encodeURIComponent(fredKey)}&file_type=json&sort_order=desc&limit=5`;
+            const json = await this.apiRegistry!.fetchJson<{
+              observations?: Array<{ date: string; value: string }>;
+            }>(url);
+            const valid = (json.observations || []).filter(
+              (o) => o.value && o.value !== '.' && Number.isFinite(Number.parseFloat(o.value))
+            );
+            if (valid.length === 0) return null;
+            const latest = Number.parseFloat(valid[0].value);
+            const prev = valid.length > 1 ? Number.parseFloat(valid[1].value) : latest;
+            const changePct = prev !== 0 ? ((latest - prev) / Math.abs(prev)) * 100 : 0;
+            return {
+              symbol: `FRED:${seriesId}`,
+              price: Number(latest.toFixed(3)),
+              prevClose: Number(prev.toFixed(3)),
+              changePct: Number(changePct.toFixed(2)),
+              retrievedAt: now,
+              date: valid[0].date,
+            };
+          };
+
+          const [dgs10, dfii10] = await Promise.all([
+            fetchSeries('DGS10'),
+            fetchSeries('DFII10'),
+          ]);
+          if (!dgs10 && !dfii10) {
+            throw new Error('FRED returned no valid yield observations');
+          }
+          return { dgs10, dfii10 };
+        },
+        3600000
+      );
+
+      if (fredRes.ok) {
+        if (fredRes.data.dgs10) {
+          this.liveQuotes.FRED_DGS10 = fredRes.data.dgs10;
+        }
+        if (fredRes.data.dfii10) {
+          this.liveQuotes.FRED_DFII10 = fredRes.data.dfii10;
+          this.db.saveResearchItem({
+            id: `res_fred_dfii10_${Math.floor(now / 3600000)}`,
+            category: 'MACRO_REPORT',
+            title: `FRED 10Y Real Yield (TIPS): ${fredRes.data.dfii10.price}% (${fredRes.data.dfii10.changePct >= 0 ? '+' : ''}${fredRes.data.dfii10.changePct}%)`,
+            verifiedFact: `Federal Reserve Economic Data (DFII10) 10Y TIPS real yield at ${fredRes.data.dfii10.price}% (as of ${fredRes.data.dfii10.date}).`,
+            analyticalInterpretation:
+              fredRes.data.dfii10.changePct < 0
+                ? 'Falling real yields historically reduce Gold holding cost and support XAUUSD.'
+                : 'Rising real yields can act as a headwind for XAUUSD.',
+            source: 'Federal Reserve Economic Data (FRED)',
+            sourceUrl: 'https://fred.stlouisfed.org/series/DFII10',
+            retrievedAt: now,
+          });
+        }
+      }
+    }
   }
 
   public evaluateMacro(events: EconomicEvent[], now = Date.now()): MacroAssessment {
@@ -192,18 +256,28 @@ export class MacroService {
       {
         id: 'macro_yields',
         category: 'TREASURY_YIELDS',
-        title: 'US 10Y Treasury Yield (TVC:US10Y)',
+        title: 'US 10Y Treasury Yield (TVC:US10Y / FRED)',
         bias: yieldBias,
-        value: us10y ? `${us10y.price}% (${us10y.changePct >= 0 ? '+' : ''}${us10y.changePct}%)` : 'Connecting...',
+        value: us10y
+          ? `${us10y.price}% (${us10y.changePct >= 0 ? '+' : ''}${us10y.changePct}%)${this.liveQuotes.FRED_DFII10 ? ` · Real ${this.liveQuotes.FRED_DFII10.price}%` : ''}`
+          : this.liveQuotes.FRED_DGS10
+            ? `${this.liveQuotes.FRED_DGS10.price}% (FRED)`
+            : 'Connecting...',
         evidence: us10y
-          ? `Live US 10Y Yield at ${us10y.price}% vs prev ${us10y.prevClose}%.`
-          : 'Fetching live US 10Y Yield.',
+          ? `Live US 10Y Yield at ${us10y.price}% vs prev ${us10y.prevClose}%.${this.liveQuotes.FRED_DFII10 ? ` FRED 10Y TIPS Real Yield: ${this.liveQuotes.FRED_DFII10.price}%.` : ''}`
+          : this.liveQuotes.FRED_DGS10
+            ? `FRED DGS10 at ${this.liveQuotes.FRED_DGS10.price}% vs prev ${this.liveQuotes.FRED_DGS10.prevClose}%.`
+            : 'Fetching live US 10Y Yield.',
         interpretation:
           'Rising yields increase the opportunity cost of holding non-yielding Gold.',
         xauusdImplication: `Yield signal: ${yieldBias}`,
-        source: us10y ? 'TradingView (TVC:US10Y)' : 'Pending',
-        updatedAt: us10y?.retrievedAt ?? now,
-        isConnectedSource: Boolean(us10y),
+        source: this.liveQuotes.FRED_DFII10
+          ? 'TradingView + FRED (DGS10 / DFII10)'
+          : us10y
+            ? 'TradingView (TVC:US10Y)'
+            : 'Pending',
+        updatedAt: us10y?.retrievedAt ?? this.liveQuotes.FRED_DGS10?.retrievedAt ?? now,
+        isConnectedSource: Boolean(us10y || this.liveQuotes.FRED_DGS10),
       },
       {
         id: 'macro_fed',
