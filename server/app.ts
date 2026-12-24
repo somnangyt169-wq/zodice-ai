@@ -309,10 +309,14 @@ export function createApp(
     });
   });
 
-  app.post('/api/providers/refresh', async (_req, res) => {
-    await orchestrator.refreshV3ExternalIntelligence();
-    orchestrator.runFullAnalysisCycle();
-    res.json(orchestrator.getV3IntelligenceBundle());
+  app.post('/api/providers/refresh', async (_req, res, next) => {
+    try {
+      await orchestrator.refreshV3ExternalIntelligence();
+      orchestrator.runFullAnalysisCycle();
+      res.json(orchestrator.getV3IntelligenceBundle());
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.post('/api/providers/configure', (req, res) => {
@@ -471,13 +475,17 @@ export function createApp(
     });
   });
 
-  app.post('/api/news/refresh', async (_req, res) => {
-    const status = await orchestrator.forexFactory.refresh();
-    res.json({
-      status,
-      events: orchestrator.forexFactory.getEvents(100),
-      newsSignals: orchestrator.getNewsSignals(),
-    });
+  app.post('/api/news/refresh', async (_req, res, next) => {
+    try {
+      const status = await orchestrator.forexFactory.refresh();
+      res.json({
+        status,
+        events: orchestrator.forexFactory.getEvents(100),
+        newsSignals: orchestrator.getNewsSignals(),
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.post('/api/news/manual', (req, res) => {
@@ -517,10 +525,12 @@ export function createApp(
   });
 
   app.post('/api/trades/:id/close', (req, res) => {
-    const closed = orchestrator.tradeJournal.closeTrade(
-      req.params.id,
-      Number(req.body.exitPrice)
-    );
+    const exitPrice = Number(req.body?.exitPrice);
+    if (!Number.isFinite(exitPrice) || exitPrice <= 0) {
+      res.status(400).json({ error: 'Valid numeric exitPrice is required' });
+      return;
+    }
+    const closed = orchestrator.tradeJournal.closeTrade(req.params.id, exitPrice);
     if (!closed) {
       res.status(404).json({ error: 'Trade not found' });
       return;
@@ -606,30 +616,34 @@ export function createApp(
   });
 
   // ==================== AI CHAT & SCREENSHOT ====================
-  app.post('/api/ai/chat', async (req, res) => {
-    const question = String(req.body.question || '');
-    if (!question.trim()) {
-      res.status(400).json({ error: 'Question is required' });
-      return;
+  app.post('/api/ai/chat', async (req, res, next) => {
+    try {
+      const question = String(req.body?.question || '');
+      if (!question.trim()) {
+        res.status(400).json({ error: 'Question is required' });
+        return;
+      }
+      const overview = orchestrator.getOverview();
+      const prefs = orchestrator.db.getPreferences();
+      const reply = await orchestrator.zodiceChat.answerQuestion(
+        question,
+        {
+          tvStatus: overview.tvStatus,
+          tick: overview.tick,
+          analyses: overview.analysis,
+          indicators: overview.indicators,
+          latestSignal: overview.latestSignal,
+          zodiceSummary: overview.zodiceSummary,
+          events: orchestrator.forexFactory.getEvents(50),
+          macro: overview.macro,
+          newsRisk: overview.newsRisk === 'UNKNOWN' ? 'LOW' : overview.newsRisk,
+        },
+        prefs
+      );
+      res.json(reply);
+    } catch (err) {
+      next(err);
     }
-    const overview = orchestrator.getOverview();
-    const prefs = orchestrator.db.getPreferences();
-    const reply = await orchestrator.zodiceChat.answerQuestion(
-      question,
-      {
-        tvStatus: overview.tvStatus,
-        tick: overview.tick,
-        analyses: overview.analysis,
-        indicators: overview.indicators,
-        latestSignal: overview.latestSignal,
-        zodiceSummary: overview.zodiceSummary,
-        events: orchestrator.forexFactory.getEvents(50),
-        macro: overview.macro,
-        newsRisk: overview.newsRisk === 'UNKNOWN' ? 'LOW' : overview.newsRisk,
-      },
-      prefs
-    );
-    res.json(reply);
   });
 
   app.post('/api/ai/screenshot', (req, res) => {
@@ -653,14 +667,18 @@ export function createApp(
     });
   });
 
-  app.post('/api/ai/institutional/analyze', async (_req, res) => {
-    const overview = orchestrator.getOverview();
-    const analysis = await orchestrator.institutionalAi.analyze(overview);
-    res.json({
-      ok: true,
-      status: orchestrator.institutionalAi.getStatus(),
-      analysis,
-    });
+  app.post('/api/ai/institutional/analyze', async (_req, res, next) => {
+    try {
+      const overview = orchestrator.getOverview();
+      const analysis = await orchestrator.institutionalAi.analyze(overview);
+      res.json({
+        ok: true,
+        status: orchestrator.institutionalAi.getStatus(),
+        analysis,
+      });
+    } catch (err) {
+      next(err);
+    }
   });
 
   app.post('/api/ai/institutional/webhook', (req, res) => {

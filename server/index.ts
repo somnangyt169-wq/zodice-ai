@@ -60,7 +60,8 @@ async function bootstrap(): Promise<void> {
         ts: Date.now(),
       })
     );
-    ws.send(
+    safeSend(
+      ws,
       JSON.stringify({
         type: 'alerts',
         payload: orchestrator.db.getAlerts(100),
@@ -71,7 +72,7 @@ async function bootstrap(): Promise<void> {
     for (const tf of ['H4', 'H1', 'M30', 'M15', 'M5'] as const) {
       const candles = orchestrator.xauFeed.getCandles(tf);
       if (candles.length > 0) {
-        ws.send(JSON.stringify({ type: 'candles', payload: { timeframe: tf, candles }, ts: Date.now() }));
+        safeSend(ws, JSON.stringify({ type: 'candles', payload: { timeframe: tf, candles }, ts: Date.now() }));
       }
     }
 
@@ -79,26 +80,24 @@ async function bootstrap(): Promise<void> {
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string };
         if (msg.type === 'ping') {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(JSON.stringify({ type: 'pong', ts: Date.now() }));
-          }
+          safeSend(ws, JSON.stringify({ type: 'pong', ts: Date.now() }));
         } else if (msg.type === 'sync') {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.send(
-              JSON.stringify({
-                type: 'overview',
-                payload: orchestrator.getOverview(),
-                ts: Date.now(),
-              })
-            );
-            ws.send(
-              JSON.stringify({
-                type: 'alerts',
-                payload: orchestrator.db.getAlerts(100),
-                ts: Date.now(),
-              })
-            );
-          }
+          safeSend(
+            ws,
+            JSON.stringify({
+              type: 'overview',
+              payload: orchestrator.getOverview(),
+              ts: Date.now(),
+            })
+          );
+          safeSend(
+            ws,
+            JSON.stringify({
+              type: 'alerts',
+              payload: orchestrator.db.getAlerts(100),
+              ts: Date.now(),
+            })
+          );
         }
       } catch {
         // Ignore malformed client frames

@@ -416,15 +416,14 @@ export default function App() {
       ]);
 
       if (scanRes.status === 'fulfilled') setScanner(scanRes.value);
-      setCandlesByTf({
-        D1: [],
-        H4: h4.status === 'fulfilled' ? h4.value.candles : [],
-        H1: h1.status === 'fulfilled' ? h1.value.candles : [],
-        M30: m30.status === 'fulfilled' ? m30.value.candles : [],
-        M15: m15.status === 'fulfilled' ? m15.value.candles : [],
-        M5: m5.status === 'fulfilled' ? m5.value.candles : [],
-        M1: [],
-      });
+      setCandlesByTf((prev) => ({
+        ...prev,
+        H4: h4.status === 'fulfilled' && Array.isArray(h4.value.candles) ? h4.value.candles : prev.H4,
+        H1: h1.status === 'fulfilled' && Array.isArray(h1.value.candles) ? h1.value.candles : prev.H1,
+        M30: m30.status === 'fulfilled' && Array.isArray(m30.value.candles) ? m30.value.candles : prev.M30,
+        M15: m15.status === 'fulfilled' && Array.isArray(m15.value.candles) ? m15.value.candles : prev.M15,
+        M5: m5.status === 'fulfilled' && Array.isArray(m5.value.candles) ? m5.value.candles : prev.M5,
+      }));
       if (sigRes.status === 'fulfilled') {
         setSignals(
           sigRes.value.signals
@@ -633,8 +632,10 @@ export default function App() {
             }
           } else if (msg.type === 'candles') {
             // Live candle update — keep the ZODICE SMC chart in sync with TradingView
-            const { timeframe, candles } = msg.payload as { timeframe: Timeframe; candles: Candle[] };
-            setCandlesByTf((prev) => ({ ...prev, [timeframe]: candles }));
+            const { timeframe, candles } = (msg.payload || {}) as { timeframe?: Timeframe; candles?: Candle[] };
+            if (timeframe && Array.isArray(candles)) {
+              setCandlesByTf((prev) => ({ ...prev, [timeframe]: candles }));
+            }
           } else if (msg.type === 'signal_update') {
             const sig = msg.payload as SignalRecord;
             if (sig.decision === 'BUY' || sig.decision === 'SELL') {
@@ -1376,9 +1377,12 @@ export default function App() {
                     onRefresh={loadAll}
                   />
                 )}
-                {activeTab === 'my-trades' && tradeStats && (
-                  <TradesWorkspace trades={trades} stats={tradeStats} onReload={loadAll} />
-                )}
+                {activeTab === 'my-trades' &&
+                  (tradeStats ? (
+                    <TradesWorkspace trades={trades} stats={tradeStats} onReload={loadAll} />
+                  ) : (
+                    <GalaxyLoader compact message="Loading trading history..." />
+                  ))}
                 {activeTab === 'alerts' && (
                   <AlertsWorkspace
                     alerts={alerts}

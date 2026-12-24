@@ -375,7 +375,15 @@ export class PlatformOrchestrator extends EventEmitter {
     // Fast local analysis every 5 seconds (cached indicators keep CPU < 1ms)
     this.analysisTimer = setInterval(() => {
       if (this.awaitingFreshFeed) return;
-      this.runFullAnalysisCycle();
+      try {
+        this.runFullAnalysisCycle();
+      } catch (err) {
+        this.db.log(
+          'ERROR',
+          'ORCHESTRATOR',
+          `Periodic analysis cycle failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+        );
+      }
     }, 5000);
 
     // Parallel external provider refresh every 15 seconds (each provider is TTL-cached)
@@ -518,7 +526,17 @@ export class PlatformOrchestrator extends EventEmitter {
       if (!this.awaitingFreshFeed && !this.candleAnalysisDebounce) {
         this.candleAnalysisDebounce = setTimeout(() => {
           this.candleAnalysisDebounce = null;
-          if (!this.awaitingFreshFeed) this.runFullAnalysisCycle();
+          if (!this.awaitingFreshFeed) {
+            try {
+              this.runFullAnalysisCycle();
+            } catch (err) {
+              this.db.log(
+                'ERROR',
+                'ORCHESTRATOR',
+                `Candle analysis cycle failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+              );
+            }
+          }
         }, 1200);
       }
     });

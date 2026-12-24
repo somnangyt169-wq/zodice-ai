@@ -265,7 +265,10 @@ export const OverviewWorkspace: React.FC<Props> = ({
                   <ArrowDownRight className="h-4 w-4" />
                 )}
                 {tick.dailyChange >= 0 ? '+' : ''}
-                {tick.dailyChange.toFixed(2)} ({tick.dailyChangePercent?.toFixed(2)}%)
+                {tick.dailyChange.toFixed(2)}
+                {typeof tick.dailyChangePercent === 'number'
+                  ? ` (${tick.dailyChangePercent.toFixed(2)}%)`
+                  : ''}
               </div>
             )}
           </div>
