@@ -305,10 +305,16 @@ describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suit
       M5: makeTfAnalysis('M5', 'BULLISH', 3750),
       M1: makeTfAnalysis('M1', 'BULLISH', 3750),
     };
-    // makeTfAnalysis initially has BOS only (missing OB & FVG/iFVG) -> must WAIT and list OB, FVG
-    const missingAll = evaluateSmcIctConfluence('BUY', fullBull);
+    // makeTfAnalysis initially has BOS only (missing OB & FVG/iFVG) -> outside Kill Zone must WAIT and list OB, FVG
+    const offKzNow = Date.UTC(2026, 0, 15, 22, 0, 0); // 17:00 NY (Off Kill Zone)
+    const missingAll = evaluateSmcIctConfluence('BUY', fullBull, { now: offKzNow });
     expect(missingAll.passed).toBe(false);
     expect(missingAll.missing).toEqual(['OB', 'FVG']);
+
+    // During active NY AM Kill Zone (09:00 NY), BOS-only passes with Kill Zone boost in BALANCED mode
+    const nyAmKzNow = Date.UTC(2026, 0, 15, 14, 0, 0); // 09:00 NY (NY AM Kill Zone)
+    const kzBoosted = evaluateSmcIctConfluence('BUY', fullBull, { now: nyAmKzNow, frequencyMode: 'BALANCED' });
+    expect(kzBoosted.passed).toBe(true);
 
     // Add OB + CHoCH + FVG on 15M/30M -> passes SMC + ICT gate
     fullBull.M15.orderBlocks = [

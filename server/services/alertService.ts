@@ -20,9 +20,10 @@ export class AlertService extends EventEmitter {
     message: string,
     metadata?: Record<string, unknown>,
     dedupeWindowMs = 60000,
-    dedupeKey?: string
+    dedupeKey?: string,
+    customId?: string
   ): Promise<AlertRecord | null> {
-    const key = dedupeKey || `${type}:${title}`;
+    const key = dedupeKey || customId || `${type}:${title}`;
     const now = Date.now();
     const prev = this.lastAlertKeys.get(key);
     if (prev && now - prev < dedupeWindowMs) {
@@ -31,7 +32,7 @@ export class AlertService extends EventEmitter {
     this.lastAlertKeys.set(key, now);
 
     const alert: AlertRecord = {
-      id: `alt_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      id: customId || `alt_${now}_${Math.random().toString(36).slice(2, 8)}`,
       type,
       severity,
       title,
@@ -42,7 +43,7 @@ export class AlertService extends EventEmitter {
       metadata,
     };
 
-    // Persist and broadcast over WebSocket IMMEDIATELY so UI never waits on Telegram
+    // Persist and broadcast over WebSocket IMMEDIATELY (zero delay) so UI never waits on Telegram
     this.db.saveAlert(alert);
     this.emit('alert', alert);
 

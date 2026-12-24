@@ -884,12 +884,12 @@ export class WorkerD1Database {
         const res = symbol
           ? await this.db
               .prepare(
-                "SELECT * FROM signals WHERE symbol = ? AND status IN ('WATCHING', 'CONFIRMED', 'LIVE') ORDER BY created_at DESC"
+                "SELECT * FROM signals WHERE symbol = ? AND status IN ('WATCHING', 'CONFIRMED', 'LIVE', 'TP1 HIT', 'TP2 HIT') ORDER BY created_at DESC"
               )
               .bind(symbol)
               .all()
           : await this.db
-              .prepare("SELECT * FROM signals WHERE status IN ('WATCHING', 'CONFIRMED', 'LIVE') ORDER BY created_at DESC")
+              .prepare("SELECT * FROM signals WHERE status IN ('WATCHING', 'CONFIRMED', 'LIVE', 'TP1 HIT', 'TP2 HIT') ORDER BY created_at DESC")
               .all();
         return (res.results as Record<string, unknown>[]).map((r) => this.mapSignalRow(r));
       },

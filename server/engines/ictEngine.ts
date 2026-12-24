@@ -244,6 +244,48 @@ export function analyzeIctModule(
       evidenceStrength: oteActive ? 88 : 0,
       detail: m15?.oteZone ? `OTE 70.5% @ $${m15.oteZone.sweetSpot705.toFixed(2)}` : 'Price outside OTE',
     },
+    (() => {
+      const sbFvg =
+        (m5?.fvgs ?? []).filter((f) => !f.filled || f.inverse).slice(-1)[0] ??
+        (m15?.fvgs ?? []).filter((f) => !f.filled || f.inverse).slice(-1)[0] ??
+        (m30?.fvgs ?? []).filter((f) => !f.filled || f.inverse).slice(-1)[0];
+      const sbOb =
+        (m5?.orderBlocks ?? []).filter((o) => !o.mitigated).slice(-1)[0] ??
+        (m15?.orderBlocks ?? []).filter((o) => !o.mitigated).slice(-1)[0];
+      const anyBreak =
+        mssBreak?.brk ??
+        m5?.structureBreaks.slice(-1)[0] ??
+        m15?.structureBreaks.slice(-1)[0] ??
+        null;
+      const detected = Boolean((sbFvg || sbOb) && (hasSweep || anyBreak || hasDisp));
+      const zone = sbFvg
+        ? { low: sbFvg.bottom, high: sbFvg.top }
+        : sbOb
+          ? { low: sbOb.bottom, high: sbOb.top }
+          : null;
+      const dir =
+        sbFvg?.direction ??
+        sbOb?.direction ??
+        anyBreak?.direction ??
+        'NEUTRAL';
+      const entryKind = sbFvg ? (sbFvg.inverse ? 'iFVG' : 'FVG') : 'OB';
+      return {
+        key: 'SILVER_BULLET_24_7',
+        name: 'ICT Silver Bullet (All-Time 24/7)',
+        detected,
+        direction: dir,
+        priceRange: zone,
+        timeframe: m5?.fvgs.some((f) => f === sbFvg) || m5?.orderBlocks.some((o) => o === sbOb) ? 'M5' : 'M15',
+        confirmationStatus: detected ? 'CONFIRMED' : 'UNAVAILABLE',
+        invalidationCondition: 'Close beyond Silver Bullet entry zone / invalidation',
+        timestamp: ts,
+        evidenceStrength: detected ? (hasSweep && mssBreak?.brk && sbFvg ? 92 : 85) : 0,
+        detail:
+          detected && zone
+            ? `24/7 Silver Bullet ${entryKind} ($${zone.low.toFixed(2)}–$${zone.high.toFixed(2)})${hasSweep ? ' + Sweep' : ''}${anyBreak ? ` + ${anyBreak.type}` : ''}`
+            : 'Scanning 24/7 for M5/M15 Silver Bullet FVG/OB + Sweep/BOS',
+      } as SmcDetectionItem;
+    })(),
   ];
 
   const bullSetups = setups.filter((s) => s.detected && s.direction === 'BULLISH').length;

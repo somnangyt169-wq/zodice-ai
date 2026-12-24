@@ -295,7 +295,7 @@ describe('ZODICE — Smart XAUUSD Trading Intelligence Suite', () => {
       explanation: 'Test limit plan',
     });
 
-    const updates = zodice.updateActiveSignals(
+    const tp1OnlyUpdates = zodice.updateActiveSignals(
       {
         symbol: 'XAUUSD',
         bid: 2656.0,
@@ -308,7 +308,22 @@ describe('ZODICE — Smart XAUUSD Trading Intelligence Suite', () => {
       },
       now + 1000
     );
-    expect(updates[0].status).toBe('CANCELLED');
+    expect(tp1OnlyUpdates.length).toBe(0);
+
+    const tp3Updates = zodice.updateActiveSignals(
+      {
+        symbol: 'XAUUSD',
+        bid: 2676.0,
+        ask: 2676.2,
+        spread: 0.2,
+        spreadPoints: 20,
+        last: 2676.0,
+        time: now + 2000,
+        source: 'TRADINGVIEW',
+      },
+      now + 2000
+    );
+    expect(tp3Updates[0].status).toBe('CANCELLED');
   });
 
   it('BacktestEngine & PerformanceEngine execute genuine historical XAUUSD validation', () => {

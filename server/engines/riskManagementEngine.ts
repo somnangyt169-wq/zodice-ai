@@ -45,7 +45,7 @@ export class RiskManagementEngine {
     );
     const maxDailyLossPct = input.maxDailyLossPct ?? input.preferences.maxDailyLossPct ?? 1.5;
     const maxConsecutiveLosses = input.maxConsecutiveLosses ?? input.preferences.maxConsecutiveLosses ?? 2;
-    const maxDailyTrades = input.maxDailyTrades ?? input.preferences.maxDailySignals ?? 4;
+    const maxDailyTrades = input.maxDailyTrades ?? input.preferences.maxDailySignals ?? 50;
     const maxWeeklyLossPct = input.preferences.maxWeeklyLossPct ?? Math.max(maxDailyLossPct * 2, 3.0);
     const maxSimultaneousExposure = input.preferences.maxSimultaneousExposure ?? 2;
 
@@ -194,19 +194,19 @@ export class RiskManagementEngine {
       }
     }
 
-    // Post-cancellation cooldown: prevent rapid re-issuing of LIMIT plans after TP1-before-fill cancellation
+    // Post-cancellation cooldown: prevent rapid re-issuing of LIMIT plans after Full-TP3-before-fill cancellation
     const recentSameDirCancel = allSignals.find(
       (s) =>
         s.decision === input.decision &&
         s.status === 'CANCELLED' &&
-        (s.invalidationReason ?? '').includes('TP1 reached before pending entry filled')
+        (s.invalidationReason ?? '').includes('before pending entry filled')
     );
     if (recentSameDirCancel) {
       const cancelCooldownMs = 10 * 60 * 1000;
       if (now - recentSameDirCancel.updatedAt < cancelCooldownMs) {
         const minsLeft = Math.ceil((cancelCooldownMs - (now - recentSameDirCancel.updatedAt)) / 60000);
         blockReasons.push(
-          `Pending ${input.decision} plan recently cancelled (TP1 reached before fill) — waiting ${minsLeft}m for fresh structure.`
+          `Pending ${input.decision} plan recently cancelled (Full TP3 reached before fill) — waiting ${minsLeft}m for fresh structure.`
         );
       }
     }
@@ -241,14 +241,19 @@ export class RiskManagementEngine {
       );
     }
 
-    // 6. Late entry protection (for MARKET entries, or LIMIT entries > 3.0x ATR out of reach)
+    // 6. Late entry protection (strict for MARKET entries; generous for pending LIMIT pullback orders)
     const entryDist = Math.abs(input.livePrice - input.entryPrice);
-    const maxEntryDist = input.entryType === 'LIMIT' ? input.atr * 3.0 : input.atr * 1.8;
+    const maxEntryDist =
+      input.entryType === 'LIMIT'
+        ? Math.max(35.0, input.atr * 12.0)
+        : input.atr * 1.8;
     const lateEntryBlocked =
       input.entryPrice > 0 && input.atr > 0 && entryDist > maxEntryDist;
     if (lateEntryBlocked) {
       blockReasons.push(
-        `Late entry blocked: price moved ${entryDist.toFixed(2)} (> 1.8x ATR) from planned entry.`
+        input.entryType === 'LIMIT'
+          ? `LIMIT entry too far from live price (${entryDist.toFixed(2)} > ${maxEntryDist.toFixed(2)}).`
+          : `Late entry blocked: price moved ${entryDist.toFixed(2)} (> 1.8x ATR) from planned entry.`
       );
     }
 

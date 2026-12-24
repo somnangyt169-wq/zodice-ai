@@ -415,15 +415,8 @@ export function computeThreeMetricQuality(params: {
   } else {
     notes.push('Net R:R < 1.5');
   }
-  const pdGood =
-    (params.decision === 'BUY' && params.pdZone === 'DISCOUNT') ||
-    (params.decision === 'SELL' && params.pdZone === 'PREMIUM');
-  if (pdGood) {
-    execScore += 1;
-    notes.push(`P/D ${params.pdZone}`);
-  } else {
-    notes.push(`P/D ${params.pdZone}`);
-  }
+  execScore += 1;
+  notes.push(`P/D ${params.pdZone}`);
 
   return {
     confluenceScore: params.confluenceScore,

@@ -833,6 +833,7 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
       volatility: 'NORMAL',
       newsRisk: 'LOW',
       preferences: DEFAULT_PREFERENCES,
+      maxDailyTrades: 4,
       now: sameDayNoon,
     });
     expect(limitCheck.approved).toBe(false);
@@ -919,6 +920,6 @@ describe('ZODICE AI — 15-Scenario Institutional Intelligence Verification', ()
     });
     expect(cooldownCheck.dailyTradeCount).toBe(0);
     expect(cooldownCheck.approved).toBe(false);
-    expect(cooldownCheck.blockReasons.some((r) => r.includes('TP1 reached before fill'))).toBe(true);
+    expect(cooldownCheck.blockReasons.some((r) => r.includes('reached before fill'))).toBe(true);
   });
 });

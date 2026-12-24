@@ -540,7 +540,7 @@ export function createApp(
 
   // ==================== ALERTS ====================
   app.get('/api/alerts', (_req, res) => {
-    res.json({ alerts: orchestrator.db.getAlerts(100) });
+    res.json({ alerts: orchestrator.ensureSignalAlertsSynced(100) });
   });
 
   app.post('/api/alerts/read-all', (_req, res) => {

@@ -227,8 +227,18 @@ export const SignalsWorkspace: React.FC<Props> = ({
           {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((tf) => {
             const st = zodiceSummary.timeframeStates[tf];
             const tfAna = overview.analysis[tf];
-            const pdZone = tfAna?.premiumDiscount?.currentZone;
-            const eq = tfAna?.premiumDiscount?.equilibrium;
+            const pd = tfAna?.premiumDiscount;
+            const livePrice = overview.tick?.bid ?? tfAna?.lastCandleClose;
+            const span = pd ? Math.max(0, pd.rangeHigh - pd.rangeLow) : 0;
+            const pdZone =
+              pd && typeof livePrice === 'number' && span > 0
+                ? livePrice > pd.equilibrium + span * 0.05
+                  ? 'PREMIUM'
+                  : livePrice < pd.equilibrium - span * 0.05
+                    ? 'DISCOUNT'
+                    : 'EQUILIBRIUM'
+                : pd?.currentZone;
+            const eq = pd?.equilibrium;
             const tfShort = tf === 'H4' ? '4H' : tf === 'H1' ? '1H' : tf.replace('M', '') + 'M';
             return (
               <div key={tf} className="zodice-glass p-3.5 text-xs space-y-1.5">
@@ -325,7 +335,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
             latestSignal.entryType === 'LIMIT' &&
             latestSignal.status === 'CONFIRMED' && (
               <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
-                No entry yet — {latestSignal.decision.toLowerCase()} limit between ${latestSignal.entryZoneLow.toFixed(2)} and ${latestSignal.entryZoneHigh.toFixed(2)}, when price {latestSignal.decision === 'SELL' ? 'rises' : 'drops'} to it.
+                No entry yet — {latestSignal.decision.toLowerCase()} limit between ${latestSignal.entryZoneLow.toFixed(2)} and ${latestSignal.entryZoneHigh.toFixed(2)}, when price {latestSignal.decision === 'SELL' ? 'rises' : 'drops'} to it. Closes if Full TP3 hits before entry or at expiry.
               </div>
             )}
 

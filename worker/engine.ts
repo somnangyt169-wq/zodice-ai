@@ -1291,7 +1291,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.zodiceSummary = evaluation.summary;
     this.lastSuccessfulAnalysisAt = Date.now();
 
-    // Enforce 1-hour expiry, LIMIT fill, cancel-if-TP1-before-fill, and TP1-close across ALL active signals
+    // Enforce 1-hour expiry, LIMIT fill, cancel-if-Full-TP3-before-fill, and Full TP3 tracking across ALL active signals
     const updatedSignals: SignalRecord[] = [];
     let anyChanged = false;
     for (const sig of this.signals) {
@@ -1299,9 +1299,15 @@ export class ZodiceEngine extends DurableObject<Env> {
         updatedSignals.push(sig);
         continue;
       }
+      if (sig.status === 'TP3 HIT' || sig.status === 'STOP LOSS HIT' || sig.status === 'EXPIRED' || sig.status === 'CANCELLED') {
+        updatedSignals.push(sig);
+        continue;
+      }
       const isBuy = sig.decision === 'BUY';
       const oneHourLimit = sig.createdAt + 3600_000;
       const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
+      const fullTp = sig.tp3 > 0 ? sig.tp3 : sig.tp2 > 0 ? sig.tp2 : sig.tp1;
+      const fullTpLabel = sig.tp3 > 0 ? 'Full TP3' : sig.tp2 > 0 ? 'TP2' : 'TP1';
       let nextSig: SignalRecord | null = null;
 
       if ((sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING') && nowMs >= effectiveExpiry) {
@@ -1311,17 +1317,29 @@ export class ZodiceEngine extends DurableObject<Env> {
           updatedAt: nowMs,
           invalidationReason: 'Signal expired automatically (unreached within 1 hour).',
         };
-      } else if (this.tick && (sig.status === 'CONFIRMED' || sig.status === 'LIVE')) {
+      } else if (this.tick && (sig.status === 'CONFIRMED' || sig.status === 'LIVE' || sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT')) {
         const price = isBuy ? this.tick.bid : this.tick.ask;
         if (sig.status === 'CONFIRMED') {
-          if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
-            nextSig = { ...sig, status: 'CANCELLED', updatedAt: nowMs, invalidationReason: 'TP1 reached before pending entry filled; plan cancelled.' };
+          if (fullTp > 0 && ((isBuy && price >= fullTp) || (!isBuy && price <= fullTp))) {
+            nextSig = { ...sig, status: 'CANCELLED', updatedAt: nowMs, invalidationReason: `${fullTpLabel} reached before pending entry filled; plan closed.` };
           } else if (price >= sig.entryZoneLow && price <= sig.entryZoneHigh) {
             nextSig = { ...sig, status: 'LIVE', updatedAt: nowMs };
           }
+        } else if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT') {
+          if (nowMs < effectiveExpiry) {
+            if (sig.tp3 > 0 && ((isBuy && price >= sig.tp3) || (!isBuy && price <= sig.tp3))) {
+              nextSig = { ...sig, status: 'TP3 HIT', updatedAt: nowMs, invalidationReason: 'Full TP3 reached — trade completed successfully.' };
+            } else if (sig.status === 'TP1 HIT' && sig.tp2 > 0 && ((isBuy && price >= sig.tp2) || (!isBuy && price <= sig.tp2))) {
+              nextSig = { ...sig, status: 'TP2 HIT', updatedAt: nowMs, invalidationReason: 'TP2 reached — holding for Full TP3 (SL disabled).' };
+            }
+          }
         } else if (sig.status === 'LIVE') {
-          if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
-            nextSig = { ...sig, status: 'TP1 HIT', updatedAt: nowMs, invalidationReason: 'TP1 reached — trade closed successfully (SL disabled).' };
+          if (sig.tp3 > 0 && ((isBuy && price >= sig.tp3) || (!isBuy && price <= sig.tp3))) {
+            nextSig = { ...sig, status: 'TP3 HIT', updatedAt: nowMs, invalidationReason: 'Full TP3 reached — trade completed successfully.' };
+          } else if (sig.tp2 > 0 && ((isBuy && price >= sig.tp2) || (!isBuy && price <= sig.tp2))) {
+            nextSig = { ...sig, status: 'TP2 HIT', updatedAt: nowMs, invalidationReason: 'TP2 reached — holding for Full TP3 (SL disabled).' };
+          } else if (sig.tp1 > 0 && ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1))) {
+            nextSig = { ...sig, status: 'TP1 HIT', updatedAt: nowMs, invalidationReason: 'TP1 reached — SL disabled, holding for Full TP3.' };
           } else if ((isBuy && price <= sig.stopLoss) || (!isBuy && price >= sig.stopLoss)) {
             nextSig = { ...sig, status: 'STOP LOSS HIT', updatedAt: nowMs, invalidationReason: 'Price hit Stop Loss.' };
           }
@@ -1344,10 +1362,10 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.signals = updatedSignals.slice(0, 250);
     }
 
-    // Check active trade plan across BOTH latestSignal and persisted signals (prevents DO eviction spam)
+    // Check active trade plan across persisted signals — keep pinned until Expiry, Full TP3 (TP3 HIT), SL, or Full-TP3-before-Entry cancel
     const activeTradePlan = this.signals.find((s) => {
       if (s.decision !== 'BUY' && s.decision !== 'SELL') return false;
-      if (s.status !== 'CONFIRMED' && s.status !== 'LIVE') return false;
+      if (s.status !== 'CONFIRMED' && s.status !== 'LIVE' && s.status !== 'TP1 HIT' && s.status !== 'TP2 HIT') return false;
       const effExp = s.expiresAt > 0 ? Math.min(s.expiresAt, s.createdAt + 3600_000) : s.createdAt + 3600_000;
       return nowMs < effExp;
     });
@@ -1356,23 +1374,31 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.latestSignal = activeTradePlan;
     }
 
+    const isKillZoneActive = Boolean(evaluation.summary.smcIctReport?.ictModule?.killZone?.isActive);
+    const isSilverBulletActive = Boolean(
+      evaluation.summary.smcIctReport?.ictModule?.setups?.some(
+        (s) => s.key === 'SILVER_BULLET_24_7' && s.detected
+      )
+    );
+    const isHighFreqWindow = isKillZoneActive || isSilverBulletActive;
+    const dedupWindowMs = isHighFreqWindow ? 5 * 60_000 : 3600_000;
+    const dedupEntryDist = isHighFreqWindow ? 0.75 : 2.0;
+
     const candidate = evaluation.signal;
     const isBuyOrSell = candidate.decision === 'BUY' || candidate.decision === 'SELL';
     const isConfirmedXau =
       candidate.symbol === 'XAUUSD' && candidate.status === 'CONFIRMED' && isBuyOrSell;
     if (isBuyOrSell) {
-      // Strict deduplication: never save duplicate direction+entry setups within 60 minutes (within $2.00)
       const isDuplicateRecent = this.signals.some(
         (s) =>
           s.decision === candidate.decision &&
-          nowMs - s.createdAt < 3600_000 &&
-          Math.abs(s.entryPrice - candidate.entryPrice) <= 2.0
+          nowMs - s.createdAt < dedupWindowMs &&
+          Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist
       );
       const shouldDispatch = bypassGating
         ? !isDuplicateRecent
         : (isConfirmedXau && !hasActiveTradePlan && !isDuplicateRecent);
       if (shouldDispatch) {
-        // Persist, broadcast, and emit webhook notification immediately without further gating checks
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
@@ -1403,6 +1429,59 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
+        const alert: AlertRecord = {
+          id: `alt_sig_${candidate.id}`,
+          type: candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+          severity: 'INFO',
+          title: `ZODICE ${candidate.decision} (${candidate.status}): ${candidate.symbol}`,
+          message: candidate.explanation || `Entry ${candidate.entryPrice} | SL ${candidate.stopLoss} | TP1 ${candidate.tp1}`,
+          timestamp: nowMs,
+          read: false,
+          telegramSent: false,
+          metadata: {
+            signalId: candidate.id,
+            decision: candidate.decision,
+            status: candidate.status,
+            entryPrice: candidate.entryPrice,
+          },
+        };
+        this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
+        this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
+        this.ctx.waitUntil(this.d1.saveAlert(alert));
+        this.ctx.waitUntil(this.emitAlertWebhook(alert));
+        this.broadcast('alert', alert);
+        this.broadcast('signal_update', candidate);
+      } else if (hasActiveTradePlan && isHighFreqWindow && !isDuplicateRecent) {
+        // Active Kill Zone / 24/7 Silver Bullet: save & alert distinct new setups in history while keeping activeTradePlan pinned on screen
+        this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
+        this.ctx.waitUntil(this.d1.saveSignal(candidate));
+        if (candidate.status === 'CONFIRMED') {
+          this.ctx.waitUntil(this.forwardConfirmedSignalIfExternal(candidate));
+        }
+        const tag = isSilverBulletActive ? 'SB' : 'KZ';
+        const alert: AlertRecord = {
+          id: `alt_sig_${candidate.id}`,
+          type: candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+          severity: candidate.status === 'CONFIRMED' ? 'SUCCESS' : 'INFO',
+          title: `ZODICE ${tag} ${candidate.decision}: ${candidate.symbol}`,
+          message: candidate.explanation || `Entry ${candidate.entryPrice} | SL ${candidate.stopLoss} | TP1 ${candidate.tp1}`,
+          timestamp: nowMs,
+          read: false,
+          telegramSent: false,
+          metadata: {
+            signalId: candidate.id,
+            decision: candidate.decision,
+            status: candidate.status,
+            entryPrice: candidate.entryPrice,
+            killZone: isKillZoneActive,
+            silverBullet: isSilverBulletActive,
+          },
+        };
+        this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
+        this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
+        this.ctx.waitUntil(this.d1.saveAlert(alert));
+        this.ctx.waitUntil(this.emitAlertWebhook(alert));
+        this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
       } else if (forceSignalSave && activeTradePlan) {
         this.latestSignal = activeTradePlan;
@@ -1429,12 +1508,36 @@ export class ZodiceEngine extends DurableObject<Env> {
       .slice(0, 20)
   ) {
     const signalPerformance = this.performanceEngine.computeSignalPerformance(this.signals);
+    const liveBid = this.tick?.bid;
+    const syncedAnalysis: Record<Timeframe, TimeframeAnalysis | null> = { ...this.analysis };
+    if (typeof liveBid === 'number' && liveBid > 0) {
+      for (const tf of ['D1', 'H4', 'H1', 'M30', 'M15', 'M5', 'M1'] as Timeframe[]) {
+        const a = syncedAnalysis[tf];
+        if (!a?.premiumDiscount) continue;
+        const { rangeHigh, rangeLow, equilibrium } = a.premiumDiscount;
+        const span = Math.max(0, rangeHigh - rangeLow);
+        if (span <= 0) continue;
+        const liveZone: 'PREMIUM' | 'DISCOUNT' | 'EQUILIBRIUM' =
+          liveBid > equilibrium + span * 0.05
+            ? 'PREMIUM'
+            : liveBid < equilibrium - span * 0.05
+              ? 'DISCOUNT'
+              : 'EQUILIBRIUM';
+        syncedAnalysis[tf] = {
+          ...a,
+          premiumDiscount: {
+            ...a.premiumDiscount,
+            currentZone: liveZone,
+          },
+        };
+      }
+    }
     return {
       timestamp: Date.now(),
       tvStatus: this.tvStatus,
       tick: this.tick,
       symbolSpec: { ...DEFAULT_XAUUSD_SPEC, marketStatus: getXauusdMarketState().status },
-      analysis: this.analysis,
+      analysis: syncedAnalysis,
       indicators: this.indicators,
       latestSignal: this.latestSignal,
       zodiceSummary: this.zodiceSummary,
@@ -1648,6 +1751,34 @@ export class ZodiceEngine extends DurableObject<Env> {
     }
     if (url.pathname === '/internal/alerts' && request.method === 'GET') {
       const degraded = isD1QuotaCooldownActive();
+      const existingSignalIds = new Set(
+        this.alerts
+          .map((a) => (a.metadata?.signalId ? String(a.metadata.signalId) : a.id.startsWith('alt_sig_') ? a.id.slice(8) : ''))
+          .filter(Boolean)
+      );
+      let backfilled = false;
+      for (const s of this.signals.slice(0, 50)) {
+        if ((s.decision === 'BUY' || s.decision === 'SELL') && !existingSignalIds.has(s.id)) {
+          const alert: AlertRecord = {
+            id: `alt_sig_${s.id}`,
+            type: s.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+            severity: s.status === 'STOP LOSS HIT' ? 'WARNING' : 'SUCCESS',
+            title: `ZODICE ${s.decision} Signal: ${s.symbol}`,
+            message: s.explanation || `Entry ${s.entryPrice} · SL ${s.stopLoss} · TP1 ${s.tp1}`,
+            timestamp: s.createdAt,
+            read: false,
+            telegramSent: false,
+            metadata: { signalId: s.id, decision: s.decision, status: s.status, entryPrice: s.entryPrice },
+          };
+          this.alerts.push(alert);
+          existingSignalIds.add(s.id);
+          backfilled = true;
+        }
+      }
+      if (backfilled) {
+        this.alerts = this.alerts.sort((a, b) => b.timestamp - a.timestamp).slice(0, 100);
+        this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
+      }
       return Response.json({
         alerts: this.alerts,
         storageDegraded: degraded,

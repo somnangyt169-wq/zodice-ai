@@ -475,9 +475,14 @@ export class ZodiceIntelligenceEngine {
       riskWarnings.push(`Advisory: 4H context is ${modules.H4.outputLabel} while 1H–1M align ${candidateDecision}.`);
     }
 
-    // SMC + ICT Confluence Gate (OB + FVG/iFVG + BOS/CHoCH, tuned by SignalFrequencyMode)
+    // SMC + ICT Confluence Gate (OB + FVG/iFVG + BOS/CHoCH, tuned by SignalFrequencyMode & active Kill Zone)
     const frequencyMode = preferences.signalFrequencyMode ?? 'BALANCED';
-    const smcIctReport = evaluateSmcIctConfluence(candidateDecision, analyses, { frequencyMode });
+    const smcIctReport = evaluateSmcIctConfluence(candidateDecision, analyses, { frequencyMode, now });
+    const isKillZoneActive = Boolean(smcIctReport.ictModule?.killZone?.isActive);
+    const isSilverBulletActive = Boolean(
+      smcIctReport.ictModule?.setups?.some((s) => s.key === 'SILVER_BULLET_24_7' && s.detected)
+    );
+    const isHighFreqWindow = isKillZoneActive || isSilverBulletActive;
     if (!smcIctReport.passed) {
       missingConfirmations.push(...smcIctReport.missing);
       rejectionReasons.push(smcIctReport.summaryEn);
@@ -751,14 +756,17 @@ export class ZodiceIntelligenceEngine {
     });
 
     let tp1 = smartExitReport.tp1.price;
+    const tp2 = smartExitReport.tp2.price;
+    const tp3 = smartExitReport.tp3 ? smartExitReport.tp3.price : 0;
+    const fullTpCheckPrice = tp3 > 0 ? tp3 : tp2 > 0 ? tp2 : tp1;
 
-    // Safety check: only block a pending LIMIT order if live price has already reached/passed TP1
-    // or sits right on top of TP1; otherwise keep it active waiting for price to return to the zone.
-    const minTp1RoomFromLive = Math.max(atr * 0.35, 1.5);
-    const tp1RoomFromLive = isBuy ? tp1 - liveEntry : liveEntry - tp1;
+    // Safety check: only block a pending LIMIT order if live price has already reached/passed Full TP3
+    // otherwise keep it active waiting for price to return to the entry zone.
+    const fullTpRoomFromLive = isBuy ? fullTpCheckPrice - liveEntry : liveEntry - fullTpCheckPrice;
     // Enforce LIMIT orders ONLY (Section 6: never generate MARKET orders)
-    if (entryType === 'LIMIT' && tp1RoomFromLive < minTp1RoomFromLive) {
-      const reason = `Live price (${liveEntry.toFixed(2)}) is already at/beyond TP1 (${tp1.toFixed(2)}) for a pullback LIMIT entry @ ${entryPrice.toFixed(2)} — waiting for pullback or fresh structure.`;
+    if (entryType === 'LIMIT' && fullTpRoomFromLive <= 0.25) {
+      const targetLabel = tp3 > 0 ? 'TP3' : tp2 > 0 ? 'TP2' : 'TP1';
+      const reason = `Live price (${liveEntry.toFixed(2)}) is already at/beyond ${targetLabel} (${fullTpCheckPrice.toFixed(2)}) for a pullback LIMIT entry @ ${entryPrice.toFixed(2)} — waiting for pullback or fresh structure.`;
       rejectionReasons.push(reason);
       return this.buildWaitResult({
         input,
@@ -768,7 +776,7 @@ export class ZodiceIntelligenceEngine {
         alignmentStatus,
         modules,
         conflictReport,
-        missingConfirmations: ['Fresh OB + (FVG or IFVG) entry with clear room to TP1'],
+        missingConfirmations: [`Fresh OB + (FVG or IFVG) entry with clear room to ${targetLabel}`],
         conflictingFactors,
         riskWarnings,
         rejectionReasons,
@@ -776,9 +784,6 @@ export class ZodiceIntelligenceEngine {
         now,
       });
     }
-
-    const tp2 = smartExitReport.tp2.price;
-    const tp3 = smartExitReport.tp3 ? smartExitReport.tp3.price : 0;
 
     const reward1Units = Number(Math.abs(tp1 - entryPrice).toFixed(2));
     const reward2Units = Number(Math.abs(tp2 - entryPrice).toFixed(2));
@@ -844,6 +849,9 @@ export class ZodiceIntelligenceEngine {
     // Step 4b: Extreme False-Signal Protection (Section 7)
     const falseSignalReport = this.falseSignalFilter.inspect({
       decision: candidateDecision,
+      entryType,
+      allowConflictOverride:
+        marketRegime === 'REVERSAL_DEVELOPING' || marketRegime === 'PARTIAL_ALIGNMENT',
       entryPrice,
       livePrice: tick.bid,
       rr1,
@@ -902,7 +910,7 @@ export class ZodiceIntelligenceEngine {
       tpDetail: smartExitReport.tp1.marketLevel,
       rr1,
       netRr1,
-      minRiskReward: 1.0,
+      minRiskReward: effectiveMinRr,
       spreadValid,
       newsRisk,
       riskReport,
@@ -966,19 +974,26 @@ export class ZodiceIntelligenceEngine {
       riskWarnings.push('MEDIUM USD news within 30m — 10-point confidence penalty applied.');
     }
 
-    const freqMode = preferences.signalFrequencyMode ?? 'BALANCED';
+    const freqMode = preferences.signalFrequencyMode ?? 'ACTIVE_SCANNING';
     const profile =
       freqMode === 'CONSERVATIVE'
         ? 'STRICT'
         : freqMode === 'ACTIVE_SCANNING'
           ? 'HIGH_ACTIVITY'
           : preferences.activityProfile ?? 'HIGH_ACTIVITY';
-    const profileBase = profile === 'STRICT' ? 80 : 75;
-    const ultraPrecision = preferences.ultraPrecisionMode !== false;
-    const baseThreshold = Math.max(75, profileBase);
-    const newsAdjustedThreshold = newsRisk === 'HIGH' ? Math.max(baseThreshold, 80) : baseThreshold;
-    const healthBoost = dirHealth.restricted ? 5 : 0;
-    const minScoreThreshold = Math.max(75, newsAdjustedThreshold, adaptive.requiredConfidence ?? 0) + healthBoost;
+    const kzThresholdBoost = isHighFreqWindow ? 10 : 0;
+    const baseThreshold = Math.max(
+      40,
+      (freqMode === 'CONSERVATIVE'
+        ? 75
+        : freqMode === 'BALANCED'
+          ? 60
+          : 50) - kzThresholdBoost
+    );
+    const newsAdjustedThreshold = newsRisk === 'HIGH' ? Math.max(baseThreshold, 65) : baseThreshold;
+    const healthBoost = freqMode === 'CONSERVATIVE' && !isHighFreqWindow && dirHealth.restricted ? 5 : 0;
+    const adaptiveReq = freqMode === 'CONSERVATIVE' && !isHighFreqWindow ? (adaptive.requiredConfidence ?? 0) : 0;
+    const minScoreThreshold = Math.max(baseThreshold, newsAdjustedThreshold, adaptiveReq) + healthBoost;
 
     // Enforce minimum score threshold (Below threshold = WAIT / NO TRADE)
     if (confidenceBreakdown.total < minScoreThreshold) {
@@ -1011,6 +1026,7 @@ export class ZodiceIntelligenceEngine {
     // Keep confidenceBreakdown.total strictly equal to the component sum
 
     // Ultra Precision classification: PREMIUM BUY / PREMIUM SELL for >= 85 score
+    const ultraPrecision = preferences.ultraPrecisionMode !== false;
     if (ultraPrecision && confidenceBreakdown.total >= 85) {
       tradeDecision = candidateDecision === 'BUY' ? 'PREMIUM BUY' : 'PREMIUM SELL';
     } else if (confidenceBreakdown.total >= 90 || (h1Dir === candidateDecision && m1HasPrecisionTrigger)) {
@@ -1027,7 +1043,7 @@ export class ZodiceIntelligenceEngine {
       m5,
       smcIct: smcIctReport,
       candidateDecision,
-      rrValid: netRr1 >= (preferences.minRiskReward || 1.35),
+      rrValid: netRr1 >= effectiveMinRr,
     });
 
     const supportingTimeframes: Timeframe[] = ACTIVE_FIVE_TIMEFRAMES.filter(
@@ -1325,8 +1341,8 @@ export class ZodiceIntelligenceEngine {
     for (const sig of active) {
       if (sig.decision !== 'BUY' && sig.decision !== 'SELL') continue;
 
-      // Once TP1 is reached, the trade is a closed win — SL is disabled and we never hunt TP2/TP3.
-      if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT' || sig.status === 'TP3 HIT') {
+      // Once Full TP3 is reached, the trade is completely closed.
+      if (sig.status === 'TP3 HIT') {
         continue;
       }
 
@@ -1334,6 +1350,8 @@ export class ZodiceIntelligenceEngine {
       const price = isBuy ? tick.bid : tick.ask;
       const oneHourLimit = sig.createdAt + ZodiceIntelligenceEngine.MAX_SIGNAL_LIFETIME_MS;
       const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
+      const fullTp = sig.tp3 > 0 ? sig.tp3 : sig.tp2 > 0 ? sig.tp2 : sig.tp1;
+      const fullTpLabel = sig.tp3 > 0 ? 'Full TP3' : sig.tp2 > 0 ? 'TP2' : 'TP1';
 
       if (
         (sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING') &&
@@ -1346,8 +1364,9 @@ export class ZodiceIntelligenceEngine {
       }
 
       if (sig.status === 'CONFIRMED') {
-        if ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1)) {
-          const reason = 'TP1 reached before pending entry filled; plan cancelled.';
+        // Cancel pending entry ONLY if price reaches Full TP3 before coming to Entry
+        if (fullTp > 0 && ((isBuy && price >= fullTp) || (!isBuy && price <= fullTp))) {
+          const reason = `${fullTpLabel} reached before pending entry filled; plan closed.`;
           this.db.updateSignalStatus(sig.id, 'CANCELLED', reason);
           updated.push({ ...sig, status: 'CANCELLED', updatedAt: now, invalidationReason: reason });
           continue;
@@ -1359,28 +1378,48 @@ export class ZodiceIntelligenceEngine {
         continue;
       }
 
+      // After TP1 HIT or TP2 HIT: SL is disabled, keep tracking to Full TP3 (do not overwrite win status on expiry)
+      if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT') {
+        if (now >= effectiveExpiry) continue;
+        if (sig.tp3 > 0 && ((isBuy && price >= sig.tp3) || (!isBuy && price <= sig.tp3))) {
+          const reason = 'Full TP3 reached — trade completed successfully.';
+          this.db.updateSignalStatus(sig.id, 'TP3 HIT', reason);
+          updated.push({ ...sig, status: 'TP3 HIT', updatedAt: now, invalidationReason: reason });
+        } else if (
+          sig.status === 'TP1 HIT' &&
+          sig.tp2 > 0 &&
+          ((isBuy && price >= sig.tp2) || (!isBuy && price <= sig.tp2))
+        ) {
+          const reason = 'TP2 reached — holding for Full TP3 (SL disabled).';
+          this.db.updateSignalStatus(sig.id, 'TP2 HIT', reason);
+          updated.push({ ...sig, status: 'TP2 HIT', updatedAt: now, invalidationReason: reason });
+        }
+        continue;
+      }
+
       if (sig.status !== 'LIVE') continue;
 
-      if (isBuy) {
-        if (price >= sig.tp1) {
-          const reason = 'TP1 reached — trade closed successfully (SL disabled).';
-          this.db.updateSignalStatus(sig.id, 'TP1 HIT', reason);
-          updated.push({ ...sig, status: 'TP1 HIT', updatedAt: now, invalidationReason: reason });
-        } else if (price <= sig.stopLoss) {
-          const reason = 'Price hit Stop Loss.';
-          this.db.updateSignalStatus(sig.id, 'STOP LOSS HIT', reason);
-          updated.push({ ...sig, status: 'STOP LOSS HIT', updatedAt: now, invalidationReason: reason });
-        }
-      } else {
-        if (price <= sig.tp1) {
-          const reason = 'TP1 reached — trade closed successfully (SL disabled).';
-          this.db.updateSignalStatus(sig.id, 'TP1 HIT', reason);
-          updated.push({ ...sig, status: 'TP1 HIT', updatedAt: now, invalidationReason: reason });
-        } else if (price >= sig.stopLoss) {
-          const reason = 'Price hit Stop Loss.';
-          this.db.updateSignalStatus(sig.id, 'STOP LOSS HIT', reason);
-          updated.push({ ...sig, status: 'STOP LOSS HIT', updatedAt: now, invalidationReason: reason });
-        }
+      const hitTp3 = sig.tp3 > 0 && ((isBuy && price >= sig.tp3) || (!isBuy && price <= sig.tp3));
+      const hitTp2 = sig.tp2 > 0 && ((isBuy && price >= sig.tp2) || (!isBuy && price <= sig.tp2));
+      const hitTp1 = sig.tp1 > 0 && ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1));
+      const hitSl = isBuy ? price <= sig.stopLoss : price >= sig.stopLoss;
+
+      if (hitTp3) {
+        const reason = 'Full TP3 reached — trade completed successfully.';
+        this.db.updateSignalStatus(sig.id, 'TP3 HIT', reason);
+        updated.push({ ...sig, status: 'TP3 HIT', updatedAt: now, invalidationReason: reason });
+      } else if (hitTp2) {
+        const reason = 'TP2 reached — holding for Full TP3 (SL disabled).';
+        this.db.updateSignalStatus(sig.id, 'TP2 HIT', reason);
+        updated.push({ ...sig, status: 'TP2 HIT', updatedAt: now, invalidationReason: reason });
+      } else if (hitTp1) {
+        const reason = 'TP1 reached — SL disabled, holding for Full TP3.';
+        this.db.updateSignalStatus(sig.id, 'TP1 HIT', reason);
+        updated.push({ ...sig, status: 'TP1 HIT', updatedAt: now, invalidationReason: reason });
+      } else if (hitSl) {
+        const reason = 'Price hit Stop Loss.';
+        this.db.updateSignalStatus(sig.id, 'STOP LOSS HIT', reason);
+        updated.push({ ...sig, status: 'STOP LOSS HIT', updatedAt: now, invalidationReason: reason });
       }
     }
 

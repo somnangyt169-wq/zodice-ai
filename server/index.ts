@@ -64,7 +64,7 @@ async function bootstrap(): Promise<void> {
       ws,
       JSON.stringify({
         type: 'alerts',
-        payload: orchestrator.db.getAlerts(100),
+        payload: orchestrator.ensureSignalAlertsSynced(100),
         ts: Date.now(),
       })
     );

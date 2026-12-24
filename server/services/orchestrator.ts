@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import type {
+  AlertRecord,
   GoldIntelligenceReport,
   IndicatorSnapshot,
   MacroAssessment,
@@ -91,6 +92,7 @@ export class PlatformOrchestrator extends EventEmitter {
   private externalRefreshTimer: NodeJS.Timeout | null = null;
   private candleAnalysisDebounce: NodeJS.Timeout | null = null;
   private awaitingFreshFeed = false;
+  private isStopped = false;
   private lastResetAt: number | null = null;
 
   constructor(public readonly db: AppDatabase) {
@@ -337,18 +339,19 @@ export class PlatformOrchestrator extends EventEmitter {
     if (normalized.status === 'CONFIRMED' || normalized.status === 'LIVE') {
       this.latestSignal = normalized;
     }
-    this.emit('signal_update', normalized);
     if (normalized.decision === 'BUY' || normalized.decision === 'SELL') {
       void this.alertService.trigger(
         normalized.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
         normalized.status === 'STOP LOSS HIT' ? 'WARNING' : 'SUCCESS',
         `ZODICE ${normalized.decision} (${normalized.status}): XAUUSD`,
         normalized.explanation || `Entry ${normalized.entryPrice} · SL ${normalized.stopLoss} · TP1 ${normalized.tp1}`,
-        { signalId: normalized.id, decision: normalized.decision, status: normalized.status },
+        { signalId: normalized.id, decision: normalized.decision, status: normalized.status, entryPrice: normalized.entryPrice },
         600_000,
-        `signal:${normalized.id}:${normalized.status}`
+        `signal:${normalized.id}:${normalized.status}`,
+        `alt_sig_${normalized.id}`
       );
     }
+    this.emit('signal_update', normalized);
     this.emit('overview', this.getOverview());
     return {
       ok: true,
@@ -359,6 +362,7 @@ export class PlatformOrchestrator extends EventEmitter {
   }
 
   public start(): void {
+    this.isStopped = false;
     this.forexFactory.start();
     if (!this.awaitingFreshFeed) {
       this.xauFeed.start();
@@ -434,6 +438,7 @@ export class PlatformOrchestrator extends EventEmitter {
   }
 
   public stop(): void {
+    this.isStopped = true;
     this.xauFeed.stop();
     this.forexFactory.stop();
     if (this.analysisTimer) {
@@ -522,22 +527,27 @@ export class PlatformOrchestrator extends EventEmitter {
       this.computeTimeframe(timeframe);
       // Emit updated candles so WebSocket clients can refresh the SMC chart in real-time
       this.emit('candles', { timeframe, candles: this.xauFeed.getCandles(timeframe) });
-      // Trigger rapid analysis after candle updates (debounced 1.2s) for near-instant signal alerts
-      if (!this.awaitingFreshFeed && !this.candleAnalysisDebounce) {
+      // Trigger immediate analysis after candle updates for zero-delay signal alerts
+      if (!this.isStopped && !this.awaitingFreshFeed && !this.candleAnalysisDebounce) {
         this.candleAnalysisDebounce = setTimeout(() => {
           this.candleAnalysisDebounce = null;
-          if (!this.awaitingFreshFeed) {
+          if (!this.isStopped && !this.awaitingFreshFeed) {
             try {
               this.runFullAnalysisCycle();
             } catch (err) {
-              this.db.log(
-                'ERROR',
-                'ORCHESTRATOR',
-                `Candle analysis cycle failed: ${err instanceof Error ? err.message : 'Unknown error'}`
-              );
+              if (this.isStopped) return;
+              try {
+                this.db.log(
+                  'ERROR',
+                  'ORCHESTRATOR',
+                  `Candle analysis cycle failed: ${err instanceof Error ? err.message : 'Unknown error'}`
+                );
+              } catch {
+                // Database may already be closed during shutdown or test teardown
+              }
             }
           }
-        }, 1200);
+        }, 0);
       }
     });
 
@@ -651,10 +661,11 @@ export class PlatformOrchestrator extends EventEmitter {
 
     const activeSignals = this.db.getActiveSignals('XAUUSD');
     const existingActive = activeSignals.find((s) => {
+      const effectiveExpiry = s.expiresAt > 0 ? Math.min(s.expiresAt, s.createdAt + 3600 * 1000) : s.createdAt + 3600 * 1000;
       return (
         (s.decision === 'BUY' || s.decision === 'SELL') &&
-        (s.status === 'CONFIRMED' || s.status === 'LIVE') &&
-        nowMs - s.createdAt < 3600 * 1000
+        (s.status === 'CONFIRMED' || s.status === 'LIVE' || s.status === 'TP1 HIT' || s.status === 'TP2 HIT') &&
+        nowMs < effectiveExpiry
       );
     });
 
@@ -710,15 +721,56 @@ export class PlatformOrchestrator extends EventEmitter {
       wins,
       losses,
       targetReached,
-      statusNote: `Unlimited institutional scanning (Asian/London/NY) — ${todayValidSignals.length} valid LIMIT setups today (>= 75 score, OB+FVG/IFVG, SL <= $10 & TP1 $10–$15).`,
+      statusNote: `Unlimited scanning (Asian/London/NY · Premium & Discount allowed) — ${todayValidSignals.length} valid LIMIT setups today (SL <= $10 & TP1 $10–$15).`,
     };
     this.zodiceSummary = evaluation.summary;
 
-    // Lock active BUY/SELL signal while fresh (< 1h) and before TP1 HIT
+    const isKillZoneActive = Boolean(evaluation.summary.smcIctReport?.ictModule?.killZone?.isActive);
+    const isSilverBulletActive = Boolean(
+      evaluation.summary.smcIctReport?.ictModule?.setups?.some(
+        (s) => s.key === 'SILVER_BULLET_24_7' && s.detected
+      )
+    );
+    const isHighFreqWindow = isKillZoneActive || isSilverBulletActive;
+    const dedupWindowMs = isHighFreqWindow ? 5 * 60 * 1000 : 60 * 60 * 1000;
+    const dedupEntryDist = isHighFreqWindow ? 0.75 : 2.0;
+
+    // Lock active BUY/SELL signal on the main card until Expiry, Full TP3 (TP3 HIT), SL, or Full-TP3-before-Entry cancellation.
+    // During active Kill Zones or 24/7 Silver Bullet setups, continue capturing & alerting additional distinct setups in history without hiding the active card.
     if (existingActive) {
       this.latestSignal = existingActive;
+      this.ensureAlertForSignal(existingActive);
       if (existingActive.symbol === 'XAUUSD' && existingActive.status === 'CONFIRMED') {
         void this.cloudflareWebhook.pushConfirmedSignal(existingActive);
+      }
+
+      if (isHighFreqWindow) {
+        const kzCandidate = evaluation.signal;
+        const isKzBuyOrSell = kzCandidate.decision === 'BUY' || kzCandidate.decision === 'SELL';
+        const isKzDup = allXauSignals.some(
+          (s) =>
+            s.decision === kzCandidate.decision &&
+            nowMs - s.createdAt < dedupWindowMs &&
+            Math.abs(s.entryPrice - kzCandidate.entryPrice) <= dedupEntryDist
+        );
+        if (isKzBuyOrSell && !isKzDup && kzCandidate.id !== existingActive.id) {
+          this.db.saveSignal(kzCandidate);
+          const tag = isSilverBulletActive ? 'SB' : 'KZ';
+          void this.alertService.trigger(
+            kzCandidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+            kzCandidate.status === 'CONFIRMED' ? 'SUCCESS' : 'INFO',
+            `ZODICE ${tag} ${kzCandidate.decision}: XAUUSD`,
+            kzCandidate.explanation || `Entry ${kzCandidate.entryPrice} · SL ${kzCandidate.stopLoss} · TP1 ${kzCandidate.tp1}`,
+            { signalId: kzCandidate.id, decision: kzCandidate.decision, status: kzCandidate.status, entryPrice: kzCandidate.entryPrice, killZone: isKillZoneActive, silverBullet: isSilverBulletActive },
+            120_000,
+            `signal:${kzCandidate.id}:${kzCandidate.status}`,
+            `alt_sig_${kzCandidate.id}`
+          );
+          if (kzCandidate.status === 'CONFIRMED') {
+            void this.cloudflareWebhook.pushConfirmedSignal(kzCandidate);
+          }
+          this.emit('signal_update', kzCandidate);
+        }
       }
     } else {
       const candidate = evaluation.signal;
@@ -730,34 +782,39 @@ export class PlatformOrchestrator extends EventEmitter {
       const isDuplicateRecent = allXauSignals.some(
         (s) =>
           s.decision === candidate.decision &&
-          nowMs - s.createdAt < 3600 * 1000 &&
-          Math.abs(s.entryPrice - candidate.entryPrice) <= 2.0
+          nowMs - s.createdAt < dedupWindowMs &&
+          Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist
       );
 
       if (isDuplicateRecent) {
         this.latestSignal = candidate;
+        const matched = allXauSignals.find(
+          (s) =>
+            s.decision === candidate.decision &&
+            nowMs - s.createdAt < dedupWindowMs &&
+            Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist
+        );
+        if (matched) this.ensureAlertForSignal(matched);
       } else if (isConfirmedXau) {
-        // Persist, broadcast, and immediately push any CONFIRMED XAUUSD signal to Cloudflare webhook,
-        // bypassing any subsequent engine disagreement or post-evaluation gating checks.
+        // Persist alert and signal FIRST, broadcast alert immediately for zero-delay notifications
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
-        this.emit('signal_update', candidate);
-        void this.cloudflareWebhook.pushConfirmedSignal(candidate);
-
         void this.alertService.trigger(
           candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
           'SUCCESS',
           `ZODICE ${candidate.decision} Signal: XAUUSD`,
-          candidate.explanation,
+          candidate.explanation || `Entry ${candidate.entryPrice} · SL ${candidate.stopLoss} · TP1 ${candidate.tp1}`,
           { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice },
           600_000,
-          `signal:${candidate.id}:${candidate.status}`
+          `signal:${candidate.id}:${candidate.status}`,
+          `alt_sig_${candidate.id}`
         );
+        this.emit('signal_update', candidate);
+        void this.cloudflareWebhook.pushConfirmedSignal(candidate);
       } else if (isBuyOrSell) {
         // Ensure any non-CONFIRMED BUY/SELL signal rendered on screen is persisted in DB and alerted immediately
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
-        this.emit('signal_update', candidate);
         void this.alertService.trigger(
           candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
           'INFO',
@@ -765,30 +822,14 @@ export class PlatformOrchestrator extends EventEmitter {
           candidate.explanation || `Entry ${candidate.entryPrice} · SL ${candidate.stopLoss} · TP1 ${candidate.tp1}`,
           { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice },
           600_000,
-          `signal:${candidate.id}:${candidate.status}`
+          `signal:${candidate.id}:${candidate.status}`,
+          `alt_sig_${candidate.id}`
         );
+        this.emit('signal_update', candidate);
       } else {
         this.filteredWaitCount += 1;
         this.latestSignal = candidate;
       }
-    }
-
-    // Always refresh live zodiceSummary so 1H/15M/5M cards, ensemble, and scenarios stay current
-    // even while latestSignal holds the active trade plan.
-    if (existingActive || !this.zodiceSummary) {
-      const evalSummary = this.zodiceEngine.evaluate({
-        tvStatus,
-        tick,
-        symbolSpec: this.xauFeed.getSymbolSpec(),
-        analyses: syncedAnalyses,
-        indicators: syncedIndicators,
-        newsRisk: engineNewsRisk,
-        newsConditions,
-      macroBias: this.macro.classification,
-      preferences: prefs,
-      upcomingEvents: upcomingUsd,
-      });
-      this.zodiceSummary = evalSummary.summary;
     }
 
     this.lastSuccessfulAnalysisAt = Date.now();
@@ -817,13 +858,38 @@ export class PlatformOrchestrator extends EventEmitter {
 
   public getOverview(): SystemOverviewPayload {
     const allSignals = this.db.getSignals(500, 'XAUUSD', true);
+    const liveTick = this.xauFeed.getTick();
+    const liveBid = liveTick?.bid;
+    const syncedAnalysis: Record<Timeframe, TimeframeAnalysis | null> = { ...this.analysis };
+    if (typeof liveBid === 'number' && liveBid > 0) {
+      for (const tf of ['D1', 'H4', 'H1', 'M30', 'M15', 'M5', 'M1'] as Timeframe[]) {
+        const a = syncedAnalysis[tf];
+        if (!a?.premiumDiscount) continue;
+        const { rangeHigh, rangeLow, equilibrium } = a.premiumDiscount;
+        const span = Math.max(0, rangeHigh - rangeLow);
+        if (span <= 0) continue;
+        const liveZone: 'PREMIUM' | 'DISCOUNT' | 'EQUILIBRIUM' =
+          liveBid > equilibrium + span * 0.05
+            ? 'PREMIUM'
+            : liveBid < equilibrium - span * 0.05
+              ? 'DISCOUNT'
+              : 'EQUILIBRIUM';
+        syncedAnalysis[tf] = {
+          ...a,
+          premiumDiscount: {
+            ...a.premiumDiscount,
+            currentZone: liveZone,
+          },
+        };
+      }
+    }
     return {
       activeMarket: 'XAUUSD',
       tvStatus: this.xauFeed.getStatus(),
-      tick: this.xauFeed.getTick(),
+      tick: liveTick,
       symbolSpec: this.xauFeed.getSymbolSpec(),
       indicators: { ...this.indicators },
-      analysis: { ...this.analysis },
+      analysis: syncedAnalysis,
       latestSignal: this.latestSignal,
       zodiceSummary: this.zodiceSummary,
       signalPerformance: this.performanceEngine.computeSignalPerformance(allSignals),
@@ -856,5 +922,91 @@ export class PlatformOrchestrator extends EventEmitter {
 
   public getMarketScanner(): MarketScannerPayload {
     return buildMarketScannerPayload(this.getOverview());
+  }
+
+  public ensureAlertForSignal(signal: SignalRecord): AlertRecord | null {
+    if (signal.decision !== 'BUY' && signal.decision !== 'SELL') return null;
+    const alertId = `alt_sig_${signal.id}`;
+    const existing = this.db.getAlerts(100);
+    const found = existing.find(
+      (a) =>
+        a.id === alertId ||
+        (a.metadata && String(a.metadata.signalId ?? '') === signal.id)
+    );
+    if (found) return found;
+    const alert: AlertRecord = {
+      id: alertId,
+      type: signal.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+      severity:
+        signal.status === 'STOP LOSS HIT'
+          ? 'WARNING'
+          : signal.status === 'CONFIRMED' || signal.status === 'LIVE'
+            ? 'SUCCESS'
+            : 'INFO',
+      title: `ZODICE ${signal.decision} Signal: ${signal.symbol}`,
+      message:
+        signal.explanation ||
+        `Entry ${signal.entryPrice} · SL ${signal.stopLoss} · TP1 ${signal.tp1}`,
+      timestamp: signal.createdAt || Date.now(),
+      read: false,
+      telegramSent: false,
+      metadata: {
+        signalId: signal.id,
+        decision: signal.decision,
+        status: signal.status,
+        entryPrice: signal.entryPrice,
+      },
+    };
+    this.db.saveAlert(alert);
+    this.emit('alert', alert);
+    return alert;
+  }
+
+  public ensureSignalAlertsSynced(limit = 100): AlertRecord[] {
+    const existing = this.db.getAlerts(limit);
+    const coveredSignalIds = new Set(
+      existing
+        .map((a) =>
+          a.metadata?.signalId
+            ? String(a.metadata.signalId)
+            : a.id.startsWith('alt_sig_')
+              ? a.id.slice(8)
+              : ''
+        )
+        .filter(Boolean)
+    );
+    const signals = this.db.getSignals(50, 'XAUUSD', true);
+    let backfilled = false;
+    for (const s of signals) {
+      if ((s.decision === 'BUY' || s.decision === 'SELL') && !coveredSignalIds.has(s.id)) {
+        const alert: AlertRecord = {
+          id: `alt_sig_${s.id}`,
+          type: s.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+          severity:
+            s.status === 'STOP LOSS HIT'
+              ? 'WARNING'
+              : s.status === 'CONFIRMED' || s.status === 'LIVE'
+                ? 'SUCCESS'
+                : 'INFO',
+          title: `ZODICE ${s.decision} Signal: ${s.symbol}`,
+          message:
+            s.explanation ||
+            `Entry ${s.entryPrice} · SL ${s.stopLoss} · TP1 ${s.tp1}`,
+          timestamp: s.createdAt || Date.now(),
+          read: false,
+          telegramSent: false,
+          metadata: {
+            signalId: s.id,
+            decision: s.decision,
+            status: s.status,
+            entryPrice: s.entryPrice,
+          },
+        };
+        this.db.saveAlert(alert);
+        coveredSignalIds.add(s.id);
+        backfilled = true;
+      }
+    }
+    return backfilled ? this.db.getAlerts(limit) : existing;
   }
 }

@@ -312,7 +312,27 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                 WAITING FOR ENTRY
               </span>
             )}
-            {zodiceSummary?.signalStage && (
+            {hasPlan && latestSignal ? (
+              <span
+                className={`rounded-lg border px-2 py-0.5 text-[10px] font-mono font-bold ${
+                  latestSignal.status === 'TP3 HIT'
+                    ? 'border-bull/50 bg-bull/20 text-bull-bright'
+                    : latestSignal.status === 'TP1 HIT' || latestSignal.status === 'TP2 HIT' || latestSignal.status === 'LIVE'
+                      ? 'border-cyan-400/45 bg-cyan-500/15 text-cyan-200'
+                      : 'border-bull/40 bg-bull/15 text-bull-bright'
+                }`}
+              >
+                {latestSignal.status === 'TP3 HIT'
+                  ? 'STAGE 3 · FULL TP3 COMPLETED'
+                  : latestSignal.status === 'TP2 HIT'
+                    ? 'STAGE 3 · TP2 HIT (TRACKING TP3)'
+                    : latestSignal.status === 'TP1 HIT'
+                      ? 'STAGE 3 · TP1 HIT (TRACKING TP3)'
+                      : latestSignal.status === 'LIVE'
+                        ? 'STAGE 3 · LIVE IN TRADE'
+                        : 'STAGE 3 · TRADE CONFIRMED'}
+              </span>
+            ) : zodiceSummary?.signalStage ? (
               <span
                 className={`rounded-lg border px-2 py-0.5 text-[10px] font-mono font-bold ${
                   zodiceSummary.signalStage === 'TRADE_CONFIRMED'
@@ -328,7 +348,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                     ? 'STAGE 2 · SETUP CONFIRMED'
                     : 'STAGE 1 · EARLY SETUP (WATCHLIST)'}
               </span>
-            )}
+            ) : null}
             <span className="text-base font-extrabold text-white tracking-wide">XAUUSD</span>
             <div className="zodice-scroll-strip max-w-full items-center gap-1 rounded-lg bg-slate-950/60 p-1 border border-white/[0.08]">
               {(['H4', 'H1', 'M30', 'M15', 'M5'] as Timeframe[]).map((tf) => {
@@ -351,17 +371,27 @@ export const ZodiceSignalCard: React.FC<Props> = ({
           </div>
 
           <div className="flex items-center gap-2.5">
-            {hasPlan && latestSignal && tick && (
+            {hasPlan && latestSignal && (
               <span
                 className={`rounded-lg border px-2.5 py-1 text-xs font-mono font-bold ${
-                  livePnlUnits >= 0
-                    ? 'border-bull/40 bg-bull/15 text-bull-bright'
-                    : 'border-bear/40 bg-bear/15 text-bear-bright'
+                  (latestSignal.status === 'LIVE' ||
+                    latestSignal.status === 'TP1 HIT' ||
+                    latestSignal.status === 'TP2 HIT') &&
+                  tick
+                    ? livePnlUnits >= 0
+                      ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                      : 'border-bear/40 bg-bear/15 text-bear-bright'
+                    : latestSignal.status === 'CONFIRMED' || latestSignal.status === 'TP3 HIT'
+                      ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                      : 'border-white/15 bg-white/[0.06] text-slate-200'
                 }`}
               >
-                {latestSignal.status} · {livePnlUnits >= 0 ? '+' : ''}
-                {livePnlUnits.toFixed(2)} ({liveR >= 0 ? '+' : ''}
-                {liveR.toFixed(2)}R)
+                {(latestSignal.status === 'LIVE' ||
+                  latestSignal.status === 'TP1 HIT' ||
+                  latestSignal.status === 'TP2 HIT') &&
+                tick
+                  ? `${latestSignal.status} · ${livePnlUnits >= 0 ? '+' : ''}${livePnlUnits.toFixed(2)} (${liveR >= 0 ? '+' : ''}${liveR.toFixed(2)}R)`
+                  : latestSignal.status}
               </span>
             )}
             <span className="text-xl font-black font-mono text-white tabular-nums">
@@ -399,19 +429,34 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                 ? `HYBRID CORE: ${zodiceSummary.hybridEngineStatus.aiReasoning === 'Connected' ? 'AI-ENHANCED' : 'ACTIVE'}`
                 : 'ZODICE HYBRID ENGINE'} · {TF_LABELS[selectedTf]}
             </span>
-            {zodiceSummary?.twoEngineReport && (
-              <span
-                className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
-                  zodiceSummary.twoEngineReport.agreementStatus === 'BOTH ENGINES CHOSE BUY'
-                    ? 'border-bull/40 bg-bull/15 text-bull-bright'
-                    : zodiceSummary.twoEngineReport.agreementStatus === 'BOTH ENGINES CHOSE SELL'
-                      ? 'border-bear/40 bg-bear/15 text-bear-bright'
-                      : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
-                }`}
-              >
-                {zodiceSummary.twoEngineReport.agreementStatus}
-              </span>
-            )}
+            {(() => {
+              const cardTwoEngine = hasPlan && latestSignal
+                ? latestSignal.twoEngineReport ?? null
+                : zodiceSummary?.twoEngineReport ?? null;
+              if (!cardTwoEngine) return null;
+              if (hasPlan && latestSignal) {
+                const expectedAgreement =
+                  latestSignal.decision === 'BUY'
+                    ? 'BOTH ENGINES CHOSE BUY'
+                    : 'BOTH ENGINES CHOSE SELL';
+                if (cardTwoEngine.agreementStatus !== expectedAgreement) {
+                  return null;
+                }
+              }
+              return (
+                <span
+                  className={`rounded-full border px-2.5 py-0.5 font-mono text-[10px] font-bold ${
+                    cardTwoEngine.agreementStatus === 'BOTH ENGINES CHOSE BUY'
+                      ? 'border-bull/40 bg-bull/15 text-bull-bright'
+                      : cardTwoEngine.agreementStatus === 'BOTH ENGINES CHOSE SELL'
+                        ? 'border-bear/40 bg-bear/15 text-bear-bright'
+                        : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                  }`}
+                >
+                  {cardTwoEngine.agreementStatus}
+                </span>
+              );
+            })()}
           </div>
 
           {(() => {
@@ -450,7 +495,13 @@ export const ZodiceSignalCard: React.FC<Props> = ({
 
         {/* SMC + ICT Mandatory Checklist (OB + CHoCH + FVG) */}
         {(() => {
-          const smc = zodiceSummary?.smcIctReport ?? latestSignal?.smcIctReport;
+          const smc =
+            hasPlan && latestSignal
+              ? latestSignal.smcIctReport ??
+                (zodiceSummary?.smcIctReport?.direction === latestSignal.decision
+                  ? zodiceSummary.smcIctReport
+                  : null)
+              : zodiceSummary?.smcIctReport ?? null;
           if (!smc) return null;
           const pill = (label: string, ok: boolean) => (
             <span
@@ -480,7 +531,12 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                         : 'border-borderSubtle bg-panel text-slate-400'
                     }`}
                   >
-                    {smc.ictModule.killZone.activeKillZone.replace('_', ' ')}
+                    {smc.ictModule.killZone.activeKillZone.replace(/_/g, ' ')}
+                  </span>
+                )}
+                {smc.ictModule?.setups?.some((s) => s.key === 'SILVER_BULLET_24_7' && s.detected) && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-mono font-bold text-violet-200">
+                    SILVER BULLET 24/7
                   </span>
                 )}
               </div>
@@ -512,11 +568,12 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                 <span className="text-amber-200">
                   ● Price when the card was made · ${latestSignal.livePrice.toFixed(2)} · {formatGmt7Full(latestSignal.createdAt)}
                 </span>
-                {latestSignal.twoEngineReport?.agreementStatus && (
-                  <span className="rounded-full border border-white/15 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200">
-                    {latestSignal.twoEngineReport.agreementStatus}
-                  </span>
-                )}
+                {latestSignal.twoEngineReport?.agreementStatus &&
+                  latestSignal.twoEngineReport.agreementStatus !== 'ENGINES DISAGREE — WAIT' && (
+                    <span className="rounded-full border border-white/15 bg-slate-950/60 px-2.5 py-0.5 text-[10px] font-semibold text-slate-200">
+                      {latestSignal.twoEngineReport.agreementStatus}
+                    </span>
+                  )}
               </div>
 
               {isPendingLimit && (
@@ -565,7 +622,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                     ${latestSignal.tp1.toFixed(2)}
                   </div>
                   <div className="mt-0.5 text-[10px] font-mono text-slate-400">
-                    R:R 1:{latestSignal.rr1} · Closes trade &amp; disables SL
+                    R:R 1:{latestSignal.rr1} · SL disabled · Tracks to TP3
                   </div>
                 </div>
                 <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
@@ -574,7 +631,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                     ${latestSignal.tp2.toFixed(2)}
                   </div>
                   <div className="mt-0.5 text-[10px] font-mono text-slate-400">
-                    R:R 1:{latestSignal.rr2} · Reference target
+                    R:R 1:{latestSignal.rr2} · Tracks to Full TP3
                   </div>
                 </div>
                 <div className="rounded-xl border border-borderSubtle bg-terminal p-3.5">
@@ -582,6 +639,11 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   <div className="mt-0.5 text-lg font-black font-mono text-bull-bright tabular-nums">
                     {latestSignal.tp3 > 0 ? `$${latestSignal.tp3.toFixed(2)}` : dict.common.noData}
                   </div>
+                  {latestSignal.tp3 > 0 && (
+                    <div className="mt-0.5 text-[10px] font-mono text-slate-400">
+                      {latestSignal.rr3 > 0 ? `R:R 1:${latestSignal.rr3} · ` : ''}Full TP · Closes trade
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -600,7 +662,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-500" />
                   <span>
                     Opened: {formatDateTimeFull(latestSignal.createdAt)} · Valid until {formatExpiry(latestSignal.expiresAt)}
-                    {isPendingLimit ? ' · cancelled if price reaches TP1 before the entry fills.' : ''}
+                    {isPendingLimit ? ' · cancelled if price reaches Full TP3 before the entry fills.' : ''}
                   </span>
                 </div>
                 <div>
@@ -653,7 +715,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   </div>
                 ) : (
                   <div className="text-[11px] text-slate-500">
-                    Monitoring live ticks for TP1 (win close, SL disabled) or SL result, with 1-hour auto-expiry if unreached.
+                    Monitoring live ticks until Full TP3 or expiry (SL disabled after TP1). Pending entries close if Full TP3 hits before entry.
                   </div>
                 )}
               </div>
@@ -684,23 +746,33 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   </p>
                 )}
                 {/* Two-Engine & Trade Management / Invalidation / News Strip */}
-                {zodiceSummary?.twoEngineReport && (
-                  <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2 text-[11px] font-mono">
-                    <div className="rounded-lg border border-borderSubtle bg-terminal/80 px-3 py-2">
-                      <div className="text-[10px] text-slate-400">{zodiceSummary.twoEngineReport.engineA.name}</div>
-                      <div className="mt-0.5 font-bold text-slate-200">{zodiceSummary.twoEngineReport.engineA.summary}</div>
+                {(() => {
+                  const expectedAgreement =
+                    latestSignal.decision === 'BUY'
+                      ? 'BOTH ENGINES CHOSE BUY'
+                      : 'BOTH ENGINES CHOSE SELL';
+                  const planTwoEngine = latestSignal.twoEngineReport;
+                  if (!planTwoEngine || planTwoEngine.agreementStatus !== expectedAgreement) {
+                    return null;
+                  }
+                  return (
+                    <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-2 text-[11px] font-mono">
+                      <div className="rounded-lg border border-borderSubtle bg-terminal/80 px-3 py-2">
+                        <div className="text-[10px] text-slate-400">{planTwoEngine.engineA.name}</div>
+                        <div className="mt-0.5 font-bold text-slate-200">{planTwoEngine.engineA.summary}</div>
+                      </div>
+                      <div className="rounded-lg border border-borderSubtle bg-terminal/80 px-3 py-2">
+                        <div className="text-[10px] text-slate-400">{planTwoEngine.engineB.name}</div>
+                        <div className="mt-0.5 font-bold text-slate-200">{planTwoEngine.engineB.summary}</div>
+                      </div>
                     </div>
-                    <div className="rounded-lg border border-borderSubtle bg-terminal/80 px-3 py-2">
-                      <div className="text-[10px] text-slate-400">{zodiceSummary.twoEngineReport.engineB.name}</div>
-                      <div className="mt-0.5 font-bold text-slate-200">{zodiceSummary.twoEngineReport.engineB.summary}</div>
-                    </div>
-                  </div>
-                )}
+                  );
+                })()}
                 <div className="grid grid-cols-1 gap-2 pt-2 sm:grid-cols-3 text-[11px] font-mono">
                   <div className="rounded-lg border border-borderSubtle bg-terminal/70 p-2.5">
                     <div className="text-[10px] text-gold font-bold">TRADE MANAGEMENT</div>
                     <div className="mt-1 text-slate-300">
-                      Close at TP1 (WIN) · SL disabled once TP1 reached · Auto-expires in 1h if unreached
+                      Holds on card until Full TP3 or expiry · SL disabled after TP1 · Closes if Full TP3 hits before entry
                     </div>
                   </div>
                   <div className="rounded-lg border border-bear/30 bg-bear/5 p-2.5">

@@ -45,18 +45,21 @@ export function evaluateTwoIndependentEngines(params: {
     const bullOb = m15.orderBlocks.some((o) => !o.mitigated && o.direction === 'BULLISH') || h1.orderBlocks.some((o) => !o.mitigated && o.direction === 'BULLISH');
     const bearOb = m15.orderBlocks.some((o) => !o.mitigated && o.direction === 'BEARISH') || h1.orderBlocks.some((o) => !o.mitigated && o.direction === 'BEARISH');
 
-    if ((h1Bull || (m15Bull && bullStructure)) && !h1Bear && pdZone !== 'PREMIUM' && (bullStructure || bullOb)) {
+    if ((h1Bull || (m15Bull && bullStructure)) && !h1Bear && (bullStructure || bullOb)) {
       engADecision = 'BUY';
       engAEvidence.push(`1H ${h1.trend}`, `15M ${m15.trend}`, `P/D: ${pdZone}`, bullStructure ? 'Bullish BOS/CHoCH' : 'Bullish OB');
-    } else if ((h1Bear || (m15Bear && bearStructure)) && !h1Bull && pdZone !== 'DISCOUNT' && (bearStructure || bearOb)) {
+    } else if ((h1Bear || (m15Bear && bearStructure)) && !h1Bull && (bearStructure || bearOb)) {
       engADecision = 'SELL';
       engAEvidence.push(`1H ${h1.trend}`, `15M ${m15.trend}`, `P/D: ${pdZone}`, bearStructure ? 'Bearish BOS/CHoCH' : 'Bearish OB');
-    } else if (m15Bull && bullStructure && pdZone === 'DISCOUNT' && bullOb) {
+    } else if ((m15Bull || bullStructure) && bullOb && (candidateDecision === 'BUY' || !bearStructure)) {
       engADecision = 'BUY';
-      engAEvidence.push('15M Reversal Structure', 'Discount Zone', 'Bullish OB + BOS/CHoCH');
-    } else if (m15Bear && bearStructure && pdZone === 'PREMIUM' && bearOb) {
+      engAEvidence.push('15M Reversal Structure', `P/D: ${pdZone}`, 'Bullish OB + BOS/CHoCH');
+    } else if ((m15Bear || bearStructure) && bearOb && (candidateDecision === 'SELL' || !bullStructure)) {
       engADecision = 'SELL';
-      engAEvidence.push('15M Reversal Structure', 'Premium Zone', 'Bearish OB + BOS/CHoCH');
+      engAEvidence.push('15M Reversal Structure', `P/D: ${pdZone}`, 'Bearish OB + BOS/CHoCH');
+    } else if ((candidateDecision === 'BUY' || candidateDecision === 'SELL') && smcIct.passed && (smcIct.hasOrderBlock || smcIct.hasFvg)) {
+      engADecision = candidateDecision;
+      engAEvidence.push(`1H ${h1.trend}`, `15M ${m15.trend}`, `P/D: ${pdZone}`, 'SMC/ICT Structure Validated');
     } else {
       engAEvidence.push(`1H ${h1.trend}`, `15M ${m15.trend}`, `P/D: ${pdZone}`);
     }
@@ -69,9 +72,14 @@ export function evaluateTwoIndependentEngines(params: {
   let engBDecision: SignalDecision = 'WAIT';
 
   if (m5 && (candidateDecision === 'BUY' || candidateDecision === 'SELL')) {
-    const dirMatch = m5.bias === candidateDecision || (m5.displacementDetected && m5.displacementDirection === (candidateDecision === 'BUY' ? 'BULLISH' : 'BEARISH'));
+    const dirMatch =
+      m5.bias === candidateDecision ||
+      (m5.displacementDetected && m5.displacementDirection === (candidateDecision === 'BUY' ? 'BULLISH' : 'BEARISH')) ||
+      smcIct.hasChoch ||
+      smcIct.hasLiquiditySweep;
     const hasZone = smcIct.hasOrderBlock || smcIct.hasFvg;
-    if (dirMatch && hasZone && smcIct.hasChoch && rrValid) {
+    const hasTrigger = smcIct.hasChoch || smcIct.hasLiquiditySweep || m5.bias === candidateDecision;
+    if (dirMatch && hasZone && hasTrigger && rrValid) {
       engBDecision = candidateDecision;
       if (smcIct.hasOrderBlock) engBEvidence.push(smcIct.obDetail);
       if (smcIct.hasFvg) engBEvidence.push(smcIct.fvgDetail);

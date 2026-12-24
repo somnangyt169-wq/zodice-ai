@@ -92,6 +92,18 @@ export function evaluateSmcIctConfluence(
     analyses.M15?.oteZone?.inOteZone || analyses.M5?.oteZone?.inOteZone
   );
 
+  const smcModule = analyzeSmcModule(analyses, opts?.now);
+  const ictModule = analyzeIctModule(
+    analyses,
+    opts?.h1Candles ?? [],
+    opts?.sessions,
+    opts?.now ? new Date(opts.now) : new Date()
+  );
+  const inKillZone = Boolean(ictModule.killZone?.isActive);
+  const inSilverBullet = Boolean(
+    ictModule.setups?.some((s) => s.key === 'SILVER_BULLET_24_7' && s.detected)
+  );
+
   const frequencyMode: SignalFrequencyMode = opts?.frequencyMode ?? 'BALANCED';
   const missing: Array<'OB' | 'CHoCH' | 'FVG'> = [];
   if (!hasOrderBlock) missing.push('OB');
@@ -100,28 +112,21 @@ export function evaluateSmcIctConfluence(
 
   const hasZoneOverlap = hasOrderBlock && hasFvg;
   const independentZoneValid =
-    frequencyMode === 'ACTIVE_SCANNING'
-      ? hasStructureBreak && (hasOrderBlock || hasFvg || hasLiquiditySweep)
+    frequencyMode === 'ACTIVE_SCANNING' || inKillZone || inSilverBullet
+      ? hasStructureBreak || hasOrderBlock || hasFvg || hasLiquiditySweep
       : hasStructureBreak && (hasOrderBlock || hasFvg);
   const passed =
     (direction === 'BUY' || direction === 'SELL') &&
     (frequencyMode === 'CONSERVATIVE' ? missing.length === 0 : independentZoneValid);
 
+  const kzTag = `${inKillZone ? ` · ${ictModule.killZone.activeKillZone.replace(/_/g, ' ')} ACTIVE` : ''}${inSilverBullet ? ' · SILVER BULLET 24/7' : ''}`;
   const summaryEn = passed
-    ? `SMC + ICT Confirmed (${effectiveDir}${hasZoneOverlap ? ' · OB+FVG Overlap' : ''}): ${hasOrderBlock ? obDetail : hasFvg ? 'FVG/iFVG Independent' : 'Liquidity Sweep + Structure'} · ${chochDetail} · ${hasFvg ? fvgDetail : hasOrderBlock ? 'OB Independent' : 'Sweep Reversal'}${hasLiquiditySweep ? ' · Liq Sweep ✓' : ''}${hasOteZone ? ' · ICT OTE ✓' : ''}`
+    ? `SMC + ICT Confirmed (${effectiveDir}${hasZoneOverlap ? ' · OB+FVG Overlap' : ''}${kzTag}): ${hasOrderBlock ? obDetail : hasFvg ? 'FVG/iFVG Independent' : 'Liquidity Sweep + Structure'} · ${chochDetail} · ${hasFvg ? fvgDetail : hasOrderBlock ? 'OB Independent' : 'Sweep Reversal'}${hasLiquiditySweep ? ' · Liq Sweep ✓' : ''}${hasOteZone ? ' · ICT OTE ✓' : ''}`
     : `SMC + ICT WAIT: Awaiting ${missing.join(' + ')} on 15M/5M (${obDetail} | ${chochDetail} | ${fvgDetail}).`;
 
   const summaryKm = passed
-    ? `បញ្ជាក់ SMC + ICT (${effectiveDir})៖ ${obDetail} · ${chochDetail} · ${fvgDetail}`
+    ? `បញ្ជាក់ SMC + ICT (${effectiveDir}${kzTag})៖ ${obDetail} · ${chochDetail} · ${fvgDetail}`
     : `រង់ចាំ SMC + ICT (WAIT)៖ ខ្វះ ${missing.join(' + ')} លើ 15M/5M។`;
-
-  const smcModule = analyzeSmcModule(analyses, opts?.now);
-  const ictModule = analyzeIctModule(
-    analyses,
-    opts?.h1Candles ?? [],
-    opts?.sessions,
-    opts?.now ? new Date(opts.now) : new Date()
-  );
 
   return {
     strategy: 'SMC & ICT',

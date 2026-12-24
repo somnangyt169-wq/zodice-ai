@@ -487,10 +487,13 @@ export default function App() {
     let pendingTick: SystemOverviewPayload['tick'] | null = null;
     let pendingOverview: SystemOverviewPayload | null = null;
     let tickFlushTimer: number | null = null;
+    let pollTimer: number | null = null;
+    let pollInFlight = false;
+    let lastTickAt = 0;
     const isCoarseMobile =
       (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
       window.innerWidth < 1024;
-    const tickIntervalMs = isCoarseMobile ? 850 : 500;
+    const tickIntervalMs = isCoarseMobile ? 500 : 250;
 
     const flushPending = () => {
       if (tickFlushTimer !== null) {
@@ -611,6 +614,7 @@ export default function App() {
             lastSeq = Math.max(lastSeq, msg.seq);
           }
           if (msg.type === 'tick') {
+            lastTickAt = Date.now();
             pendingTick = msg.payload as SystemOverviewPayload['tick'];
             if (!document.hidden) {
               scheduleTickFlush();
@@ -639,7 +643,7 @@ export default function App() {
           } else if (msg.type === 'signal_update') {
             const sig = msg.payload as SignalRecord;
             if (sig.decision === 'BUY' || sig.decision === 'SELL') {
-              // Trigger audio immediately before scheduling React re-render
+              // Trigger audio + instant alert row + toast notification immediately with ZERO delay
               if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT' || sig.status === 'TP3 HIT') {
                 soundAlerts.play('TP_HIT');
               } else if (sig.status === 'STOP LOSS HIT') {
@@ -652,6 +656,37 @@ export default function App() {
                   .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)
                   .slice(0, 100)
               );
+              setOverview((prev) =>
+                prev && prev.latestSignal?.id === sig.id
+                  ? { ...prev, latestSignal: sig }
+                  : prev
+              );
+              const instantAlert: AlertRecord = {
+                id: `alt_sig_${sig.id}`,
+                type:
+                  sig.status === 'TP1 HIT'
+                    ? 'TP1'
+                    : sig.status === 'TP2 HIT'
+                      ? 'TP2'
+                      : sig.status === 'TP3 HIT'
+                        ? 'TP3'
+                        : sig.status === 'STOP LOSS HIT'
+                          ? 'STOP_LOSS'
+                          : sig.decision === 'BUY'
+                            ? 'NEW_BUY'
+                            : 'NEW_SELL',
+                severity: sig.status === 'STOP LOSS HIT' ? 'WARNING' : 'SUCCESS',
+                title: `ZODICE ${sig.decision} (${sig.status}): ${sig.symbol}`,
+                message:
+                  sig.explanation ||
+                  `Entry ${sig.entryPrice} · SL ${sig.stopLoss} · TP1 ${sig.tp1}`,
+                timestamp: sig.updatedAt || sig.createdAt || Date.now(),
+                read: false,
+                telegramSent: false,
+                metadata: { signalId: sig.id, decision: sig.decision, status: sig.status, entryPrice: sig.entryPrice },
+              };
+              setAlerts((prev) => [instantAlert, ...prev.filter((x) => x.id !== instantAlert.id)].slice(0, 100));
+              setToastAlert(instantAlert);
             }
           } else if (msg.type === 'alerts') {
             const incoming = Array.isArray(msg.payload) ? (msg.payload as AlertRecord[]) : [];
@@ -660,7 +695,13 @@ export default function App() {
             const alt = msg.payload as AlertRecord;
             setAlerts((prev) => [alt, ...prev.filter((x) => x.id !== alt.id)].slice(0, 100));
             setToastAlert(alt);
-            if (alt.type === 'TV_DISCONNECTED' || alt.type === 'STALE_DATA' || alt.type === 'SPREAD_WARNING') {
+            if (alt.type === 'NEW_BUY' || alt.type === 'NEW_SELL') {
+              soundAlerts.play(alt.type === 'NEW_BUY' ? 'BUY_SIGNAL' : 'SELL_SIGNAL');
+            } else if (alt.type === 'TP1' || alt.type === 'TP2' || alt.type === 'TP3') {
+              soundAlerts.play('TP_HIT');
+            } else if (alt.type === 'STOP_LOSS') {
+              soundAlerts.play('SL_HIT');
+            } else if (alt.type === 'TV_DISCONNECTED' || alt.type === 'STALE_DATA' || alt.type === 'SPREAD_WARNING') {
               soundAlerts.play('FEED_WARNING');
             }
           }
@@ -708,9 +749,34 @@ export default function App() {
     window.addEventListener('online', handleResume);
     document.addEventListener('visibilitychange', handleResume);
 
+    // 1s live price refresh fallback when WebSocket ticks are delayed or disconnected
+    pollTimer = window.setInterval(() => {
+      if (isDisposed || document.hidden || pollInFlight) return;
+      if (Date.now() - lastTickAt < 1200) return;
+      pollInFlight = true;
+      void api
+        .getOverview()
+        .then((ov) => {
+          if (!isDisposed && !document.hidden) {
+            if (ov.tick) lastTickAt = Date.now();
+            setOverview(ov);
+          }
+        })
+        .catch(() => {
+          // ignore transient poll errors; WS reconnect / next 1s tick will retry
+        })
+        .finally(() => {
+          pollInFlight = false;
+        });
+    }, 1000);
+
     connect();
     return () => {
       isDisposed = true;
+      if (pollTimer !== null) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
       window.removeEventListener('online', handleResume);
       document.removeEventListener('visibilitychange', handleResume);
       clearTimers();
@@ -726,7 +792,7 @@ export default function App() {
 
   useEffect(() => {
     if (!toastAlert) return;
-    const t = window.setTimeout(() => setToastAlert(null), 4500);
+    const t = window.setTimeout(() => setToastAlert(null), 8000);
     return () => clearTimeout(t);
   }, [toastAlert]);
 
@@ -1148,19 +1214,45 @@ export default function App() {
 
         {/* Live Alert Toast */}
         {toastAlert && (
-          <div className="fixed inset-x-3 sm:inset-x-auto sm:right-4 top-[calc(3.75rem+var(--safe-top))] z-50 sm:max-w-sm zodice-modal-enter zodice-card p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.65)]">
+          <div
+            onClick={() => {
+              setActiveTab('alerts');
+              setToastAlert(null);
+            }}
+            role="status"
+            className={`fixed inset-x-3 sm:inset-x-auto sm:right-4 top-[calc(3.75rem+var(--safe-top))] z-50 sm:max-w-sm cursor-pointer zodice-modal-enter zodice-card border p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.65)] ${
+              toastAlert.type === 'NEW_SELL' || toastAlert.type === 'STOP_LOSS'
+                ? 'border-rose-400/60 bg-rose-950/90'
+                : toastAlert.type === 'NEW_BUY' || toastAlert.type === 'TP1' || toastAlert.type === 'TP2' || toastAlert.type === 'TP3'
+                  ? 'border-emerald-400/60 bg-emerald-950/90'
+                  : 'border-cyan-400/45'
+            }`}
+          >
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-bold text-cyan-300 truncate">{toastAlert.title}</span>
+              <span
+                className={`text-xs font-bold truncate ${
+                  toastAlert.type === 'NEW_SELL' || toastAlert.type === 'STOP_LOSS'
+                    ? 'text-rose-200'
+                    : toastAlert.type === 'NEW_BUY' || toastAlert.type === 'TP1' || toastAlert.type === 'TP2' || toastAlert.type === 'TP3'
+                      ? 'text-emerald-200'
+                      : 'text-cyan-300'
+                }`}
+              >
+                {toastAlert.title}
+              </span>
               <button
                 type="button"
-                onClick={() => setToastAlert(null)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setToastAlert(null);
+                }}
                 aria-label="Dismiss Alert"
                 className="zodice-touch-target lg:min-h-[28px] lg:min-w-[28px] -mr-2 rounded-lg text-slate-400 hover:text-white text-sm"
               >
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <p className="mt-0.5 text-[11px] text-slate-300 line-clamp-2">{toastAlert.message}</p>
+            <p className="mt-0.5 text-[11px] text-slate-200 line-clamp-2">{toastAlert.message}</p>
           </div>
         )}
 
@@ -1386,7 +1478,11 @@ export default function App() {
                 {activeTab === 'alerts' && (
                   <AlertsWorkspace
                     alerts={alerts}
-                    onReload={loadAll}
+                    onReload={() => {
+                      void api.getAlerts().then((r) => {
+                        if (Array.isArray(r.alerts)) setAlerts(r.alerts);
+                      }).catch(() => {});
+                    }}
                     onAlertCreated={(alert) =>
                       setAlerts((prev) => [alert, ...prev.filter((x) => x.id !== alert.id)].slice(0, 100))
                     }

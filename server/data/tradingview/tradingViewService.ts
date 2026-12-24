@@ -101,6 +101,7 @@ export class TradingViewMarketService extends EventEmitter {
   private tvWs: WebSocket | null = null;
   private tvReconnectTimer: NodeJS.Timeout | null = null;
   private scannerFallbackTimer: NodeJS.Timeout | null = null;
+  private pollingScanner = false;
   private watchdogTimer: NodeJS.Timeout | null = null;
   private staleThresholdMs: number;
   private defaultSpread: number;
@@ -152,14 +153,15 @@ export class TradingViewMarketService extends EventEmitter {
     void this.pollTradingViewScanner();
 
     this.scannerFallbackTimer = setInterval(() => {
-      const wsAlive =
-        this.tvWs?.readyState === WebSocket.OPEN &&
-        this.lastTickTime !== null &&
-        Date.now() - this.lastTickTime < this.staleThresholdMs;
-      if (!wsAlive) {
-        void this.pollTradingViewScanner();
+      const tickAge = this.lastTickTime !== null ? Date.now() - this.lastTickTime : Infinity;
+      const wsFresh = this.tvWs?.readyState === WebSocket.OPEN && tickAge < 1500;
+      if (!wsFresh && !this.pollingScanner) {
+        this.pollingScanner = true;
+        void this.pollTradingViewScanner().finally(() => {
+          this.pollingScanner = false;
+        });
       }
-    }, 10000);
+    }, 1000);
 
     this.watchdogTimer = setInterval(() => {
       this.checkStaleness();

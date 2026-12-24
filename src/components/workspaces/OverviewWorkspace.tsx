@@ -47,20 +47,6 @@ export const OverviewWorkspace: React.FC<Props> = ({
     return 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30';
   };
 
-  // Show strictly BUY, SELL, or WAIT
-  const tfLabel = (a: (typeof overview.analysis)[keyof typeof overview.analysis]) => {
-    if (!a) return 'WAIT';
-    return a.bias;
-  };
-
-  // Badge color driven by actionable stance (BUY = green, SELL = red, WAIT = amber)
-  const tfBadgeColor = (a: (typeof overview.analysis)[keyof typeof overview.analysis]) => {
-    if (!a) return 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30';
-    if (a.bias === 'BUY') return 'bg-bull/15 text-bull-bright border-bull/30';
-    if (a.bias === 'SELL') return 'bg-bear/15 text-bear-bright border-bear/30';
-    return 'bg-yellow-500/10 text-yellow-300 border-yellow-500/30';
-  };
-
   return (
     <div className="space-y-4">
       {/* Main Galaxy Command Center Header */}
@@ -314,10 +300,34 @@ export const OverviewWorkspace: React.FC<Props> = ({
               ] as const
             ).map(([tf, role]) => {
               const a = analysis[tf];
-              const pdZone = a?.premiumDiscount?.currentZone;
+              const summaryState = overview.zodiceSummary?.timeframeStates?.[tf];
+              const unifiedBias = summaryState?.bias ?? a?.bias ?? 'WAIT';
+              const pd = a?.premiumDiscount;
+              const livePrice = tick?.bid ?? a?.lastCandleClose;
+              const span = pd ? Math.max(0, pd.rangeHigh - pd.rangeLow) : 0;
+              const pdZone =
+                pd && typeof livePrice === 'number' && span > 0
+                  ? livePrice > pd.equilibrium + span * 0.05
+                    ? 'PREMIUM'
+                    : livePrice < pd.equilibrium - span * 0.05
+                      ? 'DISCOUNT'
+                      : 'EQUILIBRIUM'
+                  : pd?.currentZone;
+              const pdShort = pdZone === 'DISCOUNT' ? 'DISC' : pdZone === 'PREMIUM' ? 'PREM' : 'EQ';
+              const pdClass =
+                pdZone === 'DISCOUNT'
+                  ? 'border-bull/35 bg-bull/10 text-bull-bright'
+                  : pdZone === 'PREMIUM'
+                    ? 'border-bear/35 bg-bear/10 text-bear-bright'
+                    : 'border-yellow-500/35 bg-yellow-500/10 text-yellow-300';
+              const pdTooltip =
+                pd && typeof livePrice === 'number'
+                  ? `${role} · Live $${livePrice.toFixed(2)} vs EQ $${pd.equilibrium.toFixed(2)} (Range $${pd.rangeLow.toFixed(2)}–$${pd.rangeHigh.toFixed(2)}) · Trend: ${a?.trend ?? 'UNKNOWN'} · Bias: ${unifiedBias}`
+                  : `${role} · Bias: ${unifiedBias}`;
               return (
                 <div
                   key={tf}
+                  title={pdTooltip}
                   className="flex items-center justify-between gap-1 rounded-lg bg-terminal px-2 py-1.5 border border-borderSubtle/70"
                 >
                   <span className="font-mono font-semibold text-slate-300">
@@ -325,12 +335,12 @@ export const OverviewWorkspace: React.FC<Props> = ({
                   </span>
                   <div className="flex items-center gap-1">
                     {pdZone && (
-                      <span className="text-[9px] font-mono text-slate-400">
-                        {pdZone === 'DISCOUNT' ? 'DISC' : pdZone === 'PREMIUM' ? 'PREM' : 'EQ'}
+                      <span className={`rounded border px-1 py-0.5 text-[9px] font-mono font-semibold ${pdClass}`}>
+                        {pdShort}
                       </span>
                     )}
-                    <span className={`rounded border px-1.5 py-0.5 font-semibold ${tfBadgeColor(a)}`}>
-                      {tfLabel(a)}
+                    <span className={`rounded border px-1.5 py-0.5 font-semibold ${badgeColor(unifiedBias)}`}>
+                      {unifiedBias}
                     </span>
                   </div>
                 </div>

@@ -205,12 +205,12 @@ export class AppDatabase {
     const rows = symbol
       ? (this.db
           .prepare(
-            `SELECT * FROM signals WHERE symbol = ? AND status IN ('WATCHING', 'ANALYZING', 'CONFIRMED', 'LIVE') ORDER BY created_at DESC`
+            `SELECT * FROM signals WHERE symbol = ? AND status IN ('WATCHING', 'ANALYZING', 'CONFIRMED', 'LIVE', 'TP1 HIT', 'TP2 HIT') ORDER BY created_at DESC`
           )
           .all(symbol) as Record<string, unknown>[])
       : (this.db
           .prepare(
-            `SELECT * FROM signals WHERE status IN ('WATCHING', 'ANALYZING', 'CONFIRMED', 'LIVE') ORDER BY created_at DESC`
+            `SELECT * FROM signals WHERE status IN ('WATCHING', 'ANALYZING', 'CONFIRMED', 'LIVE', 'TP1 HIT', 'TP2 HIT') ORDER BY created_at DESC`
           )
           .all() as Record<string, unknown>[]);
     return rows.map((r) => this.mapSignalRow(r));
