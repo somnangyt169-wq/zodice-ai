@@ -685,7 +685,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 text-slate-500" />
                   <span>
                     Opened: {formatDateTimeFull(latestSignal.createdAt)} · Valid until {formatExpiry(latestSignal.expiresAt)}
-                    {isPendingLimit ? ' · cancelled if price reaches Full TP3 before the entry fills.' : ''}
+                    {isPendingLimit ? ' · cancelled if price reaches TP2 or TP3 before the entry fills.' : ''}
                   </span>
                 </div>
                 <div>
@@ -738,7 +738,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   </div>
                 ) : (
                   <div className="text-[11px] text-slate-500">
-                    Monitoring live ticks until Full TP3 or expiry (SL disabled after TP1). Pending entries close if Full TP3 hits before entry.
+                    Monitoring live ticks until Full TP3 or expiry (SL disabled after TP1). Pending entries close if TP2 or TP3 hits before entry.
                   </div>
                 )}
               </div>
@@ -795,7 +795,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                   <div className="rounded-lg border border-borderSubtle bg-terminal/70 p-2.5">
                     <div className="text-[10px] text-gold font-bold">TRADE MANAGEMENT</div>
                     <div className="mt-1 text-slate-300">
-                      Holds on card until Full TP3 or expiry · SL disabled after TP1 · Closes if Full TP3 hits before entry
+                      Holds on card until Full TP3 or expiry · SL disabled after TP1 · Closes if TP2 or TP3 hits before entry
                     </div>
                   </div>
                   <div className="rounded-lg border border-bear/30 bg-bear/5 p-2.5">

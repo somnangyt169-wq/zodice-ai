@@ -725,6 +725,7 @@ export class PlatformOrchestrator extends EventEmitter {
     };
     this.zodiceSummary = evaluation.summary;
 
+    const MIN_SMC_DISPATCH_SCORE = 75;
     const isKillZoneActive = Boolean(evaluation.summary.smcIctReport?.ictModule?.killZone?.isActive);
     const isSilverBulletActive = Boolean(
       evaluation.summary.smcIctReport?.ictModule?.setups?.some(
@@ -735,49 +736,23 @@ export class PlatformOrchestrator extends EventEmitter {
     const dedupWindowMs = isHighFreqWindow ? 5 * 60 * 1000 : 60 * 60 * 1000;
     const dedupEntryDist = isHighFreqWindow ? 0.75 : 2.0;
 
-    // Lock active BUY/SELL signal on the main card until Expiry, Full TP3 (TP3 HIT), SL, or Full-TP3-before-Entry cancellation.
-    // During active Kill Zones or Silver Bullet windows (Cambodia GMT+7), continue capturing & alerting additional distinct setups in history without hiding the active card.
+    // Strict State Locking: while an active trade plan is open, holding, or pending
+    // (CONFIRMED, LIVE, TP1 HIT, TP2 HIT before expiry), suppress creation and dispatch of ANY new signals.
     if (existingActive) {
       this.latestSignal = existingActive;
       this.ensureAlertForSignal(existingActive);
       if (existingActive.symbol === 'XAUUSD' && existingActive.status === 'CONFIRMED') {
         void this.cloudflareWebhook.pushConfirmedSignal(existingActive);
       }
-
-      if (isHighFreqWindow) {
-        const kzCandidate = evaluation.signal;
-        const isKzBuyOrSell = kzCandidate.decision === 'BUY' || kzCandidate.decision === 'SELL';
-        const isKzDup = allXauSignals.some(
-          (s) =>
-            s.decision === kzCandidate.decision &&
-            nowMs - s.createdAt < dedupWindowMs &&
-            Math.abs(s.entryPrice - kzCandidate.entryPrice) <= dedupEntryDist
-        );
-        if (isKzBuyOrSell && !isKzDup && kzCandidate.id !== existingActive.id) {
-          this.db.saveSignal(kzCandidate);
-          const tag = isSilverBulletActive ? 'SB' : 'KZ';
-          void this.alertService.trigger(
-            kzCandidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
-            kzCandidate.status === 'CONFIRMED' ? 'SUCCESS' : 'INFO',
-            `ZODICE ${tag} ${kzCandidate.decision}: XAUUSD`,
-            kzCandidate.explanation || `Entry ${kzCandidate.entryPrice} · SL ${kzCandidate.stopLoss} · TP1 ${kzCandidate.tp1}`,
-            { signalId: kzCandidate.id, decision: kzCandidate.decision, status: kzCandidate.status, entryPrice: kzCandidate.entryPrice, killZone: isKillZoneActive, silverBullet: isSilverBulletActive },
-            120_000,
-            `signal:${kzCandidate.id}:${kzCandidate.status}`,
-            `alt_sig_${kzCandidate.id}`
-          );
-          if (kzCandidate.status === 'CONFIRMED') {
-            void this.cloudflareWebhook.pushConfirmedSignal(kzCandidate);
-          }
-          this.emit('signal_update', kzCandidate);
-        }
-      }
     } else {
       const candidate = evaluation.signal;
+      const candidateScore =
+        candidate.confidenceScore ?? evaluation.summary.confidenceBreakdown?.total ?? 0;
+      const meetsMinScore = candidateScore >= MIN_SMC_DISPATCH_SCORE;
 
       const isBuyOrSell = candidate.decision === 'BUY' || candidate.decision === 'SELL';
       const isConfirmedXau =
-        candidate.symbol === 'XAUUSD' && candidate.status === 'CONFIRMED' && isBuyOrSell;
+        candidate.symbol === 'XAUUSD' && candidate.status === 'CONFIRMED' && isBuyOrSell && meetsMinScore;
 
       const isDuplicateRecent = allXauSignals.some(
         (s) =>
@@ -786,7 +761,10 @@ export class PlatformOrchestrator extends EventEmitter {
           Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist
       );
 
-      if (isDuplicateRecent) {
+      if (!isBuyOrSell || !meetsMinScore) {
+        this.filteredWaitCount += 1;
+        this.latestSignal = candidate;
+      } else if (isDuplicateRecent) {
         this.latestSignal = candidate;
         const matched = allXauSignals.find(
           (s) =>
@@ -804,15 +782,15 @@ export class PlatformOrchestrator extends EventEmitter {
           'SUCCESS',
           `ZODICE ${candidate.decision} Signal: XAUUSD`,
           candidate.explanation || `Entry ${candidate.entryPrice} · SL ${candidate.stopLoss} · TP1 ${candidate.tp1}`,
-          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice },
+          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice, confidenceScore: candidateScore },
           600_000,
           `signal:${candidate.id}:${candidate.status}`,
           `alt_sig_${candidate.id}`
         );
         this.emit('signal_update', candidate);
         void this.cloudflareWebhook.pushConfirmedSignal(candidate);
-      } else if (isBuyOrSell) {
-        // Ensure any non-CONFIRMED BUY/SELL signal rendered on screen is persisted in DB and alerted immediately
+      } else {
+        // Non-CONFIRMED BUY/SELL meeting >= 75 score with no active trade plan
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         void this.alertService.trigger(
@@ -820,15 +798,12 @@ export class PlatformOrchestrator extends EventEmitter {
           'INFO',
           `ZODICE ${candidate.decision} (${candidate.status}): XAUUSD`,
           candidate.explanation || `Entry ${candidate.entryPrice} · SL ${candidate.stopLoss} · TP1 ${candidate.tp1}`,
-          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice },
+          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice, confidenceScore: candidateScore },
           600_000,
           `signal:${candidate.id}:${candidate.status}`,
           `alt_sig_${candidate.id}`
         );
         this.emit('signal_update', candidate);
-      } else {
-        this.filteredWaitCount += 1;
-        this.latestSignal = candidate;
       }
     }
 

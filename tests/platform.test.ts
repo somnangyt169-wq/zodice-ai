@@ -310,20 +310,77 @@ describe('ZODICE — Smart XAUUSD Trading Intelligence Suite', () => {
     );
     expect(tp1OnlyUpdates.length).toBe(0);
 
-    const tp3Updates = zodice.updateActiveSignals(
+    const tp2Updates = zodice.updateActiveSignals(
       {
         symbol: 'XAUUSD',
-        bid: 2676.0,
-        ask: 2676.2,
+        bid: 2666.0,
+        ask: 2666.2,
         spread: 0.2,
         spreadPoints: 20,
-        last: 2676.0,
+        last: 2666.0,
         time: now + 2000,
         source: 'TRADINGVIEW',
       },
       now + 2000
     );
-    expect(tp3Updates[0].status).toBe('CANCELLED');
+    expect(tp2Updates[0].status).toBe('CANCELLED');
+    expect(tp2Updates[0].invalidationReason).toContain('TP2');
+
+    // 4. Filled trade hitting TP1 stays logged as TP1 HIT even if price later reverses to SL
+    db.saveSignal({
+      id: 'zod_tp1_then_sl',
+      symbol: 'XAUUSD',
+      decision: 'BUY',
+      status: 'LIVE',
+      livePrice: 2645,
+      createdAt: now,
+      updatedAt: now,
+      expiresAt: now + 3600000,
+      entryType: 'LIMIT',
+      entryZoneLow: 2644,
+      entryZoneHigh: 2646,
+      entryPrice: 2645,
+      stopLoss: 2640,
+      tp1: 2655,
+      tp2: 2665,
+      tp3: 2675,
+      riskUnits: 5,
+      reward1Units: 10,
+      reward2Units: 20,
+      reward3Units: 30,
+      rr1: 2,
+      rr2: 4,
+      rr3: 6,
+      invalidationLevel: 2640,
+      invalidationReason: null,
+      confidenceScore: 82,
+      evidenceScore: 82,
+      missingConfirmations: [],
+      conflictingFactors: [],
+      dataQuality: 'LIVE',
+      riskWarnings: [],
+      h1Summary: 'Bullish',
+      m30Summary: 'Bullish',
+      m15Summary: 'Bullish',
+      m5Summary: 'Bullish',
+      newsConditions: 'Clear',
+      macroBias: 'NEUTRAL',
+      spreadAtCreation: 0.2,
+      spreadValid: true,
+      explanation: 'Test TP1 retention',
+    });
+    const hitTp1 = zodice.updateActiveSignals(
+      { symbol: 'XAUUSD', bid: 2656.0, ask: 2656.2, spread: 0.2, spreadPoints: 20, last: 2656.0, time: now + 3000, source: 'TRADINGVIEW' },
+      now + 3000
+    );
+    expect(hitTp1.find((s) => s.id === 'zod_tp1_then_sl')?.status).toBe('TP1 HIT');
+
+    const reversedToSl = zodice.updateActiveSignals(
+      { symbol: 'XAUUSD', bid: 2638.0, ask: 2638.2, spread: 0.2, spreadPoints: 20, last: 2638.0, time: now + 4000, source: 'TRADINGVIEW' },
+      now + 4000
+    );
+    expect(reversedToSl.find((s) => s.id === 'zod_tp1_then_sl')).toBeUndefined();
+    expect(db.getSignals(20, 'XAUUSD').find((s) => s.id === 'zod_tp1_then_sl')?.status).toBe('TP1 HIT');
   });
 
   it('BacktestEngine & PerformanceEngine execute genuine historical XAUUSD validation', () => {

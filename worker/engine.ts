@@ -1291,7 +1291,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.zodiceSummary = evaluation.summary;
     this.lastSuccessfulAnalysisAt = Date.now();
 
-    // Enforce 1-hour expiry, LIMIT fill, cancel-if-Full-TP3-before-fill, and Full TP3 tracking across ALL active signals
+    // Enforce 1-hour expiry, LIMIT fill, close-if-TP2-or-TP3-before-fill, and TP1-win/Full-TP3 tracking across ALL active signals
     const updatedSignals: SignalRecord[] = [];
     let anyChanged = false;
     for (const sig of this.signals) {
@@ -1306,8 +1306,6 @@ export class ZodiceEngine extends DurableObject<Env> {
       const isBuy = sig.decision === 'BUY';
       const oneHourLimit = sig.createdAt + 3600_000;
       const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
-      const fullTp = sig.tp3 > 0 ? sig.tp3 : sig.tp2 > 0 ? sig.tp2 : sig.tp1;
-      const fullTpLabel = sig.tp3 > 0 ? 'Full TP3' : sig.tp2 > 0 ? 'TP2' : 'TP1';
       let nextSig: SignalRecord | null = null;
 
       if ((sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING') && nowMs >= effectiveExpiry) {
@@ -1320,8 +1318,18 @@ export class ZodiceEngine extends DurableObject<Env> {
       } else if (this.tick && (sig.status === 'CONFIRMED' || sig.status === 'LIVE' || sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT')) {
         const price = isBuy ? this.tick.bid : this.tick.ask;
         if (sig.status === 'CONFIRMED') {
-          if (fullTp > 0 && ((isBuy && price >= fullTp) || (!isBuy && price <= fullTp))) {
-            nextSig = { ...sig, status: 'CANCELLED', updatedAt: nowMs, invalidationReason: `${fullTpLabel} reached before pending entry filled; plan closed.` };
+          const hitTp3BeforeFill =
+            sig.tp3 > 0 && ((isBuy && price >= sig.tp3) || (!isBuy && price <= sig.tp3));
+          const hitTp2BeforeFill =
+            sig.tp2 > 0 && ((isBuy && price >= sig.tp2) || (!isBuy && price <= sig.tp2));
+          const hitOnlyTp1BeforeFill =
+            sig.tp2 <= 0 &&
+            sig.tp3 <= 0 &&
+            sig.tp1 > 0 &&
+            ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1));
+          if (hitTp3BeforeFill || hitTp2BeforeFill || hitOnlyTp1BeforeFill) {
+            const hitLabel = hitTp3BeforeFill ? 'TP3' : hitTp2BeforeFill ? 'TP2' : 'TP1';
+            nextSig = { ...sig, status: 'CANCELLED', updatedAt: nowMs, invalidationReason: `${hitLabel} reached before pending entry filled; plan closed.` };
           } else if (price >= sig.entryZoneLow && price <= sig.entryZoneHigh) {
             nextSig = { ...sig, status: 'LIVE', updatedAt: nowMs };
           }
@@ -1374,6 +1382,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.latestSignal = activeTradePlan;
     }
 
+    const MIN_SMC_DISPATCH_SCORE = 75;
     const isKillZoneActive = Boolean(evaluation.summary.smcIctReport?.ictModule?.killZone?.isActive);
     const isSilverBulletActive = Boolean(
       evaluation.summary.smcIctReport?.ictModule?.setups?.some(
@@ -1385,10 +1394,18 @@ export class ZodiceEngine extends DurableObject<Env> {
     const dedupEntryDist = isHighFreqWindow ? 0.75 : 2.0;
 
     const candidate = evaluation.signal;
+    const candidateScore =
+      candidate.confidenceScore ?? evaluation.summary.confidenceBreakdown?.total ?? 0;
+    const meetsMinScore = candidateScore >= MIN_SMC_DISPATCH_SCORE;
     const isBuyOrSell = candidate.decision === 'BUY' || candidate.decision === 'SELL';
     const isConfirmedXau =
-      candidate.symbol === 'XAUUSD' && candidate.status === 'CONFIRMED' && isBuyOrSell;
-    if (isBuyOrSell) {
+      candidate.symbol === 'XAUUSD' && candidate.status === 'CONFIRMED' && isBuyOrSell && meetsMinScore;
+
+    // Strict State Locking: while an active trade plan is open, holding, or pending
+    // (CONFIRMED, LIVE, TP1 HIT, TP2 HIT before expiry), suppress creation and dispatch of ANY new signals.
+    if (hasActiveTradePlan && activeTradePlan) {
+      this.latestSignal = activeTradePlan;
+    } else if (isBuyOrSell && meetsMinScore) {
       const isDuplicateRecent = this.signals.some(
         (s) =>
           s.decision === candidate.decision &&
@@ -1397,7 +1414,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       );
       const shouldDispatch = bypassGating
         ? !isDuplicateRecent
-        : (isConfirmedXau && !hasActiveTradePlan && !isDuplicateRecent);
+        : (isConfirmedXau && !isDuplicateRecent);
       if (shouldDispatch) {
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
@@ -1416,6 +1433,7 @@ export class ZodiceEngine extends DurableObject<Env> {
             signalId: candidate.id,
             decision: candidate.decision,
             status: candidate.status,
+            confidenceScore: candidateScore,
             bypassValidationGating: bypassGating,
           },
         };
@@ -1425,7 +1443,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.ctx.waitUntil(this.emitAlertWebhook(alert));
         this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
-      } else if (!hasActiveTradePlan && !isDuplicateRecent) {
+      } else if (!isDuplicateRecent) {
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
@@ -1443,38 +1461,7 @@ export class ZodiceEngine extends DurableObject<Env> {
             decision: candidate.decision,
             status: candidate.status,
             entryPrice: candidate.entryPrice,
-          },
-        };
-        this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
-        this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
-        this.ctx.waitUntil(this.d1.saveAlert(alert));
-        this.ctx.waitUntil(this.emitAlertWebhook(alert));
-        this.broadcast('alert', alert);
-        this.broadcast('signal_update', candidate);
-      } else if (hasActiveTradePlan && isHighFreqWindow && !isDuplicateRecent) {
-        // Active Kill Zone / Silver Bullet (Cambodia GMT+7): save & alert distinct new setups in history while keeping activeTradePlan pinned on screen
-        this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
-        this.ctx.waitUntil(this.d1.saveSignal(candidate));
-        if (candidate.status === 'CONFIRMED') {
-          this.ctx.waitUntil(this.forwardConfirmedSignalIfExternal(candidate));
-        }
-        const tag = isSilverBulletActive ? 'SB' : 'KZ';
-        const alert: AlertRecord = {
-          id: `alt_sig_${candidate.id}`,
-          type: candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
-          severity: candidate.status === 'CONFIRMED' ? 'SUCCESS' : 'INFO',
-          title: `ZODICE ${tag} ${candidate.decision}: ${candidate.symbol}`,
-          message: candidate.explanation || `Entry ${candidate.entryPrice} | SL ${candidate.stopLoss} | TP1 ${candidate.tp1}`,
-          timestamp: nowMs,
-          read: false,
-          telegramSent: false,
-          metadata: {
-            signalId: candidate.id,
-            decision: candidate.decision,
-            status: candidate.status,
-            entryPrice: candidate.entryPrice,
-            killZone: isKillZoneActive,
-            silverBullet: isSilverBulletActive,
+            confidenceScore: candidateScore,
           },
         };
         this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
@@ -1487,11 +1474,9 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.latestSignal = activeTradePlan;
       }
     } else {
-      // Strictly keep WAIT states out of D1 & Signal History Ledger
+      // Strictly keep WAIT / sub-75 score states out of D1 & Signal History Ledger
       this.filteredWaitCount += 1;
-      if (!hasActiveTradePlan) {
-        this.latestSignal = candidate;
-      }
+      this.latestSignal = candidate;
     }
 
     const overview = this.buildOverview(sessions, newsRiskFull, upcomingUsd);

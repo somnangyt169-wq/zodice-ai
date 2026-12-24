@@ -974,6 +974,7 @@ export class ZodiceIntelligenceEngine {
       riskWarnings.push('MEDIUM USD news within 30m — 10-point confidence penalty applied.');
     }
 
+    const STRICT_MIN_SMC_SCORE = 75;
     const freqMode = preferences.signalFrequencyMode ?? 'ACTIVE_SCANNING';
     const profile =
       freqMode === 'CONSERVATIVE'
@@ -981,24 +982,16 @@ export class ZodiceIntelligenceEngine {
         : freqMode === 'ACTIVE_SCANNING'
           ? 'HIGH_ACTIVITY'
           : preferences.activityProfile ?? 'HIGH_ACTIVITY';
-    const kzThresholdBoost = isHighFreqWindow ? 10 : 0;
-    const baseThreshold = Math.max(
-      40,
-      (freqMode === 'CONSERVATIVE'
-        ? 75
-        : freqMode === 'BALANCED'
-          ? 60
-          : 50) - kzThresholdBoost
-    );
-    const newsAdjustedThreshold = newsRisk === 'HIGH' ? Math.max(baseThreshold, 65) : baseThreshold;
+    const baseThreshold = STRICT_MIN_SMC_SCORE;
+    const newsAdjustedThreshold = newsRisk === 'HIGH' ? Math.max(baseThreshold, STRICT_MIN_SMC_SCORE) : baseThreshold;
     const healthBoost = freqMode === 'CONSERVATIVE' && !isHighFreqWindow && dirHealth.restricted ? 5 : 0;
     const adaptiveReq = freqMode === 'CONSERVATIVE' && !isHighFreqWindow ? (adaptive.requiredConfidence ?? 0) : 0;
-    const minScoreThreshold = Math.max(baseThreshold, newsAdjustedThreshold, adaptiveReq) + healthBoost;
+    const minScoreThreshold = Math.max(STRICT_MIN_SMC_SCORE, baseThreshold, newsAdjustedThreshold, adaptiveReq) + healthBoost;
 
-    // Enforce minimum score threshold (Below threshold = WAIT / NO TRADE)
+    // Enforce strict minimum 5-TF SMC Intelligence Score >= 75 (below threshold = NO TRADE)
     if (confidenceBreakdown.total < minScoreThreshold) {
       rejectionReasons.push(
-        `Intelligence Score (${confidenceBreakdown.total}/100 — ${qualityGrade}) below minimum ${minScoreThreshold} threshold.`
+        `5-TF SMC Intelligence Score (${confidenceBreakdown.total}/100 — ${qualityGrade}) below strict minimum ${minScoreThreshold} threshold.`
       );
       return this.buildWaitResult({
         input,
@@ -1010,11 +1003,11 @@ export class ZodiceIntelligenceEngine {
         conflictReport,
         riskManagement: riskReport,
         falseSignalReport,
-        missingConfirmations: [`Higher Supreme Intelligence score (>= ${minScoreThreshold}/100)`],
+        missingConfirmations: [`5-TF SMC Intelligence Score >= ${minScoreThreshold}/100`],
         conflictingFactors,
         riskWarnings,
         rejectionReasons,
-        explanation: `NO TRADE: Intelligence Score ${confidenceBreakdown.total}/100 (${qualityGrade}).`,
+        explanation: `NO TRADE: 5-TF SMC Intelligence Score ${confidenceBreakdown.total}/100 (${qualityGrade}) — requires >= ${minScoreThreshold}.`,
         now,
       });
     }
@@ -1350,8 +1343,6 @@ export class ZodiceIntelligenceEngine {
       const price = isBuy ? tick.bid : tick.ask;
       const oneHourLimit = sig.createdAt + ZodiceIntelligenceEngine.MAX_SIGNAL_LIFETIME_MS;
       const effectiveExpiry = sig.expiresAt > 0 ? Math.min(sig.expiresAt, oneHourLimit) : oneHourLimit;
-      const fullTp = sig.tp3 > 0 ? sig.tp3 : sig.tp2 > 0 ? sig.tp2 : sig.tp1;
-      const fullTpLabel = sig.tp3 > 0 ? 'Full TP3' : sig.tp2 > 0 ? 'TP2' : 'TP1';
 
       if (
         (sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING') &&
@@ -1364,9 +1355,19 @@ export class ZodiceIntelligenceEngine {
       }
 
       if (sig.status === 'CONFIRMED') {
-        // Cancel pending entry ONLY if price reaches Full TP3 before coming to Entry
-        if (fullTp > 0 && ((isBuy && price >= fullTp) || (!isBuy && price <= fullTp))) {
-          const reason = `${fullTpLabel} reached before pending entry filled; plan closed.`;
+        // Early Target Execution: close immediately if price reaches TP2 or TP3 before entry fills
+        const hitTp3BeforeFill =
+          sig.tp3 > 0 && ((isBuy && price >= sig.tp3) || (!isBuy && price <= sig.tp3));
+        const hitTp2BeforeFill =
+          sig.tp2 > 0 && ((isBuy && price >= sig.tp2) || (!isBuy && price <= sig.tp2));
+        const hitOnlyTp1BeforeFill =
+          sig.tp2 <= 0 &&
+          sig.tp3 <= 0 &&
+          sig.tp1 > 0 &&
+          ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1));
+        if (hitTp3BeforeFill || hitTp2BeforeFill || hitOnlyTp1BeforeFill) {
+          const hitLabel = hitTp3BeforeFill ? 'TP3' : hitTp2BeforeFill ? 'TP2' : 'TP1';
+          const reason = `${hitLabel} reached before pending entry filled; plan closed.`;
           this.db.updateSignalStatus(sig.id, 'CANCELLED', reason);
           updated.push({ ...sig, status: 'CANCELLED', updatedAt: now, invalidationReason: reason });
           continue;

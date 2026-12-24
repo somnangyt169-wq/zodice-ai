@@ -335,7 +335,7 @@ export const SignalsWorkspace: React.FC<Props> = ({
             latestSignal.entryType === 'LIMIT' &&
             latestSignal.status === 'CONFIRMED' && (
               <div className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-100">
-                No entry yet — {latestSignal.decision.toLowerCase()} limit between ${latestSignal.entryZoneLow.toFixed(2)} and ${latestSignal.entryZoneHigh.toFixed(2)}, when price {latestSignal.decision === 'SELL' ? 'rises' : 'drops'} to it. Closes if Full TP3 hits before entry or at expiry.
+                No entry yet — {latestSignal.decision.toLowerCase()} limit between ${latestSignal.entryZoneLow.toFixed(2)} and ${latestSignal.entryZoneHigh.toFixed(2)}, when price {latestSignal.decision === 'SELL' ? 'rises' : 'drops'} to it. Closes if TP2 or TP3 hits before entry or at expiry.
               </div>
             )}
 
