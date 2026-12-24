@@ -54,23 +54,39 @@ export class PredictiveScenarioEngine {
                 ? 'BEARISH'
                 : 'NEUTRAL';
 
-    // Calibrate mutually exclusive probabilities summing to 100%
+    // Calibrate mutually exclusive probabilities dynamically from ADX, RSI stretch, and conflict state (always sums to 100%)
+    const m15Adx = input.indicators.M15?.adx?.adx ?? 18;
+    const m15Rsi = input.indicators.M15?.rsi14 ?? 50;
+    const rsiStretched =
+      (dominant === 'BULLISH' && m15Rsi >= 68) ||
+      (dominant === 'BEARISH' && m15Rsi <= 32);
+    const adxBoost = m15Adx >= 28 ? 6 : m15Adx >= 22 ? 3 : m15Adx < 16 ? -4 : 0;
+
     let primaryPct = 40;
     let altPct = 35;
     let invPct = 25;
 
     if (decision === 'BUY' || decision === 'SELL') {
-      primaryPct = conflict.hasConflict ? 48 : 58;
-      altPct = 24;
-      invPct = 100 - primaryPct - altPct;
+      primaryPct = conflict.hasConflict ? 48 : 56 + adxBoost;
+      altPct = rsiStretched ? 28 : 24;
     } else if (regime === 'RANGING' || regime === 'CONSOLIDATION') {
       primaryPct = 42;
       altPct = 36;
-      invPct = 22;
     } else if (conflict.hasConflict) {
-      primaryPct = 44;
-      altPct = 34;
-      invPct = 22;
+      primaryPct = 42;
+      altPct = 35;
+    } else {
+      primaryPct = 44 + adxBoost - (rsiStretched ? 4 : 0);
+      altPct = rsiStretched ? 38 : 32;
+    }
+
+    primaryPct = Math.max(30, Math.min(68, Math.round(primaryPct)));
+    altPct = Math.max(18, Math.min(48, Math.round(altPct)));
+    invPct = 100 - primaryPct - altPct;
+    if (invPct < 12) {
+      const deficit = 12 - invPct;
+      primaryPct = Math.max(30, primaryPct - deficit);
+      invPct = 100 - primaryPct - altPct;
     }
 
     const invPrice =

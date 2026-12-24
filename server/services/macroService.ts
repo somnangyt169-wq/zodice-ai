@@ -33,7 +33,7 @@ export class MacroService {
     const now = Date.now();
     const targets = [
       { key: 'DXY', label: 'US Dollar Index (DXY)', tv: 'TVC:DXY', url: 'https://scanner.tradingview.com/cfd/scan' },
-      { key: 'US10Y', label: 'US 10Y Treasury Yield', tv: 'TVC:US10Y', url: 'https://scanner.tradingview.com/cfd/scan' },
+      { key: 'US10Y', label: 'US 10Y Treasury Yield', tv: 'TVC:US10Y', url: 'https://scanner.tradingview.com/global/scan' },
       { key: 'SPX', label: 'S&P 500 Index', tv: 'SP:SPX', url: 'https://scanner.tradingview.com/america/scan' },
       { key: 'SILVER', label: 'Silver Spot (XAGUSD)', tv: 'OANDA:XAGUSD', url: 'https://scanner.tradingview.com/cfd/scan' },
     ];

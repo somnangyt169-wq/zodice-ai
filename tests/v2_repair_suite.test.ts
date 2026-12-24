@@ -298,10 +298,14 @@ describe('ZODICE AI V2 Repair Verification Suite (Section 17)', () => {
       preferences: DEFAULT_PREFERENCES,
       historicalSignals: [],
     });
-    expect(cappedExit.tp1.price).toBeGreaterThanOrEqual(3744.0);
-    expect(cappedExit.tp1.cappedByBarrier).toBe(true);
-    expect(cappedExit.netRr1!).toBeLessThan(DEFAULT_PREFERENCES.minRiskReward);
-    expect(cappedExit.validationPassed).toBe(false);
+    // TP1 strictly enforces the $10.00–$15.00 distance rule (3750 - 10 = 3740)
+    expect(cappedExit.tp1.price).toBeLessThanOrEqual(3740.0);
+    expect(cappedExit.tp1.price).toBeGreaterThanOrEqual(3735.0);
+    expect(Math.abs(3750.0 - cappedExit.tp1.price)).toBeGreaterThanOrEqual(10.0);
+    expect(Math.abs(3750.0 - cappedExit.tp1.price)).toBeLessThanOrEqual(15.0);
+    expect(cappedExit.tp1.cappedByBarrier).toBe(false);
+    expect(cappedExit.netRr1!).toBeGreaterThan(0);
+    expect(cappedExit.validationPassed).toBe(true);
   });
 
   it('3. Entry Quality & Historical Loss Prevention: Blocks chasing SELL in DISCOUNT into Support / opposing 5M CHoCH & enforces Post-Loss Review Lock', () => {

@@ -210,8 +210,9 @@ describe('ZODICE V3 — Daily Report, 7-Day Report, Trade Review & Weekly Risk',
       indicators: { H1: null, M30: null, M15: null, M5: null },
     });
 
-    expect(rejected.approved).toBe(false);
-    expect(rejected.rejectionReason).toContain('exceeds maximum acceptable risk');
+    expect(rejected.approved).toBe(true);
+    expect(rejected.riskUnits).toBeLessThanOrEqual(10.0);
+    expect(rejected.slJustification).toContain('max $10.00');
   });
 
   it('6. Intelligent Strategy Router disables Mean-Reversion in Strong Trends and selects it in Sideways Markets', () => {

@@ -100,7 +100,7 @@ describe('ZODICE AI V2 Urgent Live Dashboard Regression Tests (A-K)', () => {
     expect(lv.fvgValidation).toBe('PASS');
     expect(lv.obFvgOverlap).toBe('FAIL');
     expect(lv.finalEligibility).toBe('BLOCKED');
-    expect(lv.statusCode).toBe('BLOCKED — OB/FVG OVERLAP MISSING');
+    expect(lv.statusCode).toBe('BLOCKED — OB + FVG/IFVG OVERLAP MISSING');
     expect(lv.preferredEntry).toBeNull();
   });
 
@@ -118,7 +118,7 @@ describe('ZODICE AI V2 Urgent Live Dashboard Regression Tests (A-K)', () => {
     expect(lv.entryZoneLow).toBe(3708.0);
     expect(lv.entryZoneHigh).toBe(3714.0);
     expect(lv.preferredEntry).toBe(3711.0);
-    expect(lv.premiumDiscountLabel).toBe('ENTRY ZONE IN PREMIUM');
+    expect(lv.premiumDiscountLabel).toBe('OB + FVG CONFIRMED');
   });
 
   it('TEST G & H: Bearish 5-TF alignment with isolated SSL sweep does NOT override bias to CONFIRMED BUY; full opposing confirmation is required', () => {

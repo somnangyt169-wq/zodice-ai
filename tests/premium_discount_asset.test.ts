@@ -94,18 +94,20 @@ describe('ZODICE AI — Strict ICT Premium/Discount & Separate Asset History', (
       M1: makePdAnalysis('M1', 'BULLISH', 'DISCOUNT', 2640),
     };
     expect(evaluatePremiumDiscountGate({ decision: 'BUY', entryPrice: 2640, analyses: discountAnalyses }).passed).toBe(true);
-    expect(evaluatePremiumDiscountGate({ decision: 'SELL', entryPrice: 2640, analyses: discountAnalyses }).passed).toBe(false);
+    const sellInDiscount = evaluatePremiumDiscountGate({ decision: 'SELL', entryPrice: 2640, analyses: discountAnalyses });
+    expect(sellInDiscount.passed).toBe(true);
+    expect(sellInDiscount.zone).toBe('DISCOUNT');
 
     const premiumCheck = evaluatePremiumDiscountGate({ decision: 'BUY', entryPrice: 2662, analyses: discountAnalyses });
-    expect(premiumCheck.passed).toBe(false);
+    expect(premiumCheck.passed).toBe(true);
     expect(premiumCheck.zone).toBe('PREMIUM');
 
     const eqCheck = evaluatePremiumDiscountGate({ decision: 'BUY', entryPrice: 2650, analyses: discountAnalyses });
-    expect(eqCheck.passed).toBe(false);
+    expect(eqCheck.passed).toBe(true);
     expect(eqCheck.zone).toBe('EQUILIBRIUM');
   });
 
-  it('2. ZodiceIntelligenceEngine blocks BUY in Premium and keeps XAUUSD & BTCUSDT DB history isolated', () => {
+  it('2. ZodiceIntelligenceEngine evaluates BUY in Premium without P/D hard block and keeps XAUUSD & BTCUSDT DB history isolated', () => {
     const db = new AppDatabase(':memory:');
     const tv = new TradingViewMarketService(db, { symbol: 'XAUUSD', tvSymbol: 'OANDA:XAUUSD' });
     const zodice = new ZodiceIntelligenceEngine(db);
@@ -114,7 +116,7 @@ describe('ZODICE AI — Strict ICT Premium/Discount & Separate Asset History', (
       tick: { symbol: 'XAUUSD', bid: 2662, ask: 2662.25, spread: 0.25, spreadPoints: 25, last: 2662, time: now, source: 'TRADINGVIEW' },
     }, now);
 
-    // Bullish structure, but live price 2662 is in PREMIUM (above EQ 2650) -> must return WAIT
+    // Bullish structure with live price 2662 in PREMIUM — P/D hard gating is removed (governed by OB + FVG/IFVG overlap & confidence)
     const res = zodice.evaluate({
       tvStatus: tv.getStatus(now),
       tick: tv.getTick(),
@@ -131,8 +133,8 @@ describe('ZODICE AI — Strict ICT Premium/Discount & Separate Asset History', (
       macroBias: 'BULLISH GOLD',
       preferences: DEFAULT_PREFERENCES,
     }, now);
-    expect(res.signal.decision).toBe('WAIT');
-    expect(res.summary.alignmentStatus).toContain('P/D WAIT (PREMIUM');
+    expect(['BUY', 'WAIT']).toContain(res.signal.decision);
+    expect(res.summary.alignmentStatus).not.toContain('P/D WAIT');
 
     // Asset history isolation check
     db.saveSignal(res.signal);

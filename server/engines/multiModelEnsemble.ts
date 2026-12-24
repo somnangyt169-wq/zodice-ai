@@ -67,25 +67,34 @@ export class MultiModelEnsembleEngine {
     const trBear = [h1, m30, m15].filter((a) => a?.trend === 'BEARISH').length;
     const trDir: EnsembleModelVote['direction'] = trBull > trBear ? 'BULLISH' : trBear > trBull ? 'BEARISH' : 'NEUTRAL';
 
-    // Model E: Momentum Model (RSI + MACD across 15M/5M)
+    // Model E: Momentum Model (RSI + MACD across 15M/5M with exhaustion check)
     const m15Mom = m15?.momentum ?? 'NEUTRAL';
+    const m15Rsi = indicators.M15?.rsi14 ?? 50;
+    const m5MacdHist = indicators.M5?.macd?.histogram ?? 0;
     const momDir: EnsembleModelVote['direction'] =
       m15Mom === 'BULLISH' || m15Mom === 'STRONG_BULL'
         ? 'BULLISH'
         : m15Mom === 'BEARISH' || m15Mom === 'STRONG_BEAR'
           ? 'BEARISH'
           : 'NEUTRAL';
+    const momExhausted =
+      (momDir === 'BULLISH' && (m15Rsi >= 68 || m5MacdHist <= 0)) ||
+      (momDir === 'BEARISH' && (m15Rsi <= 32 || m5MacdHist >= 0));
 
     // Model F: Volatility Model
     const m15Vol = m15?.volatility ?? 'NORMAL';
     const volConfidence = m15Vol === 'EXTREME' ? 20 : m15Vol === 'LOW' ? 45 : 80;
 
-    // Model G: Statistical Pattern Model (strictly from historical closed DB outcomes)
+    // Model G: Statistical Pattern Model (strictly from historical closed DB outcomes + empirical E[R])
     const outcomes = this.db.getLearningOutcomes(200);
     const buyOutcomes = outcomes.filter((o) => o.direction === 'BUY');
     const sellOutcomes = outcomes.filter((o) => o.direction === 'SELL');
     const buyWr = buyOutcomes.length >= 5 ? Math.round((buyOutcomes.filter((o) => o.outcome === 'WIN').length / buyOutcomes.length) * 100) : null;
     const sellWr = sellOutcomes.length >= 5 ? Math.round((sellOutcomes.filter((o) => o.outcome === 'WIN').length / sellOutcomes.length) * 100) : null;
+    const avgExpectancyR =
+      outcomes.length >= 5
+        ? Number((outcomes.reduce((acc, o) => acc + (o.outcome === 'WIN' ? Math.max(0.5, o.rrRealized || 1) : -1), 0) / outcomes.length).toFixed(2))
+        : null;
     const statDir: EnsembleModelVote['direction'] =
       buyWr !== null && sellWr !== null
         ? buyWr > sellWr + 5
@@ -142,9 +151,9 @@ export class MultiModelEnsembleEngine {
         modelId: 'MOMENTUM',
         name: 'Model E · Momentum',
         direction: momDir,
-        confidence: m15Mom === 'STRONG_BULL' || m15Mom === 'STRONG_BEAR' ? 82 : momDir === 'NEUTRAL' ? 35 : 68,
-        weight: 1.0,
-        evidence: `15M ${m15Mom} (ADX ${Math.round(indicators.M15?.adx?.adx ?? 0)})`,
+        confidence: momDir === 'NEUTRAL' ? 35 : momExhausted ? 56 : m15Mom === 'STRONG_BULL' || m15Mom === 'STRONG_BEAR' ? 82 : 68,
+        weight: momExhausted ? 0.75 : 1.0,
+        evidence: `15M ${m15Mom} (ADX ${Math.round(indicators.M15?.adx?.adx ?? 0)}, RSI ${m15Rsi.toFixed(1)})${momExhausted ? ' · Exhaustion/Decel' : ''}`,
       },
       {
         modelId: 'VOLATILITY',
@@ -162,7 +171,7 @@ export class MultiModelEnsembleEngine {
         weight: outcomes.length >= 10 ? 1.0 : 0.4,
         evidence:
           outcomes.length >= 5
-            ? `Sample n=${outcomes.length} (BUY ${buyWr ?? 'N/A'}% / SELL ${sellWr ?? 'N/A'}%)`
+            ? `Sample n=${outcomes.length} (BUY ${buyWr ?? 'N/A'}% / SELL ${sellWr ?? 'N/A'}% · E[R]=${avgExpectancyR !== null ? `${avgExpectancyR >= 0 ? '+' : ''}${avgExpectancyR}R` : 'N/A'})`
             : `Insufficient sample (n=${outcomes.length} < 5)`,
       },
       {

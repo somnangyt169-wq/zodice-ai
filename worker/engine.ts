@@ -937,21 +937,37 @@ export class ZodiceEngine extends DurableObject<Env> {
     const tvTask = (async () => {
       const t0 = Date.now();
       try {
-        const res = await this.fetchWithRetry(
-          'https://scanner.tradingview.com/cfd/scan',
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              symbols: { tickers: ['TVC:DXY', 'TVC:US10Y', 'OANDA:XAGUSD'] },
-              columns: ['close', 'open', 'change'],
-            }),
-          },
-          { timeoutMs: 4500, retries: 1 }
-        );
+        const [cfdRes, globalRes] = await Promise.all([
+          this.fetchWithRetry(
+            'https://scanner.tradingview.com/cfd/scan',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                symbols: { tickers: ['TVC:DXY', 'OANDA:XAGUSD'] },
+                columns: ['close', 'open', 'change'],
+              }),
+            },
+            { timeoutMs: 4500, retries: 1 }
+          ),
+          this.fetchWithRetry(
+            'https://scanner.tradingview.com/global/scan',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                symbols: { tickers: ['TVC:US10Y'] },
+                columns: ['close', 'open', 'change'],
+              }),
+            },
+            { timeoutMs: 4500, retries: 1 }
+          ),
+        ]);
+        const cfdJson = cfdRes.ok ? ((await cfdRes.json()) as { data?: Array<{ s?: string; d?: number[] }> }) : { data: [] };
+        const globalJson = globalRes.ok ? ((await globalRes.json()) as { data?: Array<{ s?: string; d?: number[] }> }) : { data: [] };
+        const res = { ok: cfdRes.ok || globalRes.ok, status: cfdRes.status };
         if (res.ok) {
-          const json = (await res.json()) as { data?: Array<{ s?: string; d?: number[] }> };
-          const rows = json.data ?? [];
+          const rows = [...(cfdJson.data ?? []), ...(globalJson.data ?? [])];
           if (rows.length > 0) {
             this.apiRegistry.markSuccess('tv_macro_scanner', Date.now() - t0, 'REALTIME');
             const dxy = rows.find((r) => r.s === 'TVC:DXY')?.d;

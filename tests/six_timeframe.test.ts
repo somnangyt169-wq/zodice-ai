@@ -123,7 +123,7 @@ function makeMockTfAnalysis(
 
 describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/5M/1M)', () => {
   it('1. TradingView interval mapping tracks freshness across active 1H/15M/5M intervals', () => {
-    expect(ALL_TIMEFRAMES).toEqual(['D1', 'H4', 'H1', 'M15', 'M5']);
+    expect(ALL_TIMEFRAMES).toEqual(['H4', 'H1', 'M30', 'M15', 'M5']);
     expect(TV_RESOLUTION_BY_TF.D1).toBe('1D');
     expect(TV_RESOLUTION_BY_TF.H4).toBe('240');
     expect(TV_RESOLUTION_BY_TF.H1).toBe('60');
@@ -220,7 +220,7 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
     }, now);
     expect(evalRes.signal.decision).toBe('WAIT');
     expect(evalRes.summary.syncMatrix?.length).toBe(5);
-    expect(evalRes.summary.syncMatrix?.map((r) => r.timeframe)).toEqual(['D1', 'H4', 'H1', 'M15', 'M5']);
+    expect(evalRes.summary.syncMatrix?.map((r) => r.timeframe)).toEqual(['H4', 'H1', 'M30', 'M15', 'M5']);
     db.close();
   });
 
@@ -296,7 +296,7 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
     }, now);
     expect(alignedRes.signal.decision).toBe('BUY');
     expect(alignedRes.signal.smcIctReport?.passed).toBe(true);
-    expect(alignedRes.signal.supportingTimeframes).toEqual(['D1', 'H4', 'H1', 'M15', 'M5']);
+    expect(alignedRes.signal.supportingTimeframes).toEqual(['H4', 'H1', 'M30', 'M15', 'M5']);
     expect(alignedRes.summary.alignmentScorePct).toBe(100);
     expect(alignedRes.summary.syncMatrix?.length).toBe(5);
 
@@ -322,7 +322,7 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
     const hydrated = db.getSignals(5, 'XAUUSD')[0];
     expect(hydrated.sixTfConfirmation?.H1).toBe('BUY');
     expect(hydrated.sixTfConfirmation?.M5).toBe('BUY');
-    expect(hydrated.supportingTimeframes).toEqual(['D1', 'H4', 'H1', 'M15', 'M5']);
+    expect(hydrated.supportingTimeframes).toEqual(['H4', 'H1', 'M30', 'M15', 'M5']);
 
     // Orchestrator 5-TF candle pipeline for XAUUSD
     const orch = new PlatformOrchestrator(db);
