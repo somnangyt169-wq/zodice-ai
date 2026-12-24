@@ -176,7 +176,7 @@ export function buildNewsSignals(input: BuildNewsSignalsInput): NewsSignalCard[]
     (e) => e.currency === 'USD' && (e.impact === 'HIGH' || e.impact === 'MEDIUM')
   );
 
-  // Select upcoming HIGH events first, then recently released HIGH (within 12h), then upcoming MEDIUM
+  // Select upcoming HIGH events first, then recently released HIGH (within 24h), then upcoming MEDIUM (within 7d)
   const upcomingHigh = usdEvents
     .filter((e) => e.impact === 'HIGH' && e.timestamp >= now - 15 * MIN_MS && e.timestamp <= now + 7 * 24 * HOUR_MS)
     .sort((a, b) => a.timestamp - b.timestamp);
@@ -184,7 +184,7 @@ export function buildNewsSignals(input: BuildNewsSignalsInput): NewsSignalCard[]
     .filter((e) => e.impact === 'HIGH' && e.timestamp < now - 15 * MIN_MS && e.timestamp >= now - 24 * HOUR_MS)
     .sort((a, b) => b.timestamp - a.timestamp);
   const upcomingMed = usdEvents
-    .filter((e) => e.impact === 'MEDIUM' && e.timestamp >= now - 15 * MIN_MS && e.timestamp <= now + 48 * HOUR_MS)
+    .filter((e) => e.impact === 'MEDIUM' && e.timestamp >= now - 15 * MIN_MS && e.timestamp <= now + 7 * 24 * HOUR_MS)
     .sort((a, b) => a.timestamp - b.timestamp);
 
   const selected: EconomicEvent[] = [];
@@ -194,6 +194,23 @@ export function buildNewsSignals(input: BuildNewsSignalsInput): NewsSignalCard[]
     seen.add(ev.id);
     selected.push(ev);
     if (selected.length >= 6) break;
+  }
+
+  // Fallback during quiet/holiday sessions: show most recent real HIGH/MEDIUM USD releases (last 7 days)
+  // so News Radar continues displaying post-release analysis instead of going blank.
+  if (selected.length === 0) {
+    const recentWeek = usdEvents
+      .filter((e) => e.timestamp < now && e.timestamp >= now - 7 * 24 * HOUR_MS)
+      .sort((a, b) => {
+        if (a.impact !== b.impact) return a.impact === 'HIGH' ? -1 : 1;
+        return b.timestamp - a.timestamp;
+      });
+    for (const ev of recentWeek) {
+      if (seen.has(ev.id)) continue;
+      seen.add(ev.id);
+      selected.push(ev);
+      if (selected.length >= 4) break;
+    }
   }
 
   const h1Trend = analyses.H1?.trend ?? 'UNKNOWN';

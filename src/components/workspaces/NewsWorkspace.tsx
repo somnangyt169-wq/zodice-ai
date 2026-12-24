@@ -648,7 +648,11 @@ export const NewsWorkspace: React.FC<Props> = ({
             <strong>Gold (XAUUSD):</strong> {nextHigh.goldInterpretation}
           </div>
         </div>
-      ) : null}
+      ) : (
+        <div className="rounded-xl border border-white/10 bg-panel p-4 text-xs text-slate-300">
+          No upcoming high- or medium-impact USD releases are currently scheduled in the calendar feed. Click <strong>Refresh Calendar</strong> or add a <strong>Manual Entry</strong> to generate a News Signal card.
+        </div>
+      )}
 
       {/* Section A: Economic Calendar with Search & Filters */}
       <div className="rounded-xl border border-borderSubtle bg-panel p-4 space-y-3">
