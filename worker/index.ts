@@ -577,6 +577,12 @@ export default {
           body: body || '{}',
         });
       }
+      if (pathname === '/api/alerts/telegram/status' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/alerts/telegram/status');
+      }
+      if (pathname === '/api/alerts/telegram/test' && request.method === 'POST') {
+        return forwardToEngine(env, '/internal/alerts/telegram/test', { method: 'POST' });
+      }
       if (pathname === '/api/alerts/webhook/status' && request.method === 'GET') {
         return forwardToEngine(env, '/internal/alerts/webhook/status');
       }
@@ -618,7 +624,11 @@ export default {
             .catch(() => null),
           d1.getLogs(50),
         ]);
-        const preferences = enginePrefRes?.preferences ?? (await d1.getPreferences()) ?? WORKER_DEFAULT_PREFERENCES;
+        const rawPrefs = enginePrefRes?.preferences ?? (await d1.getPreferences()) ?? WORKER_DEFAULT_PREFERENCES;
+        const preferences: UserPreferences = {
+          ...rawPrefs,
+          telegramBotToken: rawPrefs.telegramBotToken ? '••••••••' : '',
+        };
         return jsonResponse({
           preferences,
           logs,
@@ -632,9 +642,15 @@ export default {
           .then((r) => (r.ok ? (r.json() as Promise<{ preferences?: UserPreferences }>) : null))
           .catch(() => null);
         const current = enginePrefRes?.preferences ?? (await d1.getPreferences());
+        const incomingToken = typeof body.telegramBotToken === 'string' ? body.telegramBotToken.trim() : '';
+        const nextToken =
+          !incomingToken || incomingToken === '••••••••'
+            ? current.telegramBotToken
+            : incomingToken;
         const updated: UserPreferences = {
           ...current,
           ...body,
+          telegramBotToken: nextToken,
           galaxy: {
             ...WORKER_DEFAULT_PREFERENCES.galaxy!,
             ...(current.galaxy ?? {}),
@@ -646,10 +662,18 @@ export default {
           },
           language: body.language === 'km' ? 'km' : body.language === 'en' ? 'en' : current.language ?? 'en',
         };
-        return forwardToEngine(env, '/internal/settings', {
+        const res = await forwardToEngine(env, '/internal/settings', {
           method: 'PUT',
           body: JSON.stringify(updated),
         });
+        const data = (await res.json()) as { ok?: boolean; preferences?: UserPreferences };
+        if (data?.preferences) {
+          data.preferences = {
+            ...data.preferences,
+            telegramBotToken: data.preferences.telegramBotToken ? '••••••••' : '',
+          };
+        }
+        return jsonResponse(data, res.status);
       }
 
       if (pathname === '/api/risk/acknowledge' && request.method === 'POST') {

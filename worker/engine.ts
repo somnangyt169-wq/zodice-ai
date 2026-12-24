@@ -60,6 +60,13 @@ import {
 } from '../server/services/multiSourceNewsService.js';
 import { MarketDataVerificationService } from '../server/services/marketVerificationService.js';
 import {
+  TelegramSignalDispatcher,
+  formatAlertForTelegram,
+  formatSignalForTelegram,
+  resolveTelegramConfig,
+  sendTelegramMessage,
+} from '../server/services/telegramService.js';
+import {
   isD1QuotaCooldownActive,
   WORKER_DEFAULT_PREFERENCES,
   WorkerD1Database,
@@ -173,6 +180,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastWebhookCallbackAt: number | null = null;
   private readonly pushedSignalWebhookIds = new Set<string>();
   private readonly signalDeduplicator = new SignalDeduplicator(SIGNAL_DEDUP_WINDOW_MS);
+  private readonly telegramDispatcher = new TelegramSignalDispatcher();
   private signalWebhookPushCount = 0;
   private lastSignalWebhookPushAt: number | null = null;
   private lastSignalWebhookId: string | null = null;
@@ -1470,6 +1478,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
         this.ctx.waitUntil(this.d1.saveAlert(alert));
         this.ctx.waitUntil(this.emitAlertWebhook(alert));
+        this.ctx.waitUntil(this.deliverAlertToTelegram(alert, candidate));
         this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
       } else {
@@ -1493,6 +1502,11 @@ export class ZodiceEngine extends DurableObject<Env> {
             decision: candidate.decision,
             status: candidate.status,
             entryPrice: candidate.entryPrice,
+            stopLoss: candidate.stopLoss,
+            tp1: candidate.tp1,
+            tp2: candidate.tp2,
+            tp3: candidate.tp3,
+            rr1: candidate.rr1,
             confidenceScore: candidateScore,
           },
         };
@@ -1503,6 +1517,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
         this.ctx.waitUntil(this.d1.saveAlert(alert));
         this.ctx.waitUntil(this.emitAlertWebhook(alert));
+        this.ctx.waitUntil(this.deliverAlertToTelegram(alert, candidate));
         this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
       }
@@ -1908,6 +1923,49 @@ export class ZodiceEngine extends DurableObject<Env> {
         alert: storedAlert,
       });
     }
+    if (url.pathname === '/internal/alerts/telegram/status' && request.method === 'GET') {
+      const cfg = resolveTelegramConfig(this.preferences, this.env);
+      return Response.json({
+        configured: cfg.configured,
+        enabled: cfg.enabled,
+        chatIdConfigured: Boolean(cfg.chatId),
+        source: cfg.source,
+      });
+    }
+    if (url.pathname === '/internal/alerts/telegram/test' && request.method === 'POST') {
+      const cfg = resolveTelegramConfig(this.preferences, this.env);
+      if (!cfg.configured) {
+        return Response.json(
+          {
+            ok: false,
+            error: 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID as Cloudflare Worker secrets first.',
+          },
+          { status: 400 }
+        );
+      }
+      const latest = this.signals.find((s) => s.decision === 'BUY' || s.decision === 'SELL');
+      const text = latest
+        ? formatSignalForTelegram(latest)
+        : `🟢 <b>ZODICE AI — Worker Telegram Alert Connected</b>\n` +
+          `<b>Time:</b> ${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC\n\n` +
+          `Cloudflare Worker alert delivery is active and ready to send formatted trading signals.`;
+      const result = await sendTelegramMessage({
+        botToken: cfg.botToken,
+        chatId: cfg.chatId,
+        text,
+        parseMode: 'HTML',
+      });
+      return Response.json(
+        {
+          ok: result.ok,
+          messageId: result.messageId ?? null,
+          status: result.status,
+          error: result.error ?? null,
+          usedLatestSignal: Boolean(latest),
+        },
+        { status: result.ok ? 200 : 502 }
+      );
+    }
     if (url.pathname === '/internal/alerts/webhook/status' && request.method === 'GET') {
       return Response.json(this.getAlertWebhookStatus());
     }
@@ -1985,6 +2043,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.ctx.waitUntil(this.d1.saveAlert(alert));
       this.broadcast('alert', alert);
       const webhook = await this.emitAlertWebhook(alert);
+      this.ctx.waitUntil(this.deliverAlertToTelegram(alert));
       return Response.json({
         ok: true,
         bypassValidationGating: true,
@@ -2258,6 +2317,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       }
       this.pushedSignalWebhookIds.clear();
       this.signalDeduplicator.reset();
+      this.telegramDispatcher.resetCache();
       const overview = this.buildOverview();
       this.broadcast('overview', overview);
       return Response.json({ ok: true, clearedAt: Date.now(), overview });
@@ -2399,6 +2459,9 @@ export class ZodiceEngine extends DurableObject<Env> {
       }
       this.broadcast('signal_update', sig);
       this.broadcast('overview', this.buildOverview());
+      if (sig.decision === 'BUY' || sig.decision === 'SELL') {
+        this.ctx.waitUntil(this.deliverSignalToTelegram(sig));
+      }
       return Response.json({
         ok: true,
         synced: true,
@@ -2622,6 +2685,37 @@ export class ZodiceEngine extends DurableObject<Env> {
   private async verifySignalWebhookHmac(rawBody: string, signature: string): Promise<boolean> {
     const secret = this.env.CLOUDFLARE_WEBHOOK_SECRET || this.env.AI_WEBHOOK_SECRET;
     return this.verifyHmacWithSecret(rawBody, signature, secret);
+  }
+
+  private async deliverSignalToTelegram(signal: SignalRecord): Promise<void> {
+    const cfg = resolveTelegramConfig(this.preferences, this.env);
+    if (!cfg.configured || !cfg.enabled) return;
+    await this.telegramDispatcher.sendSignal(signal, {
+      botToken: cfg.botToken,
+      chatId: cfg.chatId,
+    });
+  }
+
+  private async deliverAlertToTelegram(alert: AlertRecord, signal?: SignalRecord | null): Promise<void> {
+    const cfg = resolveTelegramConfig(this.preferences, this.env);
+    if (!cfg.configured || !cfg.enabled) return;
+    const text = formatAlertForTelegram(alert, signal);
+    const res = await sendTelegramMessage({
+      botToken: cfg.botToken,
+      chatId: cfg.chatId,
+      text,
+      parseMode: 'HTML',
+      timeoutMs: 6000,
+    });
+    if (res.ok) {
+      alert.telegramSent = true;
+      const idx = this.alerts.findIndex((a) => a.id === alert.id);
+      if (idx >= 0) {
+        this.alerts[idx] = { ...this.alerts[idx], telegramSent: true };
+        this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
+      }
+      this.ctx.waitUntil(this.d1.saveAlert({ ...alert, telegramSent: true }));
+    }
   }
 
   private async forwardConfirmedSignalIfExternal(signal: SignalRecord): Promise<void> {

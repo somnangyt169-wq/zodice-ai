@@ -72,9 +72,22 @@ function formatTimestampUtc(ts: number): string {
  * Resolves Telegram credentials strictly on the server.
  * Prefers TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID environment variables.
  */
-export function resolveTelegramConfig(prefs?: Partial<UserPreferences> | null): TelegramResolvedConfig {
-  const envToken = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
-  const envChatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+export function resolveTelegramConfig(
+  prefs?: Partial<UserPreferences> | null,
+  envOverride?: { TELEGRAM_BOT_TOKEN?: string; TELEGRAM_CHAT_ID?: string }
+): TelegramResolvedConfig {
+  const procEnv =
+    typeof process !== 'undefined' && process?.env ? process.env : undefined;
+  const envToken = (
+    envOverride?.TELEGRAM_BOT_TOKEN ??
+    procEnv?.TELEGRAM_BOT_TOKEN ??
+    ''
+  ).trim();
+  const envChatId = (
+    envOverride?.TELEGRAM_CHAT_ID ??
+    procEnv?.TELEGRAM_CHAT_ID ??
+    ''
+  ).trim();
   if (envToken && envChatId && isValidTelegramBotToken(envToken) && isValidTelegramChatId(envChatId)) {
     return {
       configured: true,
