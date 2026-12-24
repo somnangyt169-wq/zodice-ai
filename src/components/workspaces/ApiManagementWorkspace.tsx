@@ -122,7 +122,6 @@ export const ApiManagementWorkspace: React.FC = () => {
               >
                 <option value="ai_reasoning">AI Reasoning API</option>
                 <option value="fmp_gold">Financial Modeling Prep (Gold Quote)</option>
-                <option value="gold_api">GoldAPI Spot Reference (Legacy)</option>
                 <option value="finnhub_news">Finnhub Financial News</option>
                 <option value="fred_macro">FRED Macro Data</option>
               </select>

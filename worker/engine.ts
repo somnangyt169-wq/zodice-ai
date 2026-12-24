@@ -249,7 +249,13 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.multiNewsService = new MultiSourceNewsService(this.apiRegistry);
 
     // Hydrate Worker Secrets into apiRegistry env-safe lookup
-    if (env.GOLD_API_KEY) this.apiRegistry.configureProvider({ id: 'gold_api', apiKey: env.GOLD_API_KEY, enabled: true });
+    if (env.FINANCIAL_MODELING_PREP_API_KEY) {
+      this.apiRegistry.configureProvider({
+        id: 'fmp_gold',
+        apiKey: env.FINANCIAL_MODELING_PREP_API_KEY,
+        enabled: true,
+      });
+    }
     if (env.FINNHUB_API_KEY) this.apiRegistry.configureProvider({ id: 'finnhub_news', apiKey: env.FINNHUB_API_KEY, enabled: true });
     if (env.FRED_API_KEY) this.apiRegistry.configureProvider({ id: 'fred_macro', apiKey: env.FRED_API_KEY, enabled: true });
     if (env.AI_REASONING_API_KEY) this.apiRegistry.configureProvider({ id: 'ai_reasoning', apiKey: env.AI_REASONING_API_KEY, enabled: true });

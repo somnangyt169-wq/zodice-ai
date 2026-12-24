@@ -84,16 +84,6 @@ const PROVIDER_SPECS: ProviderSpec[] = [
     docsUrl: 'https://site.financialmodelingprep.com/developer/docs',
   },
   {
-    id: 'gold_api',
-    name: 'GoldAPI Spot Reference (XAU/USD)',
-    category: 'MARKET_DATA',
-    requiresKey: true,
-    keyEnvVar: 'GOLD_API_KEY',
-    cacheTtlMs: 60000,
-    rateLimitNote: 'Legacy optional provider; superseded by FMP when configured',
-    docsUrl: 'https://www.goldapi.io/',
-  },
-  {
     id: 'finnhub_news',
     name: 'Finnhub Market News API',
     category: 'FINANCIAL_NEWS',
@@ -177,8 +167,10 @@ export class ApiProviderRegistry {
     apiKey?: string;
     enabled?: boolean;
   }): ApiProviderStatus {
-    const existing = this.states.get(params.id);
-    const keyName = existing?.keyEnvVar ?? `${params.id.toUpperCase()}_API_KEY`;
+    // Bypass legacy GoldAPI id by routing configuration to Financial Modeling Prep
+    const resolvedId = params.id === 'gold_api' ? 'fmp_gold' : params.id;
+    const existing = this.states.get(resolvedId);
+    const keyName = existing?.keyEnvVar ?? `${resolvedId.toUpperCase()}_API_KEY`;
     if (typeof params.apiKey === 'string') {
       if (params.apiKey.trim().length > 0) {
         this.secretKeys.set(keyName, params.apiKey.trim());
@@ -187,7 +179,7 @@ export class ApiProviderRegistry {
       }
     }
     if (typeof params.endpointUrl === 'string' && params.endpointUrl.trim().length > 0) {
-      this.endpoints.set(params.id, params.endpointUrl.trim());
+      this.endpoints.set(resolvedId, params.endpointUrl.trim());
     }
     const configured = existing
       ? !existing.requiresKey || Boolean(this.getApiKey(keyName))
@@ -204,8 +196,8 @@ export class ApiProviderRegistry {
           lastError: configured ? null : `Missing API key (${keyName})`,
         }
       : {
-          id: params.id,
-          name: params.name?.trim() || params.id,
+          id: resolvedId,
+          name: params.name?.trim() || resolvedId,
           category: params.category || 'MARKET_DATA',
           requiresKey: true,
           keyEnvVar: keyName,
@@ -219,42 +211,41 @@ export class ApiProviderRegistry {
           requestCount: 0,
           cacheHits: 0,
           cacheTtlMs: 30000,
-          rateLimitNote: this.endpoints.get(params.id) || 'Custom configurable provider',
-          docsUrl: this.endpoints.get(params.id) || 'https://www.tradingview.com/',
+          rateLimitNote: this.endpoints.get(resolvedId) || 'Custom configurable provider',
+          docsUrl: this.endpoints.get(resolvedId) || 'https://www.tradingview.com/',
         };
-    this.states.set(params.id, next);
+    this.states.set(resolvedId, next);
     return next;
   }
 
   public async testProvider(id: string): Promise<{ ok: boolean; status: ApiProviderStatus; message: string }> {
-    const cur = this.states.get(id);
+    // Bypass legacy GoldAPI probe entirely and test Financial Modeling Prep instead
+    const resolvedId = id === 'gold_api' ? 'fmp_gold' : id;
+    const cur = this.states.get(resolvedId);
     if (!cur) {
       throw new Error(`Unknown provider: ${id}`);
     }
     if (!cur.enabled) {
-      this.markFailure(id, 'Provider is disabled', 'DISCONNECTED');
-      return { ok: false, status: this.states.get(id)!, message: 'Provider is disabled.' };
+      this.markFailure(resolvedId, 'Provider is disabled', 'DISCONNECTED');
+      return { ok: false, status: this.states.get(resolvedId)!, message: 'Provider is disabled.' };
     }
-    if (cur.requiresKey && !this.getProviderKey(id, cur.keyEnvVar || '')) {
-      this.markFailure(id, `Missing API key (${cur.keyEnvVar})`, 'UNCONFIGURED');
-      return { ok: false, status: this.states.get(id)!, message: `Missing API key (${cur.keyEnvVar}).` };
+    if (cur.requiresKey && !this.getProviderKey(resolvedId, cur.keyEnvVar || '')) {
+      this.markFailure(resolvedId, `Missing API key (${cur.keyEnvVar})`, 'UNCONFIGURED');
+      return { ok: false, status: this.states.get(resolvedId)!, message: `Missing API key (${cur.keyEnvVar}).` };
     }
-    const keyVal = cur.keyEnvVar ? this.getProviderKey(id, cur.keyEnvVar) : null;
-    const customEndpoint = this.endpoints.get(id);
+    const keyVal = cur.keyEnvVar ? this.getProviderKey(resolvedId, cur.keyEnvVar) : null;
+    const customEndpoint = this.endpoints.get(resolvedId);
     let probeUrl = customEndpoint;
     const headers: Record<string, string> = {};
     if (!probeUrl && keyVal) {
-      if (id === 'fmp_gold') {
+      if (resolvedId === 'fmp_gold') {
         probeUrl = 'https://financialmodelingprep.com/stable/quote?symbol=GCUSD';
         headers['apikey'] = keyVal;
-      } else if (id === 'gold_api') {
-        probeUrl = 'https://www.goldapi.io/api/XAU/USD';
-        headers['x-access-token'] = keyVal;
-      } else if (id === 'finnhub_news') {
+      } else if (resolvedId === 'finnhub_news') {
         probeUrl = `https://finnhub.io/api/v1/news?category=forex&token=${encodeURIComponent(keyVal)}`;
-      } else if (id === 'fred_macro') {
+      } else if (resolvedId === 'fred_macro') {
         probeUrl = `https://api.stlouisfed.org/fred/series/observations?series_id=DGS10&api_key=${encodeURIComponent(keyVal)}&file_type=json&limit=1`;
-      } else if (id === 'ai_reasoning') {
+      } else if (resolvedId === 'ai_reasoning') {
         const openaiKey = this.getApiKey('OPENAI_API_KEY');
         const anthropicKey = this.getApiKey('ANTHROPIC_API_KEY');
         if (openaiKey) {
@@ -279,21 +270,21 @@ export class ApiProviderRegistry {
         clearTimeout(timer);
         if (!res.ok) {
           const status: ApiConnectionStatus = res.status === 429 ? 'RATE_LIMITED' : res.status === 401 || res.status === 403 ? 'DISCONNECTED' : 'DEGRADED';
-          this.markFailure(id, `HTTP ${res.status}`, status);
-          return { ok: false, status: this.states.get(id)!, message: `Endpoint returned HTTP ${res.status}` };
+          this.markFailure(resolvedId, `HTTP ${res.status}`, status);
+          return { ok: false, status: this.states.get(resolvedId)!, message: `Endpoint returned HTTP ${res.status}` };
         }
         const latency = Date.now() - start;
         cur.requestCount += 1;
-        this.markSuccess(id, latency, 'REALTIME');
-        return { ok: true, status: this.states.get(id)!, message: `Connected (${latency}ms)` };
+        this.markSuccess(resolvedId, latency, 'REALTIME');
+        return { ok: true, status: this.states.get(resolvedId)!, message: `Connected (${latency}ms)` };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Connection failed';
-        this.markFailure(id, msg, 'DEGRADED');
-        return { ok: false, status: this.states.get(id)!, message: msg };
+        this.markFailure(resolvedId, msg, 'DEGRADED');
+        return { ok: false, status: this.states.get(resolvedId)!, message: msg };
       }
     }
-    this.markSuccess(id, 1, 'REALTIME');
-    return { ok: true, status: this.states.get(id)!, message: 'Credentials verified on backend.' };
+    this.markSuccess(resolvedId, 1, 'REALTIME');
+    return { ok: true, status: this.states.get(resolvedId)!, message: 'Credentials verified on backend.' };
   }
 
   private getProviderKey(id: string, primaryEnvVar: string): string | null {

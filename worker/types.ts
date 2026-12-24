@@ -6,6 +6,8 @@ export interface Env {
   ENGINE: DurableObjectNamespace;
   // Optional Cloudflare Worker Secrets
   TWELVEDATA_API_KEY?: string;
+  FINANCIAL_MODELING_PREP_API_KEY?: string;
+  /** @deprecated Replaced by FINANCIAL_MODELING_PREP_API_KEY */
   GOLD_API_KEY?: string;
   FINNHUB_API_KEY?: string;
   FRED_API_KEY?: string;

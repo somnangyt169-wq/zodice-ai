@@ -48,12 +48,13 @@ function makeTfAnalysis(tf: Timeframe, trend: 'BULLISH' | 'BEARISH' | 'RANGING',
 
 describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suite (Section 20)', () => {
   it('1. API Registry: Caching, retry recovery, rate-limit tracking & strict secret key hiding', async () => {
-    process.env.GOLD_API_KEY = 'super-secret-value-never-expose';
+    process.env.FINANCIAL_MODELING_PREP_API_KEY = 'super-secret-value-never-expose';
     const registry = new ApiProviderRegistry();
     const statuses = registry.getAllStatuses();
     const serialized = JSON.stringify(statuses);
     expect(serialized).not.toContain('super-secret-value-never-expose');
-    expect(statuses.find((s) => s.id === 'gold_api')?.configured).toBe(true);
+    expect(statuses.find((s) => s.id === 'fmp_gold')?.configured).toBe(true);
+    expect(statuses.find((s) => s.id === 'gold_api')).toBeUndefined();
 
     // Caching avoids repeated network fetches
     let calls = 0;
@@ -85,7 +86,7 @@ describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suit
     expect(recovered.ok).toBe(true);
     expect(registry.getAllStatuses().find((s) => s.id === 'tv_calendar')?.status).toBe('CONNECTED');
 
-    delete process.env.GOLD_API_KEY;
+    delete process.env.FINANCIAL_MODELING_PREP_API_KEY;
   });
 
   it('2. Market Verification & Conflict Gate: Detects price discrepancy & blocks signals with DATA CONFLICT — WAIT', () => {
@@ -104,7 +105,7 @@ describe('ZODICE AI V3 — API, Verification, News, Gold/BTC Intel & Replay Suit
       symbol: 'XAUUSD',
       tvStatus: tv.getStatus(now),
       tick: tv.getTick(),
-      referenceQuote: { provider: 'GoldAPI Spot Reference', price: 3795.0, timestamp: now },
+      referenceQuote: { provider: 'Financial Modeling Prep (XAU/USD Spot)', price: 3795.0, timestamp: now },
       tolerancePct: 0.5,
       now,
     });
