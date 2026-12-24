@@ -8,6 +8,7 @@ import {
   type AcousticAlertType,
 } from '../../services/soundAlerts';
 import { useTranslation } from '../../i18n/LanguageContext';
+import { getAlertTheme } from '../../utils/alertTheme';
 
 interface Props {
   alerts: AlertRecord[];
@@ -209,38 +210,22 @@ export const AlertsWorkspace: React.FC<Props> = ({
           </div>
         ) : (
           alerts.map((a) => {
-            const isSellAlert = a.type === 'NEW_SELL';
+            const theme = getAlertTheme(a.type, a.severity);
             return (
               <div
                 key={a.id}
                 className={`rounded-xl border p-3 text-xs ${
-                  isSellAlert
-                    ? a.read
-                      ? 'border-rose-400/25 bg-[rgba(13,19,38,0.58)] text-slate-300'
-                      : 'border-rose-400/50 bg-rose-500/[0.08] text-slate-200'
-                    : a.read
-                      ? 'border-white/[0.08] bg-[rgba(13,19,38,0.55)] text-slate-400'
-                      : 'border-gold/40 bg-[rgba(13,19,38,0.7)] text-slate-200'
+                  a.read ? theme.cardReadClass : theme.cardUnreadClass
                 }`}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <span
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${
-                        isSellAlert
-                          ? 'border zodice-badge-sell'
-                          : a.severity === 'CRITICAL'
-                            ? 'bg-bear/20 text-bear-bright'
-                            : a.severity === 'WARNING'
-                              ? 'bg-yellow-500/20 text-yellow-300'
-                              : a.severity === 'SUCCESS'
-                                ? 'bg-bull/20 text-bull-bright'
-                                : 'bg-slate-800 text-slate-300'
-                      }`}
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold ${theme.badgeClass}`}
                     >
                       {a.type}
                     </span>
-                    <span className={`font-bold ${isSellAlert ? 'text-rose-300' : 'text-white'}`}>
+                    <span className={`font-bold ${theme.titleClass}`}>
                       {a.title}
                     </span>
                   </div>

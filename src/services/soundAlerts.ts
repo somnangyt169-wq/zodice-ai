@@ -1,3 +1,5 @@
+import { ALERT_THEME_BY_CATEGORY } from '../utils/alertTheme';
+
 export type AcousticAlertType =
   | 'BUY_SIGNAL'
   | 'SELL_SIGNAL'
@@ -59,31 +61,31 @@ export const ALERT_SOUND_PRESETS: AlertSoundPreset[] = [
     type: 'BUY_SIGNAL',
     label: 'Buy Signal',
     description: 'Ascending crystalline chord',
-    toneClass: 'border-bull/35 bg-bull/10 text-bull-bright hover:bg-bull/20',
+    toneClass: ALERT_THEME_BY_CATEGORY.NEW_BUY.presetClass,
   },
   {
     type: 'SELL_SIGNAL',
     label: 'Sell Signal',
     description: 'Descending double pulse',
-    toneClass: 'border-bear/35 bg-bear/10 text-bear-bright hover:bg-bear/20',
+    toneClass: ALERT_THEME_BY_CATEGORY.NEW_SELL.presetClass,
   },
   {
     type: 'TP_HIT',
     label: 'Take Profit',
     description: 'Uplifting arpeggio',
-    toneClass: 'border-cyan-400/35 bg-cyan-400/10 text-cyan-200 hover:bg-cyan-400/20',
+    toneClass: ALERT_THEME_BY_CATEGORY.TP.presetClass,
   },
   {
     type: 'SL_HIT',
     label: 'Stop Loss',
     description: 'Low double warning',
-    toneClass: 'border-orange-400/35 bg-orange-400/10 text-orange-200 hover:bg-orange-400/20',
+    toneClass: ALERT_THEME_BY_CATEGORY.SL.presetClass,
   },
   {
     type: 'FEED_WARNING',
     label: 'Feed Warning',
     description: 'Subtle radar ping',
-    toneClass: 'border-yellow-400/35 bg-yellow-400/10 text-yellow-200 hover:bg-yellow-400/20',
+    toneClass: ALERT_THEME_BY_CATEGORY.FEED_WARNING.presetClass,
   },
 ];
 

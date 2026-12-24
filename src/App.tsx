@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { getAlertTheme } from './utils/alertTheme';
 import {
   Activity,
   BarChart3,
@@ -1213,48 +1214,42 @@ export default function App() {
         </div>
 
         {/* Live Alert Toast */}
-        {toastAlert && (
-          <div
-            onClick={() => {
-              setActiveTab('alerts');
-              setToastAlert(null);
-            }}
-            role="status"
-            className={`fixed inset-x-3 sm:inset-x-auto sm:right-4 top-[calc(3.75rem+var(--safe-top))] z-50 sm:max-w-sm cursor-pointer zodice-modal-enter zodice-card border p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.65)] ${
-              toastAlert.type === 'NEW_SELL' || toastAlert.type === 'STOP_LOSS'
-                ? 'border-rose-400/60 bg-rose-950/90'
-                : toastAlert.type === 'NEW_BUY' || toastAlert.type === 'TP1' || toastAlert.type === 'TP2' || toastAlert.type === 'TP3'
-                  ? 'border-emerald-400/60 bg-emerald-950/90'
-                  : 'border-cyan-400/45'
-            }`}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span
-                className={`text-xs font-bold truncate ${
-                  toastAlert.type === 'NEW_SELL' || toastAlert.type === 'STOP_LOSS'
-                    ? 'text-rose-200'
-                    : toastAlert.type === 'NEW_BUY' || toastAlert.type === 'TP1' || toastAlert.type === 'TP2' || toastAlert.type === 'TP3'
-                      ? 'text-emerald-200'
-                      : 'text-cyan-300'
-                }`}
-              >
-                {toastAlert.title}
-              </span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  setToastAlert(null);
-                }}
-                aria-label="Dismiss Alert"
-                className="zodice-touch-target lg:min-h-[28px] lg:min-w-[28px] -mr-2 rounded-lg text-slate-400 hover:text-white text-sm"
-              >
-                <X className="h-4 w-4" />
-              </button>
+        {toastAlert && (() => {
+          const toastTheme = getAlertTheme(toastAlert.type, toastAlert.severity);
+          return (
+            <div
+              onClick={() => {
+                setActiveTab('alerts');
+                setToastAlert(null);
+              }}
+              role="status"
+              className={`fixed inset-x-3 sm:inset-x-auto sm:right-4 top-[calc(3.75rem+var(--safe-top))] z-50 sm:max-w-sm cursor-pointer zodice-modal-enter zodice-card border p-3.5 shadow-[0_12px_36px_rgba(0,0,0,0.65)] ${toastTheme.toastClass}`}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${toastTheme.badgeClass}`}>
+                    {toastAlert.type}
+                  </span>
+                  <span className={`text-xs font-bold truncate ${toastTheme.toastTitleClass}`}>
+                    {toastAlert.title}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setToastAlert(null);
+                  }}
+                  aria-label="Dismiss Alert"
+                  className="zodice-touch-target lg:min-h-[28px] lg:min-w-[28px] -mr-2 rounded-lg text-slate-400 hover:text-white text-sm"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mt-0.5 text-[11px] text-slate-200 line-clamp-2">{toastAlert.message}</p>
             </div>
-            <p className="mt-0.5 text-[11px] text-slate-200 line-clamp-2">{toastAlert.message}</p>
-          </div>
-        )}
+          );
+        })()}
 
         <div className="zodice-shell-pad max-w-[1600px] mx-auto w-full min-w-0">
           {!overview ? (
