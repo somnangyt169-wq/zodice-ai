@@ -179,7 +179,35 @@ export class ApiProviderRegistry {
       }
     }
     if (typeof params.endpointUrl === 'string' && params.endpointUrl.trim().length > 0) {
-      this.endpoints.set(resolvedId, params.endpointUrl.trim());
+      const trimmedUrl = params.endpointUrl.trim();
+      let parsed: URL;
+      try {
+        parsed = new URL(trimmedUrl);
+      } catch {
+        throw new Error('Invalid endpointUrl: must be a valid HTTP(S) URL.');
+      }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        throw new Error('Invalid endpointUrl: only http and https protocols are allowed.');
+      }
+      const host = parsed.hostname.toLowerCase();
+      const isPrivateHost =
+        host === 'localhost' ||
+        host === '127.0.0.1' ||
+        host === '::1' ||
+        host === '0.0.0.0' ||
+        host === '169.254.169.254' ||
+        host.endsWith('.local') ||
+        host.endsWith('.internal') ||
+        /^10\./.test(host) ||
+        /^127\./.test(host) ||
+        /^0\./.test(host) ||
+        /^169\.254\./.test(host) ||
+        /^192\.168\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+      if (isPrivateHost) {
+        throw new Error('Invalid endpointUrl: localhost and private network hosts are not allowed.');
+      }
+      this.endpoints.set(resolvedId, trimmedUrl);
     }
     const configured = existing
       ? !existing.requiresKey || Boolean(this.getApiKey(keyName))

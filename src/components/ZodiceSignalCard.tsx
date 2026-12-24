@@ -836,6 +836,8 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                       try {
                         await api.acknowledgeRiskReview('Confirmed risk review from ZODICE Signal Card');
                         onAnalyzeNow?.();
+                      } catch (err) {
+                        console.warn('Risk review acknowledgement failed:', err instanceof Error ? err.message : err);
                       } finally {
                         setUnlockingRisk(false);
                       }

@@ -76,7 +76,11 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
           overview={overview}
           selectedTf={tf}
           onSelectTf={setTf}
-          onAnalyzeNow={() => void api.analyzeNow()}
+          onAnalyzeNow={() => {
+            void api.analyzeNow().catch((err) => {
+              console.warn('Live analysis failed:', err instanceof Error ? err.message : err);
+            });
+          }}
         />
       )}
 

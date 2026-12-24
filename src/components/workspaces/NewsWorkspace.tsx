@@ -45,6 +45,7 @@ export const NewsWorkspace: React.FC<Props> = ({
   const [impactFilter, setImpactFilter] = useState<'ALL' | 'HIGH' | 'MEDIUM' | 'LOW'>('ALL');
   const [stageFilter, setStageFilter] = useState<'ALL' | 'UPCOMING' | 'RELEASED' | 'AWAITING'>('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [manualError, setManualError] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [form, setForm] = useState({
     title: '',
@@ -111,19 +112,27 @@ export const NewsWorkspace: React.FC<Props> = ({
 
   const handleManualSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!form.title) return;
-    await api.addManualEvent({
-      title: form.title,
-      date: form.date,
-      timeUtc: form.timeUtc,
-      impact: form.impact,
-      previous: form.previous || undefined,
-      forecast: form.forecast || undefined,
-      actual: form.actual || undefined,
-    });
-    setShowManual(false);
-    setForm({ ...form, title: '', previous: '', forecast: '', actual: '' });
-    onRefresh();
+    setManualError(null);
+    if (!form.title.trim()) {
+      setManualError('Event title is required.');
+      return;
+    }
+    try {
+      await api.addManualEvent({
+        title: form.title.trim(),
+        date: form.date,
+        timeUtc: form.timeUtc,
+        impact: form.impact,
+        previous: form.previous || undefined,
+        forecast: form.forecast || undefined,
+        actual: form.actual || undefined,
+      });
+      setShowManual(false);
+      setForm({ ...form, title: '', previous: '', forecast: '', actual: '' });
+      onRefresh();
+    } catch (err) {
+      setManualError(err instanceof Error ? err.message : 'Unable to save manual event.');
+    }
   };
 
   const formatCountdown = (ts: number) => {
@@ -242,6 +251,12 @@ export const NewsWorkspace: React.FC<Props> = ({
       {!status.available && status.errorMessage && (
         <div className="rounded-xl border border-yellow-500/30 bg-yellow-500/10 p-3 text-xs text-yellow-200">
           {status.errorMessage}
+        </div>
+      )}
+
+      {manualError && (
+        <div className="rounded-xl border border-bear/40 bg-bear/15 p-3 text-xs text-bear-bright">
+          {manualError}
         </div>
       )}
 

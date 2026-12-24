@@ -215,7 +215,8 @@ export function createApp(
 
   // ==================== SIGNALS & ANALYSIS (XAUUSD ONLY) ====================
   app.get('/api/signals', (req, res) => {
-    const limit = Math.min(500, Math.max(1, Number(req.query.limit || 50)));
+    const rawLimit = Number(req.query.limit ?? 50);
+    const limit = Number.isFinite(rawLimit) ? Math.min(500, Math.max(1, Math.floor(rawLimit))) : 50;
     const includeWait = String(req.query.includeWait || 'false').toLowerCase() === 'true';
     const overview = orchestrator.getOverview();
     const dedupedSignals = dedupeSignalsForDisplay(
@@ -342,37 +343,43 @@ export function createApp(
   });
 
   app.post('/api/providers/configure', (req, res) => {
-    const body = req.body as {
-      id?: string;
+    const body = (req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? req.body
+      : {}) as {
+      id?: unknown;
       name?: string;
       category?: 'MARKET_DATA' | 'FINANCIAL_NEWS' | 'ECONOMIC_CALENDAR' | 'MACRO_DATA';
       endpointUrl?: string;
       apiKey?: string;
       enabled?: boolean;
     };
-    if (!body?.id || typeof body.id !== 'string') {
-      res.status(400).json({ error: 'Provider id is required' });
-      return;
-    }
-    const updated = orchestrator.apiRegistry.configureProvider({
-      id: body.id.trim(),
-      name: body.name,
-      category: body.category,
-      endpointUrl: body.endpointUrl,
-      apiKey: body.apiKey,
-      enabled: body.enabled,
-    });
-    res.json({ ok: true, provider: updated, bundle: orchestrator.getV3IntelligenceBundle() });
-  });
-
-  app.post('/api/providers/test', async (req, res) => {
-    const { id } = req.body as { id?: string };
-    if (!id) {
+    if (typeof body.id !== 'string' || body.id.trim().length === 0) {
       res.status(400).json({ error: 'Provider id is required' });
       return;
     }
     try {
-      const result = await orchestrator.apiRegistry.testProvider(id);
+      const updated = orchestrator.apiRegistry.configureProvider({
+        id: body.id.trim(),
+        name: typeof body.name === 'string' ? body.name : undefined,
+        category: body.category,
+        endpointUrl: typeof body.endpointUrl === 'string' ? body.endpointUrl : undefined,
+        apiKey: typeof body.apiKey === 'string' ? body.apiKey : undefined,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+      });
+      res.json({ ok: true, provider: updated, bundle: orchestrator.getV3IntelligenceBundle() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Invalid provider configuration' });
+    }
+  });
+
+  app.post('/api/providers/test', async (req, res) => {
+    const id = req.body && typeof req.body === 'object' ? (req.body as { id?: unknown }).id : undefined;
+    if (typeof id !== 'string' || id.trim().length === 0) {
+      res.status(400).json({ error: 'Provider id is required' });
+      return;
+    }
+    try {
+      const result = await orchestrator.apiRegistry.testProvider(id.trim());
       res.json({ ...result, bundle: orchestrator.getV3IntelligenceBundle() });
     } catch (err) {
       res.status(404).json({ error: err instanceof Error ? err.message : 'Unknown provider' });
@@ -460,10 +467,13 @@ export function createApp(
 
   // ==================== BACKTEST ====================
   app.post('/api/backtest', (req, res) => {
-    const m5Candles = req.body?.candles?.length
-      ? req.body.candles
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : {};
+    const m5Candles = Array.isArray(body.candles) && body.candles.length > 0
+      ? body.candles
       : orchestrator.xauFeed.getCandles('M5');
-    if (!m5Candles || m5Candles.length < 250) {
+    if (!Array.isArray(m5Candles) || m5Candles.length < 250) {
       res.status(400).json({
         error: 'At least 250 M5 candles are required to run a genuine 3-timeframe XAUUSD backtest.',
       });
@@ -511,7 +521,28 @@ export function createApp(
   });
 
   app.post('/api/news/manual', (req, res) => {
-    const ev = orchestrator.forexFactory.addManualEvent(req.body);
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : null;
+    const title = typeof body?.title === 'string' ? body.title.trim() : '';
+    const date = typeof body?.date === 'string' ? body.date.trim() : '';
+    const timeUtc = typeof body?.timeUtc === 'string' ? body.timeUtc.trim() : '';
+    const impact = typeof body?.impact === 'string' ? body.impact.toUpperCase() : '';
+    if (!title || !/^\d{4}-\d{2}-\d{2}$/.test(date) || !/^\d{2}:\d{2}$/.test(timeUtc) || !['HIGH', 'MEDIUM', 'LOW'].includes(impact)) {
+      res.status(400).json({
+        error: 'Invalid manual event payload. Required: title, date (YYYY-MM-DD), timeUtc (HH:MM), impact (HIGH|MEDIUM|LOW).',
+      });
+      return;
+    }
+    const ev = orchestrator.forexFactory.addManualEvent({
+      title,
+      date,
+      timeUtc,
+      impact: impact as 'HIGH' | 'MEDIUM' | 'LOW',
+      previous: typeof body?.previous === 'string' ? body.previous : null,
+      forecast: typeof body?.forecast === 'string' ? body.forecast : null,
+      actual: typeof body?.actual === 'string' ? body.actual : null,
+    });
     res.json({ ok: true, event: ev });
   });
 
@@ -526,7 +557,12 @@ export function createApp(
 
   // ==================== TRADES JOURNAL ====================
   app.get('/api/trades', (req, res) => {
-    const source = req.query.source as TradeSource | undefined;
+    const rawSource = req.query.source ? String(req.query.source).toUpperCase() : undefined;
+    if (rawSource && !['ACTUAL', 'MANUAL', 'SIMULATED'].includes(rawSource)) {
+      res.status(400).json({ error: 'Invalid source filter. Supported: ACTUAL, MANUAL, SIMULATED' });
+      return;
+    }
+    const source = rawSource as TradeSource | undefined;
     const symbolParam = req.query.symbol ? String(req.query.symbol).toUpperCase() : undefined;
     const symbol: MarketSymbol | undefined =
       symbolParam === 'XAUUSD' ? 'XAUUSD' : undefined;
@@ -542,7 +578,43 @@ export function createApp(
   });
 
   app.post('/api/trades', (req, res) => {
-    const trade = orchestrator.tradeJournal.recordTrade(req.body);
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : null;
+    const source = typeof body?.source === 'string' ? body.source.toUpperCase() : '';
+    const direction = typeof body?.direction === 'string' ? body.direction.toUpperCase() : '';
+    const timeframe = typeof body?.timeframe === 'string' ? body.timeframe.toUpperCase() : 'M15';
+    const entryPrice = Number(body?.entryPrice);
+    const stopLoss = Number(body?.stopLoss);
+    const takeProfit = Number(body?.takeProfit);
+    const lotSize = Number(body?.lotSize);
+    const validTimeframes = new Set<Timeframe>(['D1', 'H4', 'H1', 'M30', 'M15', 'M5', 'M1']);
+    if (
+      !['ACTUAL', 'MANUAL', 'SIMULATED'].includes(source) ||
+      (direction !== 'BUY' && direction !== 'SELL') ||
+      !validTimeframes.has(timeframe as Timeframe) ||
+      !Number.isFinite(entryPrice) || entryPrice <= 0 ||
+      !Number.isFinite(stopLoss) || stopLoss <= 0 ||
+      !Number.isFinite(takeProfit) || takeProfit <= 0 ||
+      !Number.isFinite(lotSize) || lotSize <= 0
+    ) {
+      res.status(400).json({
+        error: 'Invalid trade payload. Required: source (ACTUAL|MANUAL|SIMULATED), direction (BUY|SELL), positive finite entryPrice, stopLoss, takeProfit, lotSize.',
+      });
+      return;
+    }
+    const trade = orchestrator.tradeJournal.recordTrade({
+      source: source as TradeSource,
+      symbol: 'XAUUSD',
+      direction,
+      entryPrice,
+      stopLoss,
+      takeProfit,
+      lotSize,
+      timeframe: timeframe as Timeframe,
+      signalId: typeof body?.signalId === 'string' ? body.signalId : null,
+      notes: typeof body?.notes === 'string' ? body.notes : '',
+    });
     res.json({ ok: true, trade });
   });
 
@@ -680,7 +752,8 @@ export function createApp(
   // ==================== AI CHAT & SCREENSHOT ====================
   app.post('/api/ai/chat', async (req, res, next) => {
     try {
-      const question = String(req.body?.question || '');
+      const rawQuestion = req.body && typeof req.body === 'object' ? (req.body as { question?: unknown }).question : undefined;
+      const question = typeof rawQuestion === 'string' ? rawQuestion : '';
       if (!question.trim()) {
         res.status(400).json({ error: 'Question is required' });
         return;
@@ -709,12 +782,11 @@ export function createApp(
   });
 
   app.post('/api/ai/screenshot', (req, res) => {
-    const { imageBase64, fileName } = req.body as {
-      imageBase64?: string;
-      fileName?: string;
-    };
-    if (!imageBase64) {
-      res.status(400).json({ error: 'imageBase64 is required' });
+    const body = req.body && typeof req.body === 'object' ? (req.body as Record<string, unknown>) : {};
+    const imageBase64 = typeof body.imageBase64 === 'string' ? body.imageBase64 : '';
+    const fileName = typeof body.fileName === 'string' ? body.fileName : undefined;
+    if (!imageBase64.trim()) {
+      res.status(400).json({ error: 'Valid imageBase64 string is required' });
       return;
     }
     const result = orchestrator.zodiceChat.analyzeScreenshot(imageBase64, fileName);
@@ -781,15 +853,23 @@ export function createApp(
   });
 
   app.post('/api/research', (req, res) => {
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+      ? (req.body as Record<string, unknown>)
+      : null;
+    const title = typeof body?.title === 'string' ? body.title.trim() : '';
+    if (!title) {
+      res.status(400).json({ error: 'Research title is required' });
+      return;
+    }
     const now = Date.now();
     const item = {
       id: `res_${now}_${Math.random().toString(36).slice(2, 6)}`,
-      category: req.body.category || 'GOLD_MARKET',
-      title: String(req.body.title || 'Research Note'),
-      verifiedFact: String(req.body.verifiedFact || ''),
-      analyticalInterpretation: String(req.body.analyticalInterpretation || ''),
-      source: String(req.body.source || 'User Research'),
-      sourceUrl: req.body.sourceUrl ? String(req.body.sourceUrl) : undefined,
+      category: (typeof body?.category === 'string' ? body.category : 'GOLD_MARKET') as import('../shared/types.js').ResearchItem['category'],
+      title,
+      verifiedFact: typeof body?.verifiedFact === 'string' ? body.verifiedFact : '',
+      analyticalInterpretation: typeof body?.analyticalInterpretation === 'string' ? body.analyticalInterpretation : '',
+      source: typeof body?.source === 'string' && body.source.trim() ? body.source.trim() : 'User Research',
+      sourceUrl: typeof body?.sourceUrl === 'string' && body.sourceUrl.trim() ? body.sourceUrl.trim() : undefined,
       retrievedAt: now,
     };
     orchestrator.db.saveResearchItem(item);
@@ -810,22 +890,35 @@ export function createApp(
   });
 
   app.put('/api/settings', (req, res) => {
+    if (!req.body || typeof req.body !== 'object' || Array.isArray(req.body)) {
+      res.status(400).json({ error: 'Settings payload must be a JSON object' });
+      return;
+    }
+    const body = req.body as Record<string, unknown>;
     const current = orchestrator.db.getPreferences();
-    const incomingLang = req.body?.language;
+    const incomingLang = body.language;
     const sanitizedLang = incomingLang === 'km' ? 'km' : incomingLang === 'en' ? 'en' : current.language === 'km' ? 'km' : 'en';
-    const incomingToken = typeof req.body?.telegramBotToken === 'string' ? req.body.telegramBotToken.trim() : '';
+    const incomingToken = typeof body.telegramBotToken === 'string' ? body.telegramBotToken.trim() : '';
     const nextToken =
       !incomingToken || incomingToken === '••••••••'
         ? current.telegramBotToken
         : incomingToken;
+    const incomingIndicators =
+      body.indicators && typeof body.indicators === 'object' && !Array.isArray(body.indicators)
+        ? (body.indicators as Partial<UserPreferences['indicators']>)
+        : {};
+    const incomingGalaxy =
+      body.galaxy && typeof body.galaxy === 'object' && !Array.isArray(body.galaxy)
+        ? (body.galaxy as Partial<NonNullable<UserPreferences['galaxy']>>)
+        : {};
     const updated: UserPreferences = {
       ...current,
-      ...req.body,
+      ...(body as Partial<UserPreferences>),
       telegramBotToken: nextToken,
       language: sanitizedLang,
       indicators: {
         ...current.indicators,
-        ...(req.body.indicators || {}),
+        ...incomingIndicators,
       },
       galaxy: {
         ...(current.galaxy || {
@@ -839,7 +932,7 @@ export function createApp(
           reducedMotion: false,
           layoutDensity: 'COMFORTABLE',
         }),
-        ...(req.body.galaxy || {}),
+        ...incomingGalaxy,
       },
     };
     orchestrator.db.savePreferences(updated);
@@ -853,7 +946,10 @@ export function createApp(
   app.post('/api/risk/acknowledge', (req, res) => {
     const current = orchestrator.db.getPreferences();
     const ackAt = Date.now();
-    const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 200) : 'User confirmed post-loss risk review';
+    const note =
+      req.body && typeof req.body === 'object' && typeof (req.body as { note?: unknown }).note === 'string'
+        ? (req.body as { note: string }).note.slice(0, 200)
+        : 'User confirmed post-loss risk review';
     const updated: UserPreferences = {
       ...current,
       riskReviewAcknowledgedAt: ackAt,
@@ -861,7 +957,7 @@ export function createApp(
     orchestrator.db.savePreferences(updated);
     orchestrator.db.log('INFO', 'RISK', `Risk review lock acknowledged: ${note}`);
     orchestrator.runFullAnalysisCycle();
-    res.json({ ok: true, riskReviewAcknowledgedAt: ackAt, preferences: updated });
+    res.json({ ok: true, riskReviewAcknowledgedAt: ackAt, preferences: sanitizePrefsForClient(updated) });
   });
 
   app.post('/api/backup', (_req, res) => {
@@ -870,13 +966,31 @@ export function createApp(
   });
 
   app.post('/api/restore', (req, res) => {
-    const { filePath } = req.body as { filePath?: string };
-    if (!filePath || !fs.existsSync(filePath)) {
+    const rawFilePath =
+      req.body && typeof req.body === 'object' && !Array.isArray(req.body)
+        ? (req.body as { filePath?: unknown }).filePath
+        : undefined;
+    if (typeof rawFilePath !== 'string' || !rawFilePath.trim()) {
       res.status(400).json({ error: 'Valid backup filePath is required' });
       return;
     }
-    const counts = orchestrator.db.restoreBackup(filePath);
-    res.json({ ok: true, restored: counts });
+    const backupDir = path.resolve(process.env.BACKUP_DIR || './data/backups');
+    const resolvedTarget = path.resolve(rawFilePath.trim());
+    const rel = path.relative(backupDir, resolvedTarget);
+    if (rel.startsWith('..') || path.isAbsolute(rel) || !resolvedTarget.toLowerCase().endsWith('.json')) {
+      res.status(400).json({ error: 'Backup path must be a .json file inside the backups directory' });
+      return;
+    }
+    if (!fs.existsSync(resolvedTarget) || !fs.statSync(resolvedTarget).isFile()) {
+      res.status(404).json({ error: 'Backup file not found' });
+      return;
+    }
+    try {
+      const counts = orchestrator.db.restoreBackup(resolvedTarget);
+      res.json({ ok: true, restored: counts });
+    } catch {
+      res.status(400).json({ error: 'Invalid or corrupted backup file' });
+    }
   });
 
   app.all('/api/*', (_req, res) => {

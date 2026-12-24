@@ -143,18 +143,28 @@ export const ResearchCenterWorkspace: React.FC<{
     analyticalInterpretation: '',
     source: '',
   });
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleAdd = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.addResearch(form);
-    setForm({
-      category: 'GOLD_MARKET',
-      title: '',
-      verifiedFact: '',
-      analyticalInterpretation: '',
-      source: '',
-    });
-    onReload();
+    setFormError(null);
+    if (!form.title.trim()) {
+      setFormError('Title is required.');
+      return;
+    }
+    try {
+      await api.addResearch({ ...form, title: form.title.trim() });
+      setForm({
+        category: 'GOLD_MARKET',
+        title: '',
+        verifiedFact: '',
+        analyticalInterpretation: '',
+        source: '',
+      });
+      onReload();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to save research note.');
+    }
   };
 
   return (
@@ -168,6 +178,12 @@ export const ResearchCenterWorkspace: React.FC<{
           </p>
         </div>
       </div>
+
+      {formError && (
+        <div className="rounded-xl border border-bear/40 bg-bear/15 px-3 py-2 text-xs text-bear-bright">
+          {formError}
+        </div>
+      )}
 
       <form
         onSubmit={handleAdd}
@@ -265,7 +281,21 @@ export const SettingsWorkspace: React.FC<{
     e.preventDefault();
     setSaving(true);
     setSavedMsg(null);
-    const pending: UserPreferences = { ...form, language };
+    const finiteOr = (val: number | undefined, fallback: number) =>
+      typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+    const pending: UserPreferences = {
+      ...form,
+      language,
+      maxSpreadPoints: Math.max(1, finiteOr(form.maxSpreadPoints, preferences.maxSpreadPoints)),
+      minRiskReward: Math.max(0.5, finiteOr(form.minRiskReward, preferences.minRiskReward)),
+      accountEquityUsd: Math.max(1, finiteOr(form.accountEquityUsd, preferences.accountEquityUsd ?? 10000)),
+      defaultRiskPercent: Math.min(10, Math.max(0.1, finiteOr(form.defaultRiskPercent, preferences.defaultRiskPercent ?? 0.5))),
+      maxDailyLossPct: Math.max(0.1, finiteOr(form.maxDailyLossPct, preferences.maxDailyLossPct ?? 1.5)),
+      maxWeeklyLossPct: Math.max(0.1, finiteOr(form.maxWeeklyLossPct, preferences.maxWeeklyLossPct ?? 3.0)),
+      maxConsecutiveLosses: Math.max(1, Math.floor(finiteOr(form.maxConsecutiveLosses, preferences.maxConsecutiveLosses ?? 2))),
+      commissionPerLot: Math.max(0, finiteOr(form.commissionPerLot, preferences.commissionPerLot ?? 7)),
+      expectedSlippage: Math.max(0, finiteOr(form.expectedSlippage, preferences.expectedSlippage ?? 0.25)),
+    };
     // Save immediately in app state + localStorage so refresh keeps user's choice
     onSaved(pending);
     try {

@@ -122,13 +122,17 @@ export const SignalsWorkspace: React.FC<Props> = ({
     outcome: 'WIN' | 'LOSS'
   ) => {
     const dir = sig.decision === 'SELL' ? 'SELL' : 'BUY';
-    await api.recordSignalOutcome(sig.id, {
-      outcome,
-      direction: dir,
-      confidenceScore: sig.confidenceScore,
-      rrRealized: outcome === 'WIN' ? sig.rr1 || 1.5 : -1.0,
-    });
-    await loadLearning();
+    try {
+      await api.recordSignalOutcome(sig.id, {
+        outcome,
+        direction: dir,
+        confidenceScore: sig.confidenceScore,
+        rrRealized: outcome === 'WIN' ? sig.rr1 || 1.5 : -1.0,
+      });
+      await loadLearning();
+    } catch (err) {
+      setBtError(err instanceof Error ? err.message : 'Unable to record signal outcome.');
+    }
   };
 
   const badge = (decision: string) => {
@@ -1096,6 +1100,8 @@ export const SignalsWorkspace: React.FC<Props> = ({
                       } else {
                         onAnalyzeNow();
                       }
+                    } catch (err) {
+                      setBtError(err instanceof Error ? err.message : 'Unable to clear signal ledger.');
                     } finally {
                       setClearingLedger(false);
                     }

@@ -416,6 +416,7 @@ export class PlatformOrchestrator extends EventEmitter {
     }
 
     // Fast local analysis every 5 seconds (cached indicators keep CPU < 1ms)
+    if (this.analysisTimer) clearInterval(this.analysisTimer);
     this.analysisTimer = setInterval(() => {
       if (this.awaitingFreshFeed) return;
       try {
@@ -430,6 +431,7 @@ export class PlatformOrchestrator extends EventEmitter {
     }, 5000);
 
     // Parallel external provider refresh every 15 seconds (each provider is TTL-cached)
+    if (this.externalRefreshTimer) clearInterval(this.externalRefreshTimer);
     this.externalRefreshTimer = setInterval(() => {
       if (this.awaitingFreshFeed) return;
       void this.refreshV3ExternalIntelligence();

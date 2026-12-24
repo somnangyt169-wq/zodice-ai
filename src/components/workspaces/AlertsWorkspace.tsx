@@ -30,6 +30,7 @@ export const AlertsWorkspace: React.FC<Props> = ({
   const [volume, setVolume] = useState<number>(() => Math.round(soundAlerts.getVolume() * 100));
   const [activeTone, setActiveTone] = useState<AcousticAlertType | null>(null);
   const [testingAll, setTestingAll] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
   const timersRef = useRef<number[]>([]);
 
   const isMuted = soundMuted ?? localMuted;
@@ -96,8 +97,13 @@ export const AlertsWorkspace: React.FC<Props> = ({
   };
 
   const handleMarkAll = async () => {
-    await api.markAlertsRead();
-    onReload();
+    setActionError(null);
+    try {
+      await api.markAlertsRead();
+      onReload();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to mark alerts as read.');
+    }
   };
 
   return (
@@ -119,6 +125,12 @@ export const AlertsWorkspace: React.FC<Props> = ({
           <CheckCheck className="h-3.5 w-3.5" /> Mark All Read
         </button>
       </div>
+
+      {actionError && (
+        <div className="rounded-xl border border-bear/40 bg-bear/15 px-3 py-2 text-xs text-bear-bright">
+          {actionError}
+        </div>
+      )}
 
       {/* Acoustic Alert Sound Tester */}
       <div className="zodice-card space-y-4 p-4">

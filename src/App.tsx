@@ -381,6 +381,8 @@ export default function App() {
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const analyzingMarketRef = useRef<MarketSymbol | null>(null);
+  const loadRetryTimerRef = useRef<number | null>(null);
+  const isMountedRef = useRef<boolean>(true);
   const signalDedupRef = useRef<SignalDeduplicator>(new SignalDeduplicator(SIGNAL_DEDUP_WINDOW_MS));
   const recentDisplayedAlertsRef = useRef<
     Array<{ id: string; signalId: string; pair: string; type: AlertRecord['type']; title: string; timestamp: number; processedAt: number }>
@@ -475,13 +477,28 @@ export default function App() {
       }
     } catch (err) {
       console.error('Failed to load initial workspace data:', err);
-      window.setTimeout(() => void loadAll(), 5000);
+      if (isMountedRef.current && loadRetryTimerRef.current === null) {
+        loadRetryTimerRef.current = window.setTimeout(() => {
+          loadRetryTimerRef.current = null;
+          if (isMountedRef.current) {
+            void loadAll();
+          }
+        }, 5000);
+      }
     }
   }, [persistPreferences]);
 
   useEffect(() => {
+    isMountedRef.current = true;
     void loadAll();
     soundAlerts.bindUnlock();
+    return () => {
+      isMountedRef.current = false;
+      if (loadRetryTimerRef.current !== null) {
+        window.clearTimeout(loadRetryTimerRef.current);
+        loadRetryTimerRef.current = null;
+      }
+    };
   }, [loadAll]);
 
   // Incremental WebSocket updates with exponential backoff retry, heartbeat watchdog & hibernation resync

@@ -30,28 +30,57 @@ export const TradesWorkspace: React.FC<Props> = ({ trades, stats, onReload }) =>
   });
   const [closingId, setClosingId] = useState<string | null>(null);
   const [exitPrice, setExitPrice] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    await api.createTrade({
-      source: form.source,
-      direction: form.direction,
-      entryPrice: Number(form.entryPrice),
-      stopLoss: Number(form.stopLoss),
-      takeProfit: Number(form.takeProfit),
-      lotSize: Number(form.lotSize),
-      timeframe: form.timeframe,
-      notes: form.notes,
-    });
-    onReload();
+    setFormError(null);
+    const entryPrice = Number(form.entryPrice);
+    const stopLoss = Number(form.stopLoss);
+    const takeProfit = Number(form.takeProfit);
+    const lotSize = Number(form.lotSize);
+    if (
+      !Number.isFinite(entryPrice) || entryPrice <= 0 ||
+      !Number.isFinite(stopLoss) || stopLoss <= 0 ||
+      !Number.isFinite(takeProfit) || takeProfit <= 0 ||
+      !Number.isFinite(lotSize) || lotSize <= 0
+    ) {
+      setFormError('Entry, SL, TP, and Lot Size must all be positive numbers.');
+      return;
+    }
+    try {
+      await api.createTrade({
+        source: form.source,
+        direction: form.direction,
+        entryPrice,
+        stopLoss,
+        takeProfit,
+        lotSize,
+        timeframe: form.timeframe,
+        notes: form.notes,
+      });
+      setForm((prev) => ({ ...prev, notes: '' }));
+      onReload();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to record trade.');
+    }
   };
 
   const handleClose = async (id: string) => {
-    if (!exitPrice) return;
-    await api.closeTrade(id, Number(exitPrice));
-    setClosingId(null);
-    setExitPrice('');
-    onReload();
+    setFormError(null);
+    const parsedExit = Number(exitPrice);
+    if (!Number.isFinite(parsedExit) || parsedExit <= 0) {
+      setFormError('Enter a valid positive exit price.');
+      return;
+    }
+    try {
+      await api.closeTrade(id, parsedExit);
+      setClosingId(null);
+      setExitPrice('');
+      onReload();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Unable to close trade.');
+    }
   };
 
   const activeStats =
@@ -124,6 +153,12 @@ export const TradesWorkspace: React.FC<Props> = ({ trades, stats, onReload }) =>
           </div>
         ))}
       </div>
+
+      {formError && (
+        <div className="rounded-xl border border-bear/40 bg-bear/15 px-3 py-2 text-xs text-bear-bright">
+          {formError}
+        </div>
+      )}
 
       {/* Log New Trade */}
       <form
