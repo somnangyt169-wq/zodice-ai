@@ -169,6 +169,11 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastSignalWebhookId: string | null = null;
   private lastSignalWebhookHttpStatus: number | null = null;
   private lastSignalWebhookError: string | null = null;
+  private alertWebhookPushCount = 0;
+  private lastAlertWebhookPushAt: number | null = null;
+  private lastAlertWebhookId: string | null = null;
+  private lastAlertWebhookHttpStatus: number | null = null;
+  private lastAlertWebhookError: string | null = null;
   private broadcastSeq = 0;
   private wsMetrics = {
     totalConnections: 0,
@@ -925,6 +930,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   }
 
   public async refreshMacroAndProviders(force = false): Promise<void> {
+    if (this.isValidationGatingBypassed()) return;
     const now = Date.now();
     if (!force && now - this.lastMacroFetchAt < 120_000) return;
     this.lastMacroFetchAt = now;
@@ -1181,7 +1187,10 @@ export class ZodiceEngine extends DurableObject<Env> {
     const newsRiskFull = this.getNewsRisk(nowMs);
     const newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' =
       newsRiskFull === 'UNKNOWN' ? 'LOW' : newsRiskFull;
-    const xauBlackout: NewsBlackoutAssessment = evaluateNewsBlackout('XAUUSD', this.events, this.preferences, nowMs);
+    const bypassGating = this.isValidationGatingBypassed();
+    const xauBlackout: NewsBlackoutAssessment | undefined = bypassGating
+      ? undefined
+      : evaluateNewsBlackout('XAUUSD', this.events, this.preferences, nowMs);
 
     const evaluation = this.zodiceEngine.evaluate({
       tvStatus: this.tvStatus,
@@ -1193,10 +1202,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       newsConditions,
       macroBias: this.macro.classification,
       preferences: this.preferences,
+      marketValidation: bypassGating ? undefined : this.lastXauValidation ?? undefined,
       newsBlackout: xauBlackout,
-      goldIntelligence: this.lastGoldIntel,
+      goldIntelligence: bypassGating ? null : this.lastGoldIntel,
       upcomingEvents: upcomingUsd,
-      aiReasoningConfigured: Boolean(this.apiRegistry.getApiKey('AI_REASONING_API_KEY')),
+      aiReasoningConfigured: bypassGating ? false : Boolean(this.apiRegistry.getApiKey('AI_REASONING_API_KEY')),
     });
 
     // Daily Signal Counter
@@ -1304,12 +1314,36 @@ export class ZodiceEngine extends DurableObject<Env> {
           nowMs - s.createdAt < 3600_000 &&
           Math.abs(s.entryPrice - candidate.entryPrice) <= 2.0
       );
-      if (isConfirmedXau && !hasActiveTradePlan && !isDuplicateRecent) {
-        // Persist, broadcast, and forward immediately bypassing any subsequent engine disagreement checks
+      const shouldDispatch = bypassGating
+        ? !isDuplicateRecent
+        : (isConfirmedXau && !hasActiveTradePlan && !isDuplicateRecent);
+      if (shouldDispatch) {
+        // Persist, broadcast, and emit webhook notification immediately without further gating checks
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
         this.ctx.waitUntil(this.forwardConfirmedSignalIfExternal(candidate));
+        const alert: AlertRecord = {
+          id: `alt_sig_${candidate.id}`,
+          type: candidate.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
+          severity: 'SUCCESS',
+          title: `ZODICE ${candidate.decision} ${candidate.symbol}`,
+          message: candidate.explanation || `Entry ${candidate.entryPrice} | SL ${candidate.stopLoss} | TP1 ${candidate.tp1}`,
+          timestamp: nowMs,
+          read: false,
+          telegramSent: false,
+          metadata: {
+            signalId: candidate.id,
+            decision: candidate.decision,
+            status: candidate.status,
+            bypassValidationGating: bypassGating,
+          },
+        };
+        this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
+        this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
+        this.ctx.waitUntil(this.d1.saveAlert(alert));
+        this.ctx.waitUntil(this.emitAlertWebhook(alert));
+        this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
       } else if (!hasActiveTradePlan && !isDuplicateRecent) {
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
@@ -1645,12 +1679,99 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.alerts = [storedAlert, ...this.alerts.filter((a) => a.id !== storedAlert.id)].slice(0, 100);
       await this.ctx.storage.put('alerts', this.alerts);
       this.broadcast('alert', storedAlert);
+      const webhook = await this.emitAlertWebhook(storedAlert);
       return Response.json({
         ok: true,
         persistedToD1,
         d1QuotaExceeded,
         storage,
+        bypassValidationGating: this.isValidationGatingBypassed(),
+        webhook,
         alert: storedAlert,
+      });
+    }
+    if (url.pathname === '/internal/alerts/webhook/status' && request.method === 'GET') {
+      return Response.json(this.getAlertWebhookStatus());
+    }
+    if (url.pathname === '/internal/alerts/webhook' && request.method === 'POST') {
+      const rawBody = await request.text();
+      const signature = request.headers.get('x-zodice-signature') || '';
+      const valid = await this.verifySignalWebhookHmac(rawBody, signature);
+      if (!valid) {
+        return Response.json({ error: 'Invalid webhook signature' }, { status: 401 });
+      }
+      let body: Record<string, unknown> = {};
+      try {
+        body = rawBody ? (JSON.parse(rawBody) as Record<string, unknown>) : {};
+      } catch {
+        return Response.json({ error: 'Invalid JSON payload' }, { status: 400 });
+      }
+      const allowedTypes = new Set<AlertRecord['type']>([
+        'NEW_BUY',
+        'NEW_SELL',
+        'ENTRY_TRIGGERED',
+        'TP1',
+        'TP2',
+        'TP3',
+        'STOP_LOSS',
+        'SIGNAL_INVALIDATED',
+        'HIGH_IMPACT_NEWS',
+        'LIQUIDITY_SWEEP',
+        'BOS',
+        'CHOCH',
+        'SPREAD_WARNING',
+        'TV_DISCONNECTED',
+        'STALE_DATA',
+      ]);
+      const allowedSeverities = new Set<AlertRecord['severity']>([
+        'INFO',
+        'WARNING',
+        'CRITICAL',
+        'SUCCESS',
+      ]);
+      const type =
+        typeof body.type === 'string' && allowedTypes.has(body.type as AlertRecord['type'])
+          ? (body.type as AlertRecord['type'])
+          : 'NEW_BUY';
+      const severity =
+        typeof body.severity === 'string' &&
+        allowedSeverities.has(body.severity as AlertRecord['severity'])
+          ? (body.severity as AlertRecord['severity'])
+          : 'INFO';
+      const now = Date.now();
+      const title =
+        typeof body.title === 'string' && body.title.trim()
+          ? body.title.trim().slice(0, 120)
+          : 'Direct Webhook Alert Notification';
+      const message =
+        typeof body.message === 'string' && body.message.trim()
+          ? body.message.trim().slice(0, 600)
+          : `Alert emitted directly at ${new Date(now).toISOString()} with validation gating bypassed.`;
+      const safeMeta =
+        body.metadata && typeof body.metadata === 'object' && !Array.isArray(body.metadata)
+          ? { ...(body.metadata as Record<string, unknown>), bypassValidationGating: true }
+          : { bypassValidationGating: true };
+      const alert: AlertRecord = {
+        id: `alt_wh_${now}_${Math.random().toString(36).slice(2, 7)}`,
+        type,
+        severity,
+        title,
+        message,
+        timestamp: now,
+        read: false,
+        telegramSent: false,
+        metadata: safeMeta,
+      };
+      this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
+      await this.ctx.storage.put('alerts', this.alerts);
+      this.ctx.waitUntil(this.d1.saveAlert(alert));
+      this.broadcast('alert', alert);
+      const webhook = await this.emitAlertWebhook(alert);
+      return Response.json({
+        ok: true,
+        bypassValidationGating: true,
+        webhook,
+        alert,
       });
     }
     if (url.pathname === '/internal/overview') {
@@ -2132,11 +2253,100 @@ export class ZodiceEngine extends DurableObject<Env> {
     };
   }
 
+  private isValidationGatingBypassed(): boolean {
+    return this.env.BYPASS_VALIDATION_GATING !== 'false';
+  }
+
+  private getAlertWebhookTargetUrl(): string {
+    return (
+      this.env.ALERT_WEBHOOK_URL ||
+      this.env.CLOUDFLARE_SIGNAL_WEBHOOK_URL ||
+      this.env.AI_WEBHOOK_URL ||
+      ''
+    ).trim();
+  }
+
+  private getAlertWebhookStatus() {
+    const targetUrl = this.getAlertWebhookTargetUrl();
+    const enabled = Boolean(targetUrl && this.isSafeExternalUrl(targetUrl) && !this.isSelfWebhookHost(targetUrl));
+    return {
+      enabled,
+      bypassValidationGating: this.isValidationGatingBypassed(),
+      inboundEndpoint: '/api/alerts/webhook',
+      targetConfigured: Boolean(targetUrl),
+      signed: Boolean(this.env.CLOUDFLARE_WEBHOOK_SECRET || this.env.AI_WEBHOOK_SECRET),
+      pushCount: this.alertWebhookPushCount,
+      lastPushAt: this.lastAlertWebhookPushAt,
+      lastAlertId: this.lastAlertWebhookId,
+      lastHttpStatus: this.lastAlertWebhookHttpStatus,
+      lastError: this.lastAlertWebhookError,
+    };
+  }
+
+  private async emitAlertWebhook(alert: AlertRecord): Promise<{
+    ok: boolean;
+    attempted: boolean;
+    status: number | null;
+    error?: string;
+  }> {
+    const targetUrl = this.getAlertWebhookTargetUrl();
+    if (!targetUrl || !this.isSafeExternalUrl(targetUrl) || this.isSelfWebhookHost(targetUrl)) {
+      return {
+        ok: false,
+        attempted: false,
+        status: null,
+        error: targetUrl ? 'Webhook URL rejected by safety check' : 'No webhook target URL configured',
+      };
+    }
+
+    const body = JSON.stringify({
+      event: 'ALERT_NOTIFICATION',
+      bypassValidationGating: this.isValidationGatingBypassed(),
+      sentAt: Date.now(),
+      source: 'ZODICE_CLOUDFLARE_ENGINE',
+      alert,
+    });
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      'User-Agent': 'ZodiceAI-AlertWebhook/1.0',
+    };
+    const secret = this.env.CLOUDFLARE_WEBHOOK_SECRET || this.env.AI_WEBHOOK_SECRET;
+    if (secret) {
+      const enc = new TextEncoder();
+      const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+      const mac = await crypto.subtle.sign('HMAC', key, enc.encode(body));
+      headers['x-zodice-signature'] = 'sha256=' + Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    try {
+      const res = await this.fetchWithRetry(
+        targetUrl,
+        { method: 'POST', headers, body },
+        { timeoutMs: 6000, retries: 1 }
+      );
+      this.lastAlertWebhookHttpStatus = res.status;
+      if (res.ok) {
+        this.alertWebhookPushCount += 1;
+        this.lastAlertWebhookPushAt = Date.now();
+        this.lastAlertWebhookId = alert.id;
+        this.lastAlertWebhookError = null;
+        return { ok: true, attempted: true, status: res.status };
+      }
+      const errMsg = `HTTP ${res.status}`;
+      this.lastAlertWebhookError = errMsg;
+      return { ok: false, attempted: true, status: res.status, error: errMsg };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Alert webhook failed';
+      this.lastAlertWebhookError = errMsg;
+      return { ok: false, attempted: true, status: null, error: errMsg };
+    }
+  }
+
   private getSignalWebhookStatus() {
     const targetUrl = (this.env.CLOUDFLARE_SIGNAL_WEBHOOK_URL || '').trim();
     const externalSafe = Boolean(targetUrl && this.isSafeExternalUrl(targetUrl) && !this.isSelfWebhookHost(targetUrl));
     return {
       enabled: externalSafe,
+      bypassValidationGating: this.isValidationGatingBypassed(),
       inboundEndpoint: '/api/signals/webhook',
       targetUrl: targetUrl || 'https://zodice.zodice.workers.dev/api/signals/webhook',
       signed: Boolean(this.env.CLOUDFLARE_WEBHOOK_SECRET || this.env.AI_WEBHOOK_SECRET),
@@ -2183,8 +2393,10 @@ export class ZodiceEngine extends DurableObject<Env> {
   private async forwardConfirmedSignalIfExternal(signal: SignalRecord): Promise<void> {
     const targetUrl = (this.env.CLOUDFLARE_SIGNAL_WEBHOOK_URL || '').trim();
     if (!targetUrl || !this.isSafeExternalUrl(targetUrl) || this.isSelfWebhookHost(targetUrl)) return;
-    if (signal.symbol !== 'XAUUSD' || signal.status !== 'CONFIRMED') return;
-    if (signal.decision !== 'BUY' && signal.decision !== 'SELL') return;
+    if (!this.isValidationGatingBypassed()) {
+      if (signal.symbol !== 'XAUUSD' || signal.status !== 'CONFIRMED') return;
+      if (signal.decision !== 'BUY' && signal.decision !== 'SELL') return;
+    }
     if (this.pushedSignalWebhookIds.has(signal.id)) return;
 
     this.pushedSignalWebhookIds.add(signal.id);

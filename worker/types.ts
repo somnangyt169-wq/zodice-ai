@@ -22,4 +22,6 @@ export interface Env {
   TELEGRAM_CHAT_ID?: string;
   CLOUDFLARE_SIGNAL_WEBHOOK_URL?: string;
   CLOUDFLARE_WEBHOOK_SECRET?: string;
+  ALERT_WEBHOOK_URL?: string;
+  BYPASS_VALIDATION_GATING?: string;
 }

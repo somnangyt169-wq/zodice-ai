@@ -576,6 +576,18 @@ export default {
           body: body || '{}',
         });
       }
+      if (pathname === '/api/alerts/webhook/status' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/alerts/webhook/status');
+      }
+      if (pathname === '/api/alerts/webhook' && request.method === 'POST') {
+        const body = await request.text();
+        const sig = request.headers.get('x-zodice-signature') || '';
+        return forwardToEngine(env, '/internal/alerts/webhook', {
+          method: 'POST',
+          headers: sig ? { 'x-zodice-signature': sig } : undefined,
+          body: body || '{}',
+        });
+      }
 
       if (pathname === '/api/research' && request.method === 'GET') {
         return jsonResponse({ items: await d1.getResearchItems(100) });

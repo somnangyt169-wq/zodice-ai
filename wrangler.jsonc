@@ -30,5 +30,8 @@
       "tag": "v1",
       "new_sqlite_classes": ["ZodiceEngine"]
     }
-  ]
+  ],
+  "vars": {
+    "BYPASS_VALIDATION_GATING": "true"
+  }
 }
