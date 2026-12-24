@@ -264,19 +264,36 @@ export class ApiProviderRegistry {
     const start = Date.now();
     if (probeUrl && /^https?:\/\//i.test(probeUrl)) {
       try {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 6000);
-        const res = await fetch(probeUrl, { method: 'GET', headers, signal: controller.signal });
-        clearTimeout(timer);
-        if (!res.ok) {
-          const status: ApiConnectionStatus = res.status === 429 ? 'RATE_LIMITED' : res.status === 401 || res.status === 403 ? 'DISCONNECTED' : 'DEGRADED';
-          this.markFailure(resolvedId, `HTTP ${res.status}`, status);
-          return { ok: false, status: this.states.get(resolvedId)!, message: `Endpoint returned HTTP ${res.status}` };
+        const probeUrls =
+          !customEndpoint && resolvedId === 'fmp_gold'
+            ? [
+                'https://financialmodelingprep.com/stable/quote?symbol=XAUUSD',
+                'https://financialmodelingprep.com/stable/quote?symbol=GCUSD',
+              ]
+            : [probeUrl];
+        let lastStatus = 0;
+        for (const candidateUrl of probeUrls) {
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 6000);
+          try {
+            const res = await fetch(candidateUrl, { method: 'GET', headers, signal: controller.signal });
+            if (res.ok) {
+              const latency = Date.now() - start;
+              cur.requestCount += 1;
+              this.markSuccess(resolvedId, latency, 'REALTIME');
+              return { ok: true, status: this.states.get(resolvedId)!, message: `Connected (${latency}ms)` };
+            }
+            lastStatus = res.status;
+            if (res.status === 401 || res.status === 403 || res.status === 429) {
+              break;
+            }
+          } finally {
+            clearTimeout(timer);
+          }
         }
-        const latency = Date.now() - start;
-        cur.requestCount += 1;
-        this.markSuccess(resolvedId, latency, 'REALTIME');
-        return { ok: true, status: this.states.get(resolvedId)!, message: `Connected (${latency}ms)` };
+        const status: ApiConnectionStatus = lastStatus === 429 ? 'RATE_LIMITED' : lastStatus === 401 || lastStatus === 403 ? 'DISCONNECTED' : 'DEGRADED';
+        this.markFailure(resolvedId, `HTTP ${lastStatus}`, status);
+        return { ok: false, status: this.states.get(resolvedId)!, message: `Endpoint returned HTTP ${lastStatus}` };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Connection failed';
         this.markFailure(resolvedId, msg, 'DEGRADED');

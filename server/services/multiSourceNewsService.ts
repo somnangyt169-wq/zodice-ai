@@ -254,7 +254,7 @@ export class MultiSourceNewsService {
         await Promise.allSettled(
           rssFeeds.map(async (feed) => {
             const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 2500);
+            const timer = setTimeout(() => controller.abort(), 5000);
             try {
               const res = await fetch(feed.url, {
                 signal: controller.signal,

@@ -930,81 +930,118 @@ export class ZodiceEngine extends DurableObject<Env> {
   }
 
   public async refreshMacroAndProviders(force = false): Promise<void> {
-    if (this.isValidationGatingBypassed()) return;
     const now = Date.now();
-    if (!force && now - this.lastMacroFetchAt < 120_000) return;
+    const hasUnpolledConfigured = this.apiRegistry
+      .getAllStatuses()
+      .some((p) => p.enabled && p.configured && p.status === 'DISCONNECTED' && p.requestCount === 0);
+    if (!force && !hasUnpolledConfigured && this.lastMacroFetchAt > 0 && now - this.lastMacroFetchAt < 120_000) {
+      return;
+    }
     this.lastMacroFetchAt = now;
     const tvTask = (async () => {
-      const t0 = Date.now();
-      try {
-        const [cfdRes, globalRes] = await Promise.all([
-          this.fetchWithRetry(
-            'https://scanner.tradingview.com/cfd/scan',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                symbols: { tickers: ['TVC:DXY', 'OANDA:XAGUSD'] },
-                columns: ['close', 'open', 'change'],
-              }),
-            },
-            { timeoutMs: 4500, retries: 1 }
-          ),
-          this.fetchWithRetry(
-            'https://scanner.tradingview.com/global/scan',
-            {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                symbols: { tickers: ['TVC:US10Y'] },
-                columns: ['close', 'open', 'change'],
-              }),
-            },
-            { timeoutMs: 4500, retries: 1 }
-          ),
-        ]);
-        const cfdJson = cfdRes.ok ? ((await cfdRes.json()) as { data?: Array<{ s?: string; d?: number[] }> }) : { data: [] };
-        const globalJson = globalRes.ok ? ((await globalRes.json()) as { data?: Array<{ s?: string; d?: number[] }> }) : { data: [] };
-        const res = { ok: cfdRes.ok || globalRes.ok, status: cfdRes.status };
-        if (res.ok) {
-          const rows = [...(cfdJson.data ?? []), ...(globalJson.data ?? [])];
-          if (rows.length > 0) {
-            this.apiRegistry.markSuccess('tv_macro_scanner', Date.now() - t0, 'REALTIME');
-            const dxy = rows.find((r) => r.s === 'TVC:DXY')?.d;
-            const us10y = rows.find((r) => r.s === 'TVC:US10Y')?.d;
-            const factors = this.macro.factors.map((f) => {
-              if (f.category === 'DXY' && dxy && dxy[0]) {
-                const chg = Number((dxy[2] ?? 0).toFixed(2));
-                return {
-                  ...f,
-                  value: `${dxy[0].toFixed(3)} (${chg >= 0 ? '+' : ''}${chg}%)`,
-                  bias: (chg <= -0.15 ? 'BULLISH GOLD' : chg >= 0.15 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
-                  source: 'TradingView (TVC:DXY)',
-                  updatedAt: now,
-                  isConnectedSource: true,
-                };
-              }
-              if (f.category === 'TREASURY_YIELDS' && us10y && us10y[0]) {
-                const chg = Number((us10y[2] ?? 0).toFixed(2));
-                const realSuffix = this.fredQuotes.dfii10 ? ` · Real ${this.fredQuotes.dfii10.price}%` : '';
-                return {
-                  ...f,
-                  value: `${us10y[0].toFixed(3)}% (${chg >= 0 ? '+' : ''}${chg}%)${realSuffix}`,
-                  bias: (chg <= -0.4 ? 'BULLISH GOLD' : chg >= 0.4 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
-                  source: this.fredQuotes.dfii10 ? 'TradingView + FRED (DGS10 / DFII10)' : 'TradingView (TVC:US10Y)',
-                  updatedAt: now,
-                  isConnectedSource: true,
-                };
-              }
-              return f;
-            });
-            this.macro = { ...this.macro, factors, updatedAt: now };
+      const tvRes = await this.apiRegistry.fetchWithCache(
+        'tv_macro_scanner',
+        'macro:tv_quotes',
+        async () => {
+          const [cfdRes, globalRes, americaRes] = await Promise.all([
+            this.fetchWithRetry(
+              'https://scanner.tradingview.com/cfd/scan',
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  symbols: { tickers: ['TVC:DXY', 'OANDA:XAGUSD'] },
+                  columns: ['close', 'open', 'change'],
+                }),
+              },
+              { timeoutMs: 4500, retries: 1 }
+            ),
+            this.fetchWithRetry(
+              'https://scanner.tradingview.com/global/scan',
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  symbols: { tickers: ['TVC:US10Y'] },
+                  columns: ['close', 'open', 'change'],
+                }),
+              },
+              { timeoutMs: 4500, retries: 1 }
+            ),
+            this.fetchWithRetry(
+              'https://scanner.tradingview.com/america/scan',
+              {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                  symbols: { tickers: ['SP:SPX'] },
+                  columns: ['close', 'open', 'change'],
+                }),
+              },
+              { timeoutMs: 4500, retries: 1 }
+            ),
+          ]);
+          const cfdJson = cfdRes.ok ? ((await cfdRes.json()) as { data?: Array<{ s?: string; d?: number[] }> }) : { data: [] };
+          const globalJson = globalRes.ok ? ((await globalRes.json()) as { data?: Array<{ s?: string; d?: number[] }> }) : { data: [] };
+          const americaJson = americaRes.ok ? ((await americaRes.json()) as { data?: Array<{ s?: string; d?: number[] }> }) : { data: [] };
+          const rows = [...(cfdJson.data ?? []), ...(globalJson.data ?? []), ...(americaJson.data ?? [])];
+          if (rows.length === 0) {
+            throw new Error(
+              cfdRes.ok || globalRes.ok || americaRes.ok
+                ? 'TradingView macro quotes returned empty'
+                : `HTTP ${cfdRes.status || globalRes.status || americaRes.status}`
+            );
           }
-        } else {
-          this.apiRegistry.markFailure('tv_macro_scanner', `HTTP ${res.status}`, 'DEGRADED');
-        }
-      } catch (err) {
-        this.apiRegistry.markFailure('tv_macro_scanner', err instanceof Error ? err.message : 'Macro error', 'DEGRADED');
+          return rows;
+        },
+        120_000
+      );
+
+      if (tvRes.ok && tvRes.data.length > 0) {
+        const rows = tvRes.data;
+        const dxy = rows.find((r) => r.s === 'TVC:DXY')?.d;
+        const us10y = rows.find((r) => r.s === 'TVC:US10Y')?.d;
+        const silver = rows.find((r) => r.s === 'OANDA:XAGUSD')?.d;
+        const spx = rows.find((r) => r.s === 'SP:SPX')?.d;
+        const factors = this.macro.factors.map((f) => {
+          if (f.category === 'DXY' && dxy && dxy[0]) {
+            const chg = Number((dxy[2] ?? 0).toFixed(2));
+            return {
+              ...f,
+              value: `${dxy[0].toFixed(3)} (${chg >= 0 ? '+' : ''}${chg}%)`,
+              bias: (chg <= -0.15 ? 'BULLISH GOLD' : chg >= 0.15 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
+              source: 'TradingView (TVC:DXY)',
+              updatedAt: now,
+              isConnectedSource: true,
+            };
+          }
+          if (f.category === 'TREASURY_YIELDS' && us10y && us10y[0]) {
+            const chg = Number((us10y[2] ?? 0).toFixed(2));
+            const realSuffix = this.fredQuotes.dfii10 ? ` · Real ${this.fredQuotes.dfii10.price}%` : '';
+            return {
+              ...f,
+              value: `${us10y[0].toFixed(3)}% (${chg >= 0 ? '+' : ''}${chg}%)${realSuffix}`,
+              bias: (chg <= -0.4 ? 'BULLISH GOLD' : chg >= 0.4 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
+              source: this.fredQuotes.dfii10 ? 'TradingView + FRED (DGS10 / DFII10)' : 'TradingView (TVC:US10Y)',
+              updatedAt: now,
+              isConnectedSource: true,
+            };
+          }
+          if (f.category === 'GOLD_DEMAND' && silver && silver[0]) {
+            const silverChg = Number((silver[2] ?? 0).toFixed(2));
+            const spxPart = spx && spx[0] ? ` | SPX: ${spx[0].toFixed(1)} (${Number((spx[2] ?? 0).toFixed(2))}%)` : '';
+            return {
+              ...f,
+              value: `Silver: ${silver[0].toFixed(2)} (${silverChg}%)${spxPart}`,
+              bias: (silverChg > 0.25 ? 'BULLISH GOLD' : silverChg < -0.25 ? 'BEARISH GOLD' : 'NEUTRAL') as MacroAssessment['classification'],
+              source: spx && spx[0] ? 'TradingView (OANDA:XAGUSD, SP:SPX)' : 'TradingView (OANDA:XAGUSD)',
+              updatedAt: now,
+              isConnectedSource: true,
+            };
+          }
+          return f;
+        });
+        this.macro = { ...this.macro, factors, updatedAt: now };
       }
     })();
 
@@ -1078,6 +1115,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     const tvSymbol = this.preferences.tradingViewXauSymbol || 'FX:XAUUSD';
     // 1. Primary: TradingView Scanner CFD endpoint
     try {
+      const t0 = Date.now();
       const res = await this.fetchWithRetry(
         'https://scanner.tradingview.com/cfd/scan',
         {
@@ -1121,7 +1159,7 @@ export class ZodiceEngine extends DurableObject<Env> {
             source: 'TRADINGVIEW',
           };
           this.ingestTick(tick);
-          this.apiRegistry.markSuccess('tv_market', 120, 'REALTIME');
+          this.apiRegistry.markSuccess('tv_market', Math.max(1, Date.now() - t0), 'REALTIME');
           this.broadcast('tick', tick);
           this.broadcast('tv_status', this.tvStatus);
           return true;
