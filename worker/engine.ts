@@ -27,6 +27,14 @@ import type {
   V3IntelligenceBundle,
   ZodiceDecisionSummary,
 } from '../shared/types.js';
+import {
+  SIGNAL_DEDUP_WINDOW_MS,
+  SignalDeduplicator,
+  dedupeAlertsForDisplay,
+  extractAlertAssetPair,
+  extractAlertSignalId,
+  extractSignalTimestamp,
+} from '../shared/signalDeduplication.js';
 import type { AppDatabase } from '../server/db/database.js';
 import { IndicatorEngine } from '../server/engines/indicatorEngine.js';
 import { ChartAnalyzerEngine } from '../server/engines/chartAnalyzerEngine.js';
@@ -164,6 +172,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private lastAiAnalysisAt: number | null = null;
   private lastWebhookCallbackAt: number | null = null;
   private readonly pushedSignalWebhookIds = new Set<string>();
+  private readonly signalDeduplicator = new SignalDeduplicator(SIGNAL_DEDUP_WINDOW_MS);
   private signalWebhookPushCount = 0;
   private lastSignalWebhookPushAt: number | null = null;
   private lastSignalWebhookId: string | null = null;
@@ -1412,10 +1421,25 @@ export class ZodiceEngine extends DurableObject<Env> {
           nowMs - s.createdAt < dedupWindowMs &&
           Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist
       );
+      const strictDedup = this.signalDeduplicator.check(candidate, this.signals, {
+        now: nowMs,
+        allowStatusTransition: false,
+      });
+      const isSuppressedDuplicate = isDuplicateRecent || strictDedup.isDuplicate;
       const shouldDispatch = bypassGating
-        ? !isDuplicateRecent
-        : (isConfirmedXau && !isDuplicateRecent);
-      if (shouldDispatch) {
+        ? !isSuppressedDuplicate
+        : (isConfirmedXau && !isSuppressedDuplicate);
+      if (isSuppressedDuplicate) {
+        const matched = this.signals.find(
+          (s) =>
+            (strictDedup.matchedId && s.id === strictDedup.matchedId) ||
+            (s.decision === candidate.decision &&
+              nowMs - s.createdAt < dedupWindowMs &&
+              Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist)
+        );
+        if (matched) this.latestSignal = matched;
+      } else if (shouldDispatch) {
+        this.signalDeduplicator.record(candidate, nowMs);
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
@@ -1431,19 +1455,25 @@ export class ZodiceEngine extends DurableObject<Env> {
           telegramSent: false,
           metadata: {
             signalId: candidate.id,
+            symbol: candidate.symbol,
+            signalTimestamp: extractSignalTimestamp(candidate, nowMs),
             decision: candidate.decision,
             status: candidate.status,
             confidenceScore: candidateScore,
             bypassValidationGating: bypassGating,
           },
         };
-        this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
+        this.alerts = dedupeAlertsForDisplay(
+          [alert, ...this.alerts.filter((a) => a.id !== alert.id)],
+          SIGNAL_DEDUP_WINDOW_MS
+        ).slice(0, 100);
         this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
         this.ctx.waitUntil(this.d1.saveAlert(alert));
         this.ctx.waitUntil(this.emitAlertWebhook(alert));
         this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
-      } else if (!isDuplicateRecent) {
+      } else {
+        this.signalDeduplicator.record(candidate, nowMs);
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.latestSignal = candidate;
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
@@ -1458,19 +1488,25 @@ export class ZodiceEngine extends DurableObject<Env> {
           telegramSent: false,
           metadata: {
             signalId: candidate.id,
+            symbol: candidate.symbol,
+            signalTimestamp: extractSignalTimestamp(candidate, nowMs),
             decision: candidate.decision,
             status: candidate.status,
             entryPrice: candidate.entryPrice,
             confidenceScore: candidateScore,
           },
         };
-        this.alerts = [alert, ...this.alerts.filter((a) => a.id !== alert.id)].slice(0, 100);
+        this.alerts = dedupeAlertsForDisplay(
+          [alert, ...this.alerts.filter((a) => a.id !== alert.id)],
+          SIGNAL_DEDUP_WINDOW_MS
+        ).slice(0, 100);
         this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
         this.ctx.waitUntil(this.d1.saveAlert(alert));
         this.ctx.waitUntil(this.emitAlertWebhook(alert));
         this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
-      } else if (forceSignalSave && activeTradePlan) {
+      }
+      if (forceSignalSave && activeTradePlan) {
         this.latestSignal = activeTradePlan;
       }
     } else {
@@ -1737,31 +1773,43 @@ export class ZodiceEngine extends DurableObject<Env> {
     if (url.pathname === '/internal/alerts' && request.method === 'GET') {
       const degraded = isD1QuotaCooldownActive();
       const existingSignalIds = new Set(
-        this.alerts
-          .map((a) => (a.metadata?.signalId ? String(a.metadata.signalId) : a.id.startsWith('alt_sig_') ? a.id.slice(8) : ''))
-          .filter(Boolean)
+        this.alerts.map((a) => extractAlertSignalId(a)).filter(Boolean)
       );
       let backfilled = false;
       for (const s of this.signals.slice(0, 50)) {
-        if ((s.decision === 'BUY' || s.decision === 'SELL') && !existingSignalIds.has(s.id)) {
+        const sTs = extractSignalTimestamp(s);
+        const hasCloseAlert = this.alerts.some(
+          (a) =>
+            extractAlertAssetPair(a) === s.symbol &&
+            (a.type === 'NEW_BUY' || a.type === 'NEW_SELL') &&
+            Math.abs((a.timestamp || 0) - sTs) <= SIGNAL_DEDUP_WINDOW_MS
+        );
+        if ((s.decision === 'BUY' || s.decision === 'SELL') && !existingSignalIds.has(s.id) && !hasCloseAlert) {
           const alert: AlertRecord = {
             id: `alt_sig_${s.id}`,
             type: s.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
             severity: s.status === 'STOP LOSS HIT' ? 'WARNING' : 'SUCCESS',
             title: `ZODICE ${s.decision} Signal: ${s.symbol}`,
             message: s.explanation || `Entry ${s.entryPrice} · SL ${s.stopLoss} · TP1 ${s.tp1}`,
-            timestamp: s.createdAt,
+            timestamp: sTs,
             read: false,
             telegramSent: false,
-            metadata: { signalId: s.id, decision: s.decision, status: s.status, entryPrice: s.entryPrice },
+            metadata: {
+              signalId: s.id,
+              symbol: s.symbol,
+              signalTimestamp: sTs,
+              decision: s.decision,
+              status: s.status,
+              entryPrice: s.entryPrice,
+            },
           };
           this.alerts.push(alert);
           existingSignalIds.add(s.id);
           backfilled = true;
         }
       }
+      this.alerts = dedupeAlertsForDisplay(this.alerts, SIGNAL_DEDUP_WINDOW_MS).slice(0, 100);
       if (backfilled) {
-        this.alerts = this.alerts.sort((a, b) => b.timestamp - a.timestamp).slice(0, 100);
         this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
       }
       return Response.json({
@@ -2209,6 +2257,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         };
       }
       this.pushedSignalWebhookIds.clear();
+      this.signalDeduplicator.reset();
       const overview = this.buildOverview();
       this.broadcast('overview', overview);
       return Response.json({ ok: true, clearedAt: Date.now(), overview });
@@ -2278,6 +2327,20 @@ export class ZodiceEngine extends DurableObject<Env> {
           bypassDisagreementChecks: true,
         });
       }
+      const dedupCheck = this.signalDeduplicator.check(candidate as SignalRecord, this.signals, {
+        allowStatusTransition: true,
+      });
+      if (dedupCheck.isDuplicate) {
+        return Response.json({
+          ok: true,
+          synced: false,
+          skipped: true,
+          reason: dedupCheck.reason || 'Duplicate signal suppressed within 60-second window',
+          id: candidate.id,
+          status: existing?.status ?? candidate.status,
+          bypassDisagreementChecks: true,
+        });
+      }
       const now = Date.now();
       const num = (v: unknown, fallback: number): number =>
         typeof v === 'number' && Number.isFinite(v) ? v : fallback;
@@ -2326,6 +2389,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         spreadValid: Boolean(raw.spreadValid ?? true),
         explanation: str(raw.explanation),
       };
+      this.signalDeduplicator.record(sig, now);
       await this.d1.saveSignal(sig);
       this.signals = [sig, ...this.signals.filter((s) => s.id !== sig.id)]
         .sort((a, b) => b.createdAt - a.createdAt)
@@ -2568,6 +2632,10 @@ export class ZodiceEngine extends DurableObject<Env> {
       if (signal.decision !== 'BUY' && signal.decision !== 'SELL') return;
     }
     if (this.pushedSignalWebhookIds.has(signal.id)) return;
+    const dedupCheck = this.signalDeduplicator.check(signal, [], {
+      allowStatusTransition: false,
+    });
+    if (dedupCheck.isDuplicate) return;
 
     this.pushedSignalWebhookIds.add(signal.id);
     if (this.pushedSignalWebhookIds.size > 500) {

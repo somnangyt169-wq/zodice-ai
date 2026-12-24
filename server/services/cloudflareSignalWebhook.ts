@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { SignalRecord } from '../../shared/types.js';
+import { SIGNAL_DEDUP_WINDOW_MS, SignalDeduplicator } from '../../shared/signalDeduplication.js';
 
 export const DEFAULT_CLOUDFLARE_SIGNAL_WEBHOOK_URL =
   'https://zodice.zodice.workers.dev/api/signals/webhook';
@@ -53,6 +54,7 @@ function isSafeWebhookUrl(rawUrl: string): boolean {
  */
 export class CloudflareSignalWebhookService {
   private readonly pushedSignalIds = new Set<string>();
+  private readonly signalDeduplicator = new SignalDeduplicator(SIGNAL_DEDUP_WINDOW_MS);
   private pushCount = 0;
   private lastPushAt: number | null = null;
   private lastSignalId: string | null = null;
@@ -95,6 +97,7 @@ export class CloudflareSignalWebhookService {
 
   public resetCache(): void {
     this.pushedSignalIds.clear();
+    this.signalDeduplicator.reset();
   }
 
   public verifyInboundSignature(rawBody: string, signatureHeader?: string): boolean {
@@ -122,6 +125,10 @@ export class CloudflareSignalWebhookService {
       return { ok: false, status: null, skipped: true, error: 'Webhook disabled or unsafe URL' };
     }
     if (this.pushedSignalIds.has(signal.id)) {
+      return { ok: true, status: 200, skipped: true };
+    }
+    const dedupCheck = this.signalDeduplicator.checkAndRecord(signal);
+    if (dedupCheck.isDuplicate) {
       return { ok: true, status: 200, skipped: true };
     }
 

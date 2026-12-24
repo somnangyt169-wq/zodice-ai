@@ -9,6 +9,7 @@ import type {
   TradeStats,
   UserPreferences,
 } from '../shared/types.js';
+import { SIGNAL_DEDUP_WINDOW_MS, dedupeSignalsForDisplay } from '../shared/signalDeduplication.js';
 import { isD1QuotaCooldownActive, isD1QuotaError, WORKER_DEFAULT_PREFERENCES, WorkerD1Database } from './db.js';
 import type { Env } from './types.js';
 
@@ -222,7 +223,7 @@ export default {
         const ov = (await ovRes.json()) as { zodiceSummary: unknown; signalPerformance: unknown };
         const waitJson = (await waitRes.json().catch(() => ({ filteredWaitCount: 0 }))) as { filteredWaitCount?: number };
         return jsonResponse({
-          signals,
+          signals: dedupeSignalsForDisplay(signals, SIGNAL_DEDUP_WINDOW_MS),
           filteredWaitCount: waitJson.filteredWaitCount ?? 0,
           zodiceSummary: ov.zodiceSummary,
           signalPerformance: ov.signalPerformance,

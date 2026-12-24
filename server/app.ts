@@ -6,6 +6,12 @@ import type { AlertRecord, MarketSymbol, SignalRecord, SignalStatus, Timeframe, 
 import type { PlatformOrchestrator } from './services/orchestrator.js';
 import { routeStrategies } from './engines/strategyRouter.js';
 import { formatInstitutionalJson } from './engines/institutionalJsonFormatter.js';
+import { SIGNAL_DEDUP_WINDOW_MS, dedupeSignalsForDisplay } from '../shared/signalDeduplication.js';
+import {
+  formatSignalForTelegram,
+  resolveTelegramConfig,
+  sendTelegramMessage,
+} from './services/telegramService.js';
 
 export function createApp(
   orchestrator: PlatformOrchestrator,
@@ -212,8 +218,12 @@ export function createApp(
     const limit = Math.min(500, Math.max(1, Number(req.query.limit || 50)));
     const includeWait = String(req.query.includeWait || 'false').toLowerCase() === 'true';
     const overview = orchestrator.getOverview();
+    const dedupedSignals = dedupeSignalsForDisplay(
+      orchestrator.db.getSignals(limit, 'XAUUSD', !includeWait),
+      SIGNAL_DEDUP_WINDOW_MS
+    );
     res.json({
-      signals: orchestrator.db.getSignals(limit, 'XAUUSD', !includeWait),
+      signals: dedupedSignals,
       filteredWaitCount: orchestrator.getFilteredWaitCount(),
       zodiceSummary: overview.zodiceSummary,
       signalPerformance: overview.signalPerformance,
@@ -615,6 +625,46 @@ export function createApp(
     });
   });
 
+  app.get('/api/alerts/telegram/status', (_req, res) => {
+    const cfg = resolveTelegramConfig(orchestrator.db.getPreferences());
+    res.json({
+      configured: cfg.configured,
+      enabled: cfg.enabled,
+      chatIdConfigured: Boolean(cfg.chatId),
+      source: cfg.source,
+    });
+  });
+
+  app.post('/api/alerts/telegram/test', async (_req, res) => {
+    const cfg = resolveTelegramConfig(orchestrator.db.getPreferences());
+    if (!cfg.configured) {
+      res.status(400).json({
+        ok: false,
+        error: 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in server environment secrets first.',
+      });
+      return;
+    }
+    const latest = orchestrator.db.getSignals(1, 'XAUUSD', true)[0];
+    const text = latest
+      ? formatSignalForTelegram(latest)
+      : `🟢 <b>ZODICE AI — Telegram Alert Connected</b>\n` +
+        `<b>Time:</b> ${new Date().toISOString().replace('T', ' ').slice(0, 19)} UTC\n\n` +
+        `Trading alert integration is active and ready to deliver formatted signals.`;
+    const result = await sendTelegramMessage({
+      botToken: cfg.botToken,
+      chatId: cfg.chatId,
+      text,
+      parseMode: 'HTML',
+    });
+    res.status(result.ok ? 200 : 502).json({
+      ok: result.ok,
+      messageId: result.messageId ?? null,
+      status: result.status,
+      error: result.error ?? null,
+      usedLatestSignal: Boolean(latest),
+    });
+  });
+
   // ==================== AI CHAT & SCREENSHOT ====================
   app.post('/api/ai/chat', async (req, res, next) => {
     try {
@@ -735,9 +785,14 @@ export function createApp(
   });
 
   // ==================== SETTINGS & BACKUP ====================
+  const sanitizePrefsForClient = (prefs: UserPreferences): UserPreferences => ({
+    ...prefs,
+    telegramBotToken: prefs.telegramBotToken ? '••••••••' : '',
+  });
+
   app.get('/api/settings', (_req, res) => {
     res.json({
-      preferences: orchestrator.db.getPreferences(),
+      preferences: sanitizePrefsForClient(orchestrator.db.getPreferences()),
       logs: orchestrator.db.getLogs(50),
     });
   });
@@ -746,9 +801,15 @@ export function createApp(
     const current = orchestrator.db.getPreferences();
     const incomingLang = req.body?.language;
     const sanitizedLang = incomingLang === 'km' ? 'km' : incomingLang === 'en' ? 'en' : current.language === 'km' ? 'km' : 'en';
+    const incomingToken = typeof req.body?.telegramBotToken === 'string' ? req.body.telegramBotToken.trim() : '';
+    const nextToken =
+      !incomingToken || incomingToken === '••••••••'
+        ? current.telegramBotToken
+        : incomingToken;
     const updated: UserPreferences = {
       ...current,
       ...req.body,
+      telegramBotToken: nextToken,
       language: sanitizedLang,
       indicators: {
         ...current.indicators,
@@ -774,7 +835,7 @@ export function createApp(
       orchestrator.xauFeed.setTvSymbol(updated.tradingViewXauSymbol);
     }
     orchestrator.runFullAnalysisCycle();
-    res.json({ ok: true, preferences: updated });
+    res.json({ ok: true, preferences: sanitizePrefsForClient(updated) });
   });
 
   app.post('/api/risk/acknowledge', (req, res) => {

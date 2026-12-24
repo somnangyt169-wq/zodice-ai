@@ -45,6 +45,14 @@ import type {
   UserPreferences,
   WorkspaceId,
 } from '../shared/types';
+import {
+  SIGNAL_DEDUP_WINDOW_MS,
+  SignalDeduplicator,
+  dedupeAlertsForDisplay,
+  dedupeSignalsForDisplay,
+  extractAlertAssetPair,
+  extractAlertSignalId,
+} from '../shared/signalDeduplication';
 import { api } from './services/api';
 import { soundAlerts } from './services/soundAlerts';
 import { tNav, TRANSLATIONS, normalizeLanguage } from './i18n/translations';
@@ -373,6 +381,10 @@ export default function App() {
   const [analyzeError, setAnalyzeError] = useState<string | null>(null);
   const analyzeAbortRef = useRef<AbortController | null>(null);
   const analyzingMarketRef = useRef<MarketSymbol | null>(null);
+  const signalDedupRef = useRef<SignalDeduplicator>(new SignalDeduplicator(SIGNAL_DEDUP_WINDOW_MS));
+  const recentDisplayedAlertsRef = useRef<
+    Array<{ id: string; signalId: string; pair: string; type: AlertRecord['type']; title: string; timestamp: number; processedAt: number }>
+  >([]);
 
   const handleToggleSound = () => {
     const nextMuted = !soundMuted;
@@ -426,11 +438,14 @@ export default function App() {
         M5: m5.status === 'fulfilled' && Array.isArray(m5.value.candles) ? m5.value.candles : prev.M5,
       }));
       if (sigRes.status === 'fulfilled') {
-        setSignals(
-          sigRes.value.signals
-            .filter((s) => s.decision === 'BUY' || s.decision === 'SELL')
-            .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)
+        const filtered = dedupeSignalsForDisplay(
+          sigRes.value.signals.filter((s) => s.decision === 'BUY' || s.decision === 'SELL'),
+          SIGNAL_DEDUP_WINDOW_MS
         );
+        for (const s of filtered.slice(0, 20)) {
+          signalDedupRef.current.record(s);
+        }
+        setSignals(filtered);
       }
       if (newsRes.status === 'fulfilled') {
         setEvents(newsRes.value.events);
@@ -440,7 +455,9 @@ export default function App() {
         setTrades(trRes.value.trades);
         setTradeStats(trRes.value.stats);
       }
-      if (altRes.status === 'fulfilled') setAlerts(altRes.value.alerts);
+      if (altRes.status === 'fulfilled') {
+        setAlerts(dedupeAlertsForDisplay(altRes.value.alerts, SIGNAL_DEDUP_WINDOW_MS).slice(0, 100));
+      }
       if (resRes.status === 'fulfilled') setResearchItems(resRes.value.items);
       if (setRes.status === 'fulfilled') {
         const localSaved = loadStoredPreferences();
@@ -644,7 +661,17 @@ export default function App() {
           } else if (msg.type === 'signal_update') {
             const sig = msg.payload as SignalRecord;
             if (sig.decision === 'BUY' || sig.decision === 'SELL') {
-              // Trigger audio + instant alert row + toast notification immediately with ZERO delay
+              const now = Date.now();
+              const dedupCheck = signalDedupRef.current.check(sig, [], {
+                now,
+                allowStatusTransition: true,
+              });
+              if (dedupCheck.isDuplicate) {
+                return;
+              }
+              signalDedupRef.current.record(sig, now);
+
+              // Trigger audio + instant alert row + toast notification only for non-duplicate signals
               if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT' || sig.status === 'TP3 HIT') {
                 soundAlerts.play('TP_HIT');
               } else if (sig.status === 'STOP LOSS HIT') {
@@ -653,15 +680,14 @@ export default function App() {
                 soundAlerts.play(sig.decision === 'BUY' ? 'BUY_SIGNAL' : 'SELL_SIGNAL');
               }
               setSignals((prev) =>
-                [sig, ...prev.filter((s) => s.id !== sig.id)]
-                  .sort((a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt)
-                  .slice(0, 100)
+                dedupeSignalsForDisplay([sig, ...prev.filter((s) => s.id !== sig.id)], SIGNAL_DEDUP_WINDOW_MS).slice(0, 100)
               );
               setOverview((prev) =>
                 prev && prev.latestSignal?.id === sig.id
                   ? { ...prev, latestSignal: sig }
                   : prev
               );
+              const alertTs = sig.createdAt || sig.updatedAt || now;
               const instantAlert: AlertRecord = {
                 id: `alt_sig_${sig.id}`,
                 type:
@@ -681,20 +707,75 @@ export default function App() {
                 message:
                   sig.explanation ||
                   `Entry ${sig.entryPrice} · SL ${sig.stopLoss} · TP1 ${sig.tp1}`,
-                timestamp: sig.updatedAt || sig.createdAt || Date.now(),
+                timestamp: alertTs,
                 read: false,
                 telegramSent: false,
-                metadata: { signalId: sig.id, decision: sig.decision, status: sig.status, entryPrice: sig.entryPrice },
+                metadata: {
+                  signalId: sig.id,
+                  symbol: sig.symbol,
+                  signalTimestamp: alertTs,
+                  decision: sig.decision,
+                  status: sig.status,
+                  entryPrice: sig.entryPrice,
+                },
               };
-              setAlerts((prev) => [instantAlert, ...prev.filter((x) => x.id !== instantAlert.id)].slice(0, 100));
+              recentDisplayedAlertsRef.current = [
+                ...recentDisplayedAlertsRef.current.filter((x) => now - x.processedAt <= SIGNAL_DEDUP_WINDOW_MS),
+                {
+                  id: instantAlert.id,
+                  signalId: sig.id,
+                  pair: sig.symbol,
+                  type: instantAlert.type,
+                  title: instantAlert.title,
+                  timestamp: alertTs,
+                  processedAt: now,
+                },
+              ].slice(-200);
+              setAlerts((prev) =>
+                dedupeAlertsForDisplay([instantAlert, ...prev.filter((x) => x.id !== instantAlert.id)], SIGNAL_DEDUP_WINDOW_MS).slice(0, 100)
+              );
               setToastAlert(instantAlert);
             }
           } else if (msg.type === 'alerts') {
             const incoming = Array.isArray(msg.payload) ? (msg.payload as AlertRecord[]) : [];
-            setAlerts(incoming.slice(0, 100));
+            setAlerts(dedupeAlertsForDisplay(incoming, SIGNAL_DEDUP_WINDOW_MS).slice(0, 100));
           } else if (msg.type === 'alert') {
             const alt = msg.payload as AlertRecord;
-            setAlerts((prev) => [alt, ...prev.filter((x) => x.id !== alt.id)].slice(0, 100));
+            const now = Date.now();
+            const sigId = extractAlertSignalId(alt);
+            const pair = extractAlertAssetPair(alt);
+            const altTs = typeof alt.metadata?.signalTimestamp === 'number'
+              ? alt.metadata.signalTimestamp
+              : alt.timestamp || now;
+            const recent = recentDisplayedAlertsRef.current.filter(
+              (x) => now - x.processedAt <= SIGNAL_DEDUP_WINDOW_MS
+            );
+            const isDupAlert = recent.some((x) => {
+              if (Math.abs(x.timestamp - altTs) > SIGNAL_DEDUP_WINDOW_MS) return false;
+              if (x.id === alt.id) return true;
+              if (sigId && x.signalId === sigId && (!pair || !x.pair || x.pair === pair)) return true;
+              if ((alt.type === 'NEW_BUY' || alt.type === 'NEW_SELL') && x.type === alt.type && pair && x.pair === pair) {
+                return true;
+              }
+              if (x.type === alt.type && x.title === alt.title) return true;
+              return false;
+            });
+            recentDisplayedAlertsRef.current = recent;
+            if (isDupAlert) {
+              return;
+            }
+            recentDisplayedAlertsRef.current.push({
+              id: alt.id,
+              signalId: sigId,
+              pair,
+              type: alt.type,
+              title: alt.title,
+              timestamp: altTs,
+              processedAt: now,
+            });
+            setAlerts((prev) =>
+              dedupeAlertsForDisplay([alt, ...prev.filter((x) => x.id !== alt.id)], SIGNAL_DEDUP_WINDOW_MS).slice(0, 100)
+            );
             setToastAlert(alt);
             if (alt.type === 'NEW_BUY' || alt.type === 'NEW_SELL') {
               soundAlerts.play(alt.type === 'NEW_BUY' ? 'BUY_SIGNAL' : 'SELL_SIGNAL');
@@ -813,11 +894,15 @@ export default function App() {
       if (controller.signal.aborted) return;
       setLastAnalyzedAt(res.analyzedAt ?? Date.now());
       if (res.signal.decision === 'BUY' || res.signal.decision === 'SELL') {
-        setSignals((prev) =>
-          [res.signal, ...prev.filter((s) => s.id !== res.signal.id)].sort(
-            (a, b) => b.createdAt - a.createdAt || b.updatedAt - a.updatedAt
-          )
-        );
+        const dedupCheck = signalDedupRef.current.check(res.signal, [], {
+          allowStatusTransition: true,
+        });
+        if (!dedupCheck.isDuplicate) {
+          signalDedupRef.current.record(res.signal);
+          setSignals((prev) =>
+            dedupeSignalsForDisplay([res.signal, ...prev.filter((s) => s.id !== res.signal.id)], SIGNAL_DEDUP_WINDOW_MS).slice(0, 100)
+          );
+        }
       }
       if (res.overview) {
         setOverview(res.overview);
@@ -1431,6 +1516,8 @@ export default function App() {
                     lastAnalyzedAt={lastAnalyzedAt}
                     analyzeError={analyzeError}
                     onLedgerCleared={(ov) => {
+                      signalDedupRef.current.reset();
+                      recentDisplayedAlertsRef.current = [];
                       setSignals([]);
                       setTrades([]);
                       setAlerts([]);
@@ -1448,6 +1535,8 @@ export default function App() {
                     analyzeError={analyzeError}
                     aiWorkspaceMode
                     onLedgerCleared={(ov) => {
+                      signalDedupRef.current.reset();
+                      recentDisplayedAlertsRef.current = [];
                       setSignals([]);
                       setTrades([]);
                       setAlerts([]);
@@ -1475,11 +1564,15 @@ export default function App() {
                     alerts={alerts}
                     onReload={() => {
                       void api.getAlerts().then((r) => {
-                        if (Array.isArray(r.alerts)) setAlerts(r.alerts);
+                        if (Array.isArray(r.alerts)) {
+                          setAlerts(dedupeAlertsForDisplay(r.alerts, SIGNAL_DEDUP_WINDOW_MS).slice(0, 100));
+                        }
                       }).catch(() => {});
                     }}
                     onAlertCreated={(alert) =>
-                      setAlerts((prev) => [alert, ...prev.filter((x) => x.id !== alert.id)].slice(0, 100))
+                      setAlerts((prev) =>
+                        dedupeAlertsForDisplay([alert, ...prev.filter((x) => x.id !== alert.id)], SIGNAL_DEDUP_WINDOW_MS).slice(0, 100)
+                      )
                     }
                     soundMuted={soundMuted}
                     onToggleSound={handleToggleSound}

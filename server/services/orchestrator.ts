@@ -14,6 +14,14 @@ import type {
   V3IntelligenceBundle,
   ZodiceDecisionSummary,
 } from '../../shared/types.js';
+import {
+  SIGNAL_DEDUP_WINDOW_MS,
+  SignalDeduplicator,
+  dedupeAlertsForDisplay,
+  extractAlertAssetPair,
+  extractAlertSignalId,
+  extractSignalTimestamp,
+} from '../../shared/signalDeduplication.js';
 import type { AppDatabase } from '../db/database.js';
 import { TradingViewMarketService } from '../data/tradingview/tradingViewService.js';
 import { BacktestEngine } from '../engines/backtestEngine.js';
@@ -59,6 +67,7 @@ export class PlatformOrchestrator extends EventEmitter {
   public readonly institutionalAi: InstitutionalAiWebhookEngine;
   public readonly cloudflareWebhook: CloudflareSignalWebhookService;
   private readonly lossReplayEngine: LossAnalysisEngine;
+  private readonly signalDeduplicator = new SignalDeduplicator(SIGNAL_DEDUP_WINDOW_MS);
 
   private lastXauRef: ReferencePriceQuote | null = null;
   private lastXauValidation: MarketDataValidationResult | null = null;
@@ -194,6 +203,7 @@ export class PlatformOrchestrator extends EventEmitter {
     this.awaitingFreshFeed = true;
     this.alertService.resetCache();
     this.cloudflareWebhook.resetCache();
+    this.signalDeduplicator.reset();
     const { resetAt, purged } = this.db.purgeTradingState();
     this.lastResetAt = resetAt;
 
@@ -237,6 +247,7 @@ export class PlatformOrchestrator extends EventEmitter {
   public clearSignalsAndHistory(): SystemOverviewPayload {
     this.alertService.resetCache();
     this.cloudflareWebhook.resetCache();
+    this.signalDeduplicator.reset();
     this.db.clearSignalsAndHistory();
     this.latestSignal = null;
     this.filteredWaitCount = 0;
@@ -277,7 +288,8 @@ export class PlatformOrchestrator extends EventEmitter {
       'EXPIRED',
       'CANCELLED',
     ]);
-    const existing = this.db.getSignals(250, 'XAUUSD', false).find((s) => s.id === signal.id);
+    const recentSignals = this.db.getSignals(250, 'XAUUSD', false);
+    const existing = recentSignals.find((s) => s.id === signal.id);
     if (existing && terminalStatuses.has(existing.status)) {
       return {
         ok: true,
@@ -286,6 +298,19 @@ export class PlatformOrchestrator extends EventEmitter {
         reason: 'Terminal status preserved',
         id: existing.id,
         status: existing.status,
+      };
+    }
+    const dedupCheck = this.signalDeduplicator.check(signal, recentSignals, {
+      allowStatusTransition: true,
+    });
+    if (dedupCheck.isDuplicate) {
+      return {
+        ok: true,
+        synced: false,
+        skipped: true,
+        reason: dedupCheck.reason || 'Duplicate signal suppressed within 60-second window',
+        id: signal.id,
+        status: existing?.status ?? signal.status,
       };
     }
     const now = Date.now();
@@ -335,6 +360,7 @@ export class PlatformOrchestrator extends EventEmitter {
       spreadValid: Boolean(signal.spreadValid ?? true),
       explanation: str(signal.explanation),
     };
+    this.signalDeduplicator.record(normalized, now);
     this.db.saveSignal(normalized);
     if (normalized.status === 'CONFIRMED' || normalized.status === 'LIVE') {
       this.latestSignal = normalized;
@@ -345,7 +371,20 @@ export class PlatformOrchestrator extends EventEmitter {
         normalized.status === 'STOP LOSS HIT' ? 'WARNING' : 'SUCCESS',
         `ZODICE ${normalized.decision} (${normalized.status}): XAUUSD`,
         normalized.explanation || `Entry ${normalized.entryPrice} · SL ${normalized.stopLoss} · TP1 ${normalized.tp1}`,
-        { signalId: normalized.id, decision: normalized.decision, status: normalized.status, entryPrice: normalized.entryPrice },
+        {
+          signalId: normalized.id,
+          symbol: normalized.symbol,
+          signalTimestamp: extractSignalTimestamp(normalized, now),
+          decision: normalized.decision,
+          status: normalized.status,
+          entryPrice: normalized.entryPrice,
+          stopLoss: normalized.stopLoss,
+          tp1: normalized.tp1,
+          tp2: normalized.tp2,
+          tp3: normalized.tp3,
+          rr1: normalized.rr1,
+          confidenceScore: normalized.confidenceScore,
+        },
         600_000,
         `signal:${normalized.id}:${normalized.status}`,
         `alt_sig_${normalized.id}`
@@ -760,21 +799,29 @@ export class PlatformOrchestrator extends EventEmitter {
           nowMs - s.createdAt < dedupWindowMs &&
           Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist
       );
+      const strictDedup = this.signalDeduplicator.check(candidate, allXauSignals, {
+        now: nowMs,
+        allowStatusTransition: false,
+      });
 
       if (!isBuyOrSell || !meetsMinScore) {
         this.filteredWaitCount += 1;
         this.latestSignal = candidate;
-      } else if (isDuplicateRecent) {
-        this.latestSignal = candidate;
+      } else if (isDuplicateRecent || strictDedup.isDuplicate) {
+        // Strict deduplication: suppress generating, saving, dispatching, or alerting duplicate signals
         const matched = allXauSignals.find(
           (s) =>
-            s.decision === candidate.decision &&
-            nowMs - s.createdAt < dedupWindowMs &&
-            Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist
+            (strictDedup.matchedId && s.id === strictDedup.matchedId) ||
+            (s.decision === candidate.decision &&
+              nowMs - s.createdAt < dedupWindowMs &&
+              Math.abs(s.entryPrice - candidate.entryPrice) <= dedupEntryDist)
         );
-        if (matched) this.ensureAlertForSignal(matched);
+        if (matched) {
+          this.latestSignal = matched;
+        }
       } else if (isConfirmedXau) {
-        // Persist alert and signal FIRST, broadcast alert immediately for zero-delay notifications
+        // Record in 60s deduplicator BEFORE persisting/dispatching to prevent race-condition duplicates
+        this.signalDeduplicator.record(candidate, nowMs);
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         void this.alertService.trigger(
@@ -782,7 +829,20 @@ export class PlatformOrchestrator extends EventEmitter {
           'SUCCESS',
           `ZODICE ${candidate.decision} Signal: XAUUSD`,
           candidate.explanation || `Entry ${candidate.entryPrice} · SL ${candidate.stopLoss} · TP1 ${candidate.tp1}`,
-          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice, confidenceScore: candidateScore },
+          {
+            signalId: candidate.id,
+            symbol: candidate.symbol,
+            signalTimestamp: extractSignalTimestamp(candidate, nowMs),
+            decision: candidate.decision,
+            status: candidate.status,
+            entryPrice: candidate.entryPrice,
+            stopLoss: candidate.stopLoss,
+            tp1: candidate.tp1,
+            tp2: candidate.tp2,
+            tp3: candidate.tp3,
+            rr1: candidate.rr1,
+            confidenceScore: candidateScore,
+          },
           600_000,
           `signal:${candidate.id}:${candidate.status}`,
           `alt_sig_${candidate.id}`
@@ -791,6 +851,7 @@ export class PlatformOrchestrator extends EventEmitter {
         void this.cloudflareWebhook.pushConfirmedSignal(candidate);
       } else {
         // Non-CONFIRMED BUY/SELL meeting >= 75 score with no active trade plan
+        this.signalDeduplicator.record(candidate, nowMs);
         this.db.saveSignal(candidate);
         this.latestSignal = candidate;
         void this.alertService.trigger(
@@ -798,7 +859,20 @@ export class PlatformOrchestrator extends EventEmitter {
           'INFO',
           `ZODICE ${candidate.decision} (${candidate.status}): XAUUSD`,
           candidate.explanation || `Entry ${candidate.entryPrice} · SL ${candidate.stopLoss} · TP1 ${candidate.tp1}`,
-          { signalId: candidate.id, decision: candidate.decision, status: candidate.status, entryPrice: candidate.entryPrice, confidenceScore: candidateScore },
+          {
+            signalId: candidate.id,
+            symbol: candidate.symbol,
+            signalTimestamp: extractSignalTimestamp(candidate, nowMs),
+            decision: candidate.decision,
+            status: candidate.status,
+            entryPrice: candidate.entryPrice,
+            stopLoss: candidate.stopLoss,
+            tp1: candidate.tp1,
+            tp2: candidate.tp2,
+            tp3: candidate.tp3,
+            rr1: candidate.rr1,
+            confidenceScore: candidateScore,
+          },
           600_000,
           `signal:${candidate.id}:${candidate.status}`,
           `alt_sig_${candidate.id}`
@@ -902,12 +976,17 @@ export class PlatformOrchestrator extends EventEmitter {
   public ensureAlertForSignal(signal: SignalRecord): AlertRecord | null {
     if (signal.decision !== 'BUY' && signal.decision !== 'SELL') return null;
     const alertId = `alt_sig_${signal.id}`;
+    const signalTs = extractSignalTimestamp(signal);
     const existing = this.db.getAlerts(100);
-    const found = existing.find(
-      (a) =>
-        a.id === alertId ||
-        (a.metadata && String(a.metadata.signalId ?? '') === signal.id)
-    );
+    const found = existing.find((a) => {
+      if (a.id === alertId || extractAlertSignalId(a) === signal.id) return true;
+      const aPair = extractAlertAssetPair(a);
+      return (
+        aPair === signal.symbol &&
+        (a.type === 'NEW_BUY' || a.type === 'NEW_SELL') &&
+        Math.abs((a.timestamp || 0) - signalTs) <= SIGNAL_DEDUP_WINDOW_MS
+      );
+    });
     if (found) return found;
     const alert: AlertRecord = {
       id: alertId,
@@ -922,11 +1001,13 @@ export class PlatformOrchestrator extends EventEmitter {
       message:
         signal.explanation ||
         `Entry ${signal.entryPrice} · SL ${signal.stopLoss} · TP1 ${signal.tp1}`,
-      timestamp: signal.createdAt || Date.now(),
+      timestamp: signalTs,
       read: false,
       telegramSent: false,
       metadata: {
         signalId: signal.id,
+        symbol: signal.symbol,
+        signalTimestamp: signalTs,
         decision: signal.decision,
         status: signal.status,
         entryPrice: signal.entryPrice,
@@ -940,20 +1021,19 @@ export class PlatformOrchestrator extends EventEmitter {
   public ensureSignalAlertsSynced(limit = 100): AlertRecord[] {
     const existing = this.db.getAlerts(limit);
     const coveredSignalIds = new Set(
-      existing
-        .map((a) =>
-          a.metadata?.signalId
-            ? String(a.metadata.signalId)
-            : a.id.startsWith('alt_sig_')
-              ? a.id.slice(8)
-              : ''
-        )
-        .filter(Boolean)
+      existing.map((a) => extractAlertSignalId(a)).filter(Boolean)
     );
     const signals = this.db.getSignals(50, 'XAUUSD', true);
     let backfilled = false;
     for (const s of signals) {
-      if ((s.decision === 'BUY' || s.decision === 'SELL') && !coveredSignalIds.has(s.id)) {
+      const sTs = extractSignalTimestamp(s);
+      const hasCloseAlert = existing.some(
+        (a) =>
+          extractAlertAssetPair(a) === s.symbol &&
+          (a.type === 'NEW_BUY' || a.type === 'NEW_SELL') &&
+          Math.abs((a.timestamp || 0) - sTs) <= SIGNAL_DEDUP_WINDOW_MS
+      );
+      if ((s.decision === 'BUY' || s.decision === 'SELL') && !coveredSignalIds.has(s.id) && !hasCloseAlert) {
         const alert: AlertRecord = {
           id: `alt_sig_${s.id}`,
           type: s.decision === 'BUY' ? 'NEW_BUY' : 'NEW_SELL',
@@ -967,21 +1047,25 @@ export class PlatformOrchestrator extends EventEmitter {
           message:
             s.explanation ||
             `Entry ${s.entryPrice} · SL ${s.stopLoss} · TP1 ${s.tp1}`,
-          timestamp: s.createdAt || Date.now(),
+          timestamp: sTs,
           read: false,
           telegramSent: false,
           metadata: {
             signalId: s.id,
+            symbol: s.symbol,
+            signalTimestamp: sTs,
             decision: s.decision,
             status: s.status,
             entryPrice: s.entryPrice,
           },
         };
         this.db.saveAlert(alert);
+        existing.push(alert);
         coveredSignalIds.add(s.id);
         backfilled = true;
       }
     }
-    return backfilled ? this.db.getAlerts(limit) : existing;
+    const source = backfilled ? this.db.getAlerts(limit) : existing;
+    return dedupeAlertsForDisplay(source, SIGNAL_DEDUP_WINDOW_MS).slice(0, limit);
   }
 }
