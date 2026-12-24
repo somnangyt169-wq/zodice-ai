@@ -1377,7 +1377,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     const isKillZoneActive = Boolean(evaluation.summary.smcIctReport?.ictModule?.killZone?.isActive);
     const isSilverBulletActive = Boolean(
       evaluation.summary.smcIctReport?.ictModule?.setups?.some(
-        (s) => s.key === 'SILVER_BULLET_24_7' && s.detected
+        (s) => s.key === 'SILVER_BULLET' && s.detected
       )
     );
     const isHighFreqWindow = isKillZoneActive || isSilverBulletActive;
@@ -1452,7 +1452,7 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.broadcast('alert', alert);
         this.broadcast('signal_update', candidate);
       } else if (hasActiveTradePlan && isHighFreqWindow && !isDuplicateRecent) {
-        // Active Kill Zone / 24/7 Silver Bullet: save & alert distinct new setups in history while keeping activeTradePlan pinned on screen
+        // Active Kill Zone / Silver Bullet (Cambodia GMT+7): save & alert distinct new setups in history while keeping activeTradePlan pinned on screen
         this.signals = [candidate, ...this.signals.filter((s) => s.id !== candidate.id)].slice(0, 250);
         this.ctx.waitUntil(this.d1.saveSignal(candidate));
         if (candidate.status === 'CONFIRMED') {

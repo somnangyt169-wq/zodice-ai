@@ -245,6 +245,28 @@ export function analyzeIctModule(
       detail: m15?.oteZone ? `OTE 70.5% @ $${m15.oteZone.sweetSpot705.toFixed(2)}` : 'Price outside OTE',
     },
     (() => {
+      const usDst = killZone.isDstActive;
+      const nyOffsetHours = usDst ? -4 : -5;
+      const nyTime = new Date(now.getTime() + nyOffsetHours * 3600_000);
+      const nyHour = nyTime.getUTCHours();
+      const fmtHour = (h: number) => `${String(((h % 24) + 24) % 24).padStart(2, '0')}:00`;
+      const khShift = usDst ? 11 : 12; // Cambodia GMT+7 relative to NY (EDT=-4 -> +11, EST=-5 -> +12)
+      const fmtKhWindow = (nyStart: number) =>
+        `${fmtHour(nyStart + khShift)}–${fmtHour(nyStart + 1 + khShift)}`;
+
+      const londonKh = fmtKhWindow(3);  // 03:00–04:00 NY -> 15:00–16:00 EST / 14:00–15:00 EDT GMT+7
+      const nyAmKh = fmtKhWindow(10);   // 10:00–11:00 NY -> 22:00–23:00 EST / 21:00–22:00 EDT GMT+7
+      const nyPmKh = fmtKhWindow(14);   // 14:00–15:00 NY -> 02:00–03:00 EST / 01:00–02:00 EDT GMT+7
+
+      const activeSbSession =
+        nyHour === 3
+          ? { label: 'London', windowKh: londonKh }
+          : nyHour === 10
+            ? { label: 'NY AM', windowKh: nyAmKh }
+            : nyHour === 14
+              ? { label: 'NY PM', windowKh: nyPmKh }
+              : null;
+
       const sbFvg =
         (m5?.fvgs ?? []).filter((f) => !f.filled || f.inverse).slice(-1)[0] ??
         (m15?.fvgs ?? []).filter((f) => !f.filled || f.inverse).slice(-1)[0] ??
@@ -257,7 +279,8 @@ export function analyzeIctModule(
         m5?.structureBreaks.slice(-1)[0] ??
         m15?.structureBreaks.slice(-1)[0] ??
         null;
-      const detected = Boolean((sbFvg || sbOb) && (hasSweep || anyBreak || hasDisp));
+      const hasPattern = Boolean((sbFvg || sbOb) && (hasSweep || anyBreak || hasDisp));
+      const detected = Boolean(activeSbSession && hasPattern);
       const zone = sbFvg
         ? { low: sbFvg.bottom, high: sbFvg.top }
         : sbOb
@@ -270,20 +293,24 @@ export function analyzeIctModule(
         'NEUTRAL';
       const entryKind = sbFvg ? (sbFvg.inverse ? 'iFVG' : 'FVG') : 'OB';
       return {
-        key: 'SILVER_BULLET_24_7',
-        name: 'ICT Silver Bullet (All-Time 24/7)',
+        key: 'SILVER_BULLET',
+        name: activeSbSession
+          ? `ICT Silver Bullet — ${activeSbSession.label} (${activeSbSession.windowKh} GMT+7)`
+          : `ICT Silver Bullet (Cambodia GMT+7)`,
         detected,
-        direction: dir,
-        priceRange: zone,
+        direction: detected ? dir : 'NEUTRAL',
+        priceRange: detected ? zone : null,
         timeframe: m5?.fvgs.some((f) => f === sbFvg) || m5?.orderBlocks.some((o) => o === sbOb) ? 'M5' : 'M15',
         confirmationStatus: detected ? 'CONFIRMED' : 'UNAVAILABLE',
         invalidationCondition: 'Close beyond Silver Bullet entry zone / invalidation',
         timestamp: ts,
         evidenceStrength: detected ? (hasSweep && mssBreak?.brk && sbFvg ? 92 : 85) : 0,
         detail:
-          detected && zone
-            ? `24/7 Silver Bullet ${entryKind} ($${zone.low.toFixed(2)}–$${zone.high.toFixed(2)})${hasSweep ? ' + Sweep' : ''}${anyBreak ? ` + ${anyBreak.type}` : ''}`
-            : 'Scanning 24/7 for M5/M15 Silver Bullet FVG/OB + Sweep/BOS',
+          detected && zone && activeSbSession
+            ? `${activeSbSession.label} SB (${activeSbSession.windowKh} GMT+7) ${entryKind} ($${zone.low.toFixed(2)}–$${zone.high.toFixed(2)})${hasSweep ? ' + Sweep' : ''}${anyBreak ? ` + ${anyBreak.type}` : ''}`
+            : activeSbSession
+              ? `Active ${activeSbSession.label} SB (${activeSbSession.windowKh} GMT+7) — awaiting M5/M15 FVG/OB + Sweep/BOS`
+              : `Cambodia GMT+7: London ${londonKh} · NY AM ${nyAmKh} · NY PM ${nyPmKh}`,
       } as SmcDetectionItem;
     })(),
   ];

@@ -728,7 +728,7 @@ export class PlatformOrchestrator extends EventEmitter {
     const isKillZoneActive = Boolean(evaluation.summary.smcIctReport?.ictModule?.killZone?.isActive);
     const isSilverBulletActive = Boolean(
       evaluation.summary.smcIctReport?.ictModule?.setups?.some(
-        (s) => s.key === 'SILVER_BULLET_24_7' && s.detected
+        (s) => s.key === 'SILVER_BULLET' && s.detected
       )
     );
     const isHighFreqWindow = isKillZoneActive || isSilverBulletActive;
@@ -736,7 +736,7 @@ export class PlatformOrchestrator extends EventEmitter {
     const dedupEntryDist = isHighFreqWindow ? 0.75 : 2.0;
 
     // Lock active BUY/SELL signal on the main card until Expiry, Full TP3 (TP3 HIT), SL, or Full-TP3-before-Entry cancellation.
-    // During active Kill Zones or 24/7 Silver Bullet setups, continue capturing & alerting additional distinct setups in history without hiding the active card.
+    // During active Kill Zones or Silver Bullet windows (Cambodia GMT+7), continue capturing & alerting additional distinct setups in history without hiding the active card.
     if (existingActive) {
       this.latestSignal = existingActive;
       this.ensureAlertForSignal(existingActive);

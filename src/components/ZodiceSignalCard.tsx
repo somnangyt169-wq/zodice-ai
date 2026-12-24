@@ -534,11 +534,34 @@ export const ZodiceSignalCard: React.FC<Props> = ({
                     {smc.ictModule.killZone.activeKillZone.replace(/_/g, ' ')}
                   </span>
                 )}
-                {smc.ictModule?.setups?.some((s) => s.key === 'SILVER_BULLET_24_7' && s.detected) && (
-                  <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-mono font-bold text-violet-200">
-                    SILVER BULLET 24/7
-                  </span>
-                )}
+                {(() => {
+                  const sb = smc.ictModule?.setups?.find((s) => s.key === 'SILVER_BULLET');
+                  if (!sb) return null;
+                  if (sb.detected) {
+                    const match = sb.name.match(/—\s*([^)]+\))/);
+                    return (
+                      <span
+                        title={sb.detail}
+                        className="inline-flex items-center gap-1 rounded-md border border-violet-400/50 bg-violet-500/15 px-2 py-0.5 text-[10px] font-mono font-bold text-violet-200"
+                      >
+                        SB {match ? match[1] : 'ACTIVE · GMT+7'}
+                      </span>
+                    );
+                  }
+                  const isWindowActive = sb.detail?.startsWith('Active ');
+                  return (
+                    <span
+                      title={sb.detail}
+                      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[10px] font-mono font-semibold ${
+                        isWindowActive
+                          ? 'border-violet-400/40 bg-violet-500/10 text-violet-300'
+                          : 'border-borderSubtle bg-panel text-slate-400'
+                      }`}
+                    >
+                      {isWindowActive ? sb.detail.split(' — ')[0].replace('Active ', 'SB ') : 'SB GMT+7'}
+                    </span>
+                  );
+                })()}
               </div>
               <span className="text-[11px] text-slate-300">
                 {language === 'km' ? smc.summaryKm : smc.summaryEn}

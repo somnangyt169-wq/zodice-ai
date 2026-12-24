@@ -101,7 +101,7 @@ export function evaluateSmcIctConfluence(
   );
   const inKillZone = Boolean(ictModule.killZone?.isActive);
   const inSilverBullet = Boolean(
-    ictModule.setups?.some((s) => s.key === 'SILVER_BULLET_24_7' && s.detected)
+    ictModule.setups?.some((s) => s.key === 'SILVER_BULLET' && s.detected)
   );
 
   const frequencyMode: SignalFrequencyMode = opts?.frequencyMode ?? 'BALANCED';
@@ -119,7 +119,7 @@ export function evaluateSmcIctConfluence(
     (direction === 'BUY' || direction === 'SELL') &&
     (frequencyMode === 'CONSERVATIVE' ? missing.length === 0 : independentZoneValid);
 
-  const kzTag = `${inKillZone ? ` · ${ictModule.killZone.activeKillZone.replace(/_/g, ' ')} ACTIVE` : ''}${inSilverBullet ? ' · SILVER BULLET 24/7' : ''}`;
+  const kzTag = `${inKillZone ? ` · ${ictModule.killZone.activeKillZone.replace(/_/g, ' ')} ACTIVE` : ''}${inSilverBullet ? ' · SILVER BULLET (GMT+7)' : ''}`;
   const summaryEn = passed
     ? `SMC + ICT Confirmed (${effectiveDir}${hasZoneOverlap ? ' · OB+FVG Overlap' : ''}${kzTag}): ${hasOrderBlock ? obDetail : hasFvg ? 'FVG/iFVG Independent' : 'Liquidity Sweep + Structure'} · ${chochDetail} · ${hasFvg ? fvgDetail : hasOrderBlock ? 'OB Independent' : 'Sweep Reversal'}${hasLiquiditySweep ? ' · Liq Sweep ✓' : ''}${hasOteZone ? ' · ICT OTE ✓' : ''}`
     : `SMC + ICT WAIT: Awaiting ${missing.join(' + ')} on 15M/5M (${obDetail} | ${chochDetail} | ${fvgDetail}).`;

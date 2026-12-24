@@ -480,7 +480,7 @@ export class ZodiceIntelligenceEngine {
     const smcIctReport = evaluateSmcIctConfluence(candidateDecision, analyses, { frequencyMode, now });
     const isKillZoneActive = Boolean(smcIctReport.ictModule?.killZone?.isActive);
     const isSilverBulletActive = Boolean(
-      smcIctReport.ictModule?.setups?.some((s) => s.key === 'SILVER_BULLET_24_7' && s.detected)
+      smcIctReport.ictModule?.setups?.some((s) => s.key === 'SILVER_BULLET' && s.detected)
     );
     const isHighFreqWindow = isKillZoneActive || isSilverBulletActive;
     if (!smcIctReport.passed) {
