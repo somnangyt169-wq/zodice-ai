@@ -121,7 +121,8 @@ export const ApiManagementWorkspace: React.FC = () => {
                 className="rounded border border-borderSubtle bg-terminal px-2.5 py-1.5 text-white"
               >
                 <option value="ai_reasoning">AI Reasoning API</option>
-                <option value="gold_api">GoldAPI Spot Reference</option>
+                <option value="fmp_gold">Financial Modeling Prep (Gold Quote)</option>
+                <option value="gold_api">GoldAPI Spot Reference (Legacy)</option>
                 <option value="finnhub_news">Finnhub Financial News</option>
                 <option value="fred_macro">FRED Macro Data</option>
               </select>

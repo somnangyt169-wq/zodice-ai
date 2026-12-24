@@ -74,13 +74,23 @@ const PROVIDER_SPECS: ProviderSpec[] = [
     docsUrl: 'https://www.cnbc.com/economy/',
   },
   {
+    id: 'fmp_gold',
+    name: 'Financial Modeling Prep (Gold Quote)',
+    category: 'MARKET_DATA',
+    requiresKey: true,
+    keyEnvVar: 'FINANCIAL_MODELING_PREP_API_KEY',
+    cacheTtlMs: 300000,
+    rateLimitNote: 'FMP stable quote (XAUUSD / GCUSD); cached 5m when configured',
+    docsUrl: 'https://site.financialmodelingprep.com/developer/docs',
+  },
+  {
     id: 'gold_api',
     name: 'GoldAPI Spot Reference (XAU/USD)',
     category: 'MARKET_DATA',
     requiresKey: true,
     keyEnvVar: 'GOLD_API_KEY',
     cacheTtlMs: 60000,
-    rateLimitNote: 'Free tier limited/month; cached 60s when configured',
+    rateLimitNote: 'Legacy optional provider; superseded by FMP when configured',
     docsUrl: 'https://www.goldapi.io/',
   },
   {
@@ -234,7 +244,10 @@ export class ApiProviderRegistry {
     let probeUrl = customEndpoint;
     const headers: Record<string, string> = {};
     if (!probeUrl && keyVal) {
-      if (id === 'gold_api') {
+      if (id === 'fmp_gold') {
+        probeUrl = 'https://financialmodelingprep.com/stable/quote?symbol=GCUSD';
+        headers['apikey'] = keyVal;
+      } else if (id === 'gold_api') {
         probeUrl = 'https://www.goldapi.io/api/XAU/USD';
         headers['x-access-token'] = keyVal;
       } else if (id === 'finnhub_news') {

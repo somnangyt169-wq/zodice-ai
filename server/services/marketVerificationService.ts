@@ -19,36 +19,83 @@ export interface ReferencePriceQuote {
 /**
  * Market Data Verification Engine (Section 2).
  * Cross-checks primary TradingView data against authorized public reference APIs
- * (TradingView Scanner / GoldAPI when configured for XAUUSD).
+ * (Financial Modeling Prep when configured, with TradingView Scanner fallback for XAUUSD).
  * Never averages unrelated prices; returns DATA CONFLICT when discrepancy exceeds tolerance.
  */
+interface FmpQuoteItem {
+  symbol?: string;
+  name?: string;
+  price?: number;
+  dayLow?: number;
+  dayHigh?: number;
+  timestamp?: number;
+}
+
 export class MarketDataVerificationService {
   constructor(private readonly registry: ApiProviderRegistry) {}
 
-  public async fetchReferenceQuote(_symbol: MarketSymbol): Promise<ReferencePriceQuote | null> {
-    // XAUUSD: Use GoldAPI when GOLD_API_KEY is configured, otherwise cross-check TradingView CFD Scanner
-    const goldKey = this.registry.getApiKey('GOLD_API_KEY');
-    if (goldKey) {
-      const goldRes = await this.registry.fetchWithCache(
-        'gold_api',
-        'ref:XAUUSD:goldapi',
-        async () => {
-          const json = await this.registry.fetchJson<{ price?: number; bid?: number; ask?: number; timestamp?: number }>(
-            'https://www.goldapi.io/api/XAU/USD',
-            { headers: { 'x-access-token': goldKey } }
-          );
-          if (!json.price || json.price <= 0) throw new Error('Invalid GoldAPI response');
+  private async fetchFmpGoldQuote(fmpKey: string): Promise<ReferencePriceQuote> {
+    const candidates: Array<{ symbol: string; provider: string; spotVsFuturesNote: string | null }> = [
+      {
+        symbol: 'XAUUSD',
+        provider: 'Financial Modeling Prep (XAU/USD Spot)',
+        spotVsFuturesNote: null,
+      },
+      {
+        symbol: 'GCUSD',
+        provider: 'Financial Modeling Prep (GCUSD Gold Futures)',
+        spotVsFuturesNote: 'GCUSD futures quote may carry a basis spread relative to spot XAU/USD.',
+      },
+    ];
+
+    let lastError = 'Invalid Financial Modeling Prep response';
+    for (const candidate of candidates) {
+      try {
+        const url = `https://financialmodelingprep.com/stable/quote?symbol=${encodeURIComponent(candidate.symbol)}`;
+        const json = await this.registry.fetchJson<unknown>(url, {
+          headers: { apikey: fmpKey },
+        });
+        const first: FmpQuoteItem | undefined = Array.isArray(json)
+          ? (json[0] as FmpQuoteItem | undefined)
+          : undefined;
+        const price = typeof first?.price === 'number' && Number.isFinite(first.price) ? first.price : NaN;
+        if (price > 0) {
+          const rawTs =
+            typeof first?.timestamp === 'number' && Number.isFinite(first.timestamp) && first.timestamp > 0
+              ? first.timestamp
+              : null;
+          const timestamp = rawTs === null ? Date.now() : rawTs > 1e12 ? rawTs : rawTs * 1000;
           return {
-            provider: 'GoldAPI Spot Reference (XAU/USD)',
-            price: Number(json.price.toFixed(2)),
-            bid: json.bid,
-            ask: json.ask,
-            timestamp: (json.timestamp ? json.timestamp * 1000 : Date.now()),
+            provider: candidate.provider,
+            price: Number(price.toFixed(2)),
+            timestamp,
+            spotVsFuturesNote: candidate.spotVsFuturesNote,
           } satisfies ReferencePriceQuote;
-        },
+        }
+        lastError = `FMP returned no valid quote for ${candidate.symbol}`;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'FMP request failed';
+        lastError = msg;
+        if (msg.includes('401') || msg.includes('403') || msg.includes('429')) {
+          throw new Error(msg);
+        }
+      }
+    }
+    throw new Error(lastError);
+  }
+
+  public async fetchReferenceQuote(_symbol: MarketSymbol): Promise<ReferencePriceQuote | null> {
+    // XAUUSD: Use Financial Modeling Prep when FINANCIAL_MODELING_PREP_API_KEY is configured,
+    // falling back to TradingView CFD Scanner if unconfigured or unavailable.
+    const fmpKey = this.registry.getApiKey('FINANCIAL_MODELING_PREP_API_KEY');
+    if (fmpKey) {
+      const fmpRes = await this.registry.fetchWithCache(
+        'fmp_gold',
+        'ref:XAUUSD:fmp',
+        () => this.fetchFmpGoldQuote(fmpKey),
         300000
       );
-      if (goldRes.ok) return goldRes.data;
+      if (fmpRes.ok) return fmpRes.data;
     }
 
     const tvRef = await this.registry.fetchWithCache(
