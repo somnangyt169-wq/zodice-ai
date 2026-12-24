@@ -689,20 +689,32 @@ export default function App() {
               );
               const alertTs = sig.createdAt || sig.updatedAt || now;
               const instantAlert: AlertRecord = {
-                id: `alt_sig_${sig.id}`,
+                id:
+                  sig.status === 'CONFIRMED' || sig.status === 'WATCHING' || sig.status === 'ANALYZING'
+                    ? `alt_sig_${sig.id}`
+                    : `alt_lc_${sig.id}_${sig.status.replace(/\s+/g, '_')}`,
                 type:
-                  sig.status === 'TP1 HIT'
-                    ? 'TP1'
-                    : sig.status === 'TP2 HIT'
-                      ? 'TP2'
-                      : sig.status === 'TP3 HIT'
-                        ? 'TP3'
-                        : sig.status === 'STOP LOSS HIT'
-                          ? 'STOP_LOSS'
-                          : sig.decision === 'BUY'
-                            ? 'NEW_BUY'
-                            : 'NEW_SELL',
-                severity: sig.status === 'STOP LOSS HIT' ? 'WARNING' : 'SUCCESS',
+                  sig.status === 'LIVE'
+                    ? 'ENTRY_TRIGGERED'
+                    : sig.status === 'TP1 HIT'
+                      ? 'TP1'
+                      : sig.status === 'TP2 HIT'
+                        ? 'TP2'
+                        : sig.status === 'TP3 HIT'
+                          ? 'TP3'
+                          : sig.status === 'STOP LOSS HIT'
+                            ? 'STOP_LOSS'
+                            : sig.status === 'EXPIRED' || sig.status === 'CANCELLED'
+                              ? 'SIGNAL_INVALIDATED'
+                              : sig.decision === 'BUY'
+                                ? 'NEW_BUY'
+                                : 'NEW_SELL',
+                severity:
+                  sig.status === 'STOP LOSS HIT'
+                    ? 'WARNING'
+                    : sig.status === 'EXPIRED' || sig.status === 'CANCELLED'
+                      ? 'INFO'
+                      : 'SUCCESS',
                 title: `ZODICE ${sig.decision} (${sig.status}): ${sig.symbol}`,
                 message:
                   sig.explanation ||
@@ -752,8 +764,15 @@ export default function App() {
             );
             const isDupAlert = recent.some((x) => {
               if (Math.abs(x.timestamp - altTs) > SIGNAL_DEDUP_WINDOW_MS) return false;
-              if (x.id === alt.id) return true;
-              if (sigId && x.signalId === sigId && (!pair || !x.pair || x.pair === pair)) return true;
+              if (x.id === alt.id && x.type === alt.type) return true;
+              if (
+                sigId &&
+                x.signalId === sigId &&
+                x.type === alt.type &&
+                (!pair || !x.pair || x.pair === pair)
+              ) {
+                return true;
+              }
               if ((alt.type === 'NEW_BUY' || alt.type === 'NEW_SELL') && x.type === alt.type && pair && x.pair === pair) {
                 return true;
               }

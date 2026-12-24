@@ -506,22 +506,48 @@ export class PlatformOrchestrator extends EventEmitter {
         ) {
           void this.cloudflareWebhook.pushConfirmedSignal(sig);
         }
+        if (this.latestSignal?.id === sig.id) {
+          this.latestSignal = sig;
+        }
         this.learningEngine.recordFromSignalStatus(sig);
         this.emit('signal_update', sig);
+        const alertType =
+          sig.status === 'LIVE'
+            ? 'ENTRY_TRIGGERED'
+            : sig.status === 'TP1 HIT'
+              ? 'TP1'
+              : sig.status === 'TP2 HIT'
+                ? 'TP2'
+                : sig.status === 'TP3 HIT'
+                  ? 'TP3'
+                  : sig.status === 'STOP LOSS HIT'
+                    ? 'STOP_LOSS'
+                    : 'SIGNAL_INVALIDATED';
+        const severity =
+          sig.status === 'STOP LOSS HIT'
+            ? 'WARNING'
+            : sig.status === 'LIVE' || sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT' || sig.status === 'TP3 HIT'
+              ? 'SUCCESS'
+              : 'INFO';
         void this.alertService.trigger(
-          sig.status === 'TP1 HIT'
-            ? 'TP1'
-            : sig.status === 'TP2 HIT'
-              ? 'TP2'
-              : sig.status === 'TP3 HIT'
-                ? 'TP3'
-                : sig.status === 'STOP LOSS HIT'
-                  ? 'STOP_LOSS'
-                  : 'SIGNAL_INVALIDATED',
-          sig.status === 'STOP LOSS HIT' ? 'WARNING' : 'INFO',
-          `ZODICE ${sig.status}: ${sig.decision} XAUUSD`,
+          alertType,
+          severity,
+          `ZODICE ${sig.status}: ${sig.decision} ${sig.symbol}`,
           sig.invalidationReason || sig.explanation,
-          { signalId: sig.id, decision: sig.decision, status: sig.status },
+          {
+            signalId: sig.id,
+            symbol: sig.symbol,
+            signalTimestamp: sig.updatedAt || Date.now(),
+            decision: sig.decision,
+            status: sig.status,
+            entryPrice: sig.entryPrice,
+            stopLoss: sig.stopLoss,
+            tp1: sig.tp1,
+            tp2: sig.tp2,
+            tp3: sig.tp3,
+            rr1: sig.rr1,
+            confidenceScore: sig.confidenceScore,
+          },
           600_000,
           `signal:${sig.id}:${sig.status}`
         );
@@ -678,7 +704,26 @@ export class PlatformOrchestrator extends EventEmitter {
     // Auto-expire any unreached pending signals older than 1 hour even without incoming ticks
     const expiredSignals = this.zodiceEngine.expireUnreachedSignals(nowMs);
     for (const sig of expiredSignals) {
+      if (this.latestSignal?.id === sig.id) {
+        this.latestSignal = sig;
+      }
       this.emit('signal_update', sig);
+      void this.alertService.trigger(
+        'SIGNAL_INVALIDATED',
+        'INFO',
+        `ZODICE EXPIRED: ${sig.decision} ${sig.symbol}`,
+        sig.invalidationReason || 'Signal expired automatically (unreached within 1 hour).',
+        {
+          signalId: sig.id,
+          symbol: sig.symbol,
+          signalTimestamp: sig.updatedAt || nowMs,
+          decision: sig.decision,
+          status: sig.status,
+          entryPrice: sig.entryPrice,
+        },
+        600_000,
+        `signal:${sig.id}:${sig.status}`
+      );
     }
 
     // Trigger deduplicated pre-news warning alerts when major USD events enter the 60m/10m window

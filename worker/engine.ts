@@ -1347,8 +1347,12 @@ export class ZodiceEngine extends DurableObject<Env> {
           if (hitTp3BeforeFill || hitTp2BeforeFill || hitOnlyTp1BeforeFill) {
             const hitLabel = hitTp3BeforeFill ? 'TP3' : hitTp2BeforeFill ? 'TP2' : 'TP1';
             nextSig = { ...sig, status: 'CANCELLED', updatedAt: nowMs, invalidationReason: `${hitLabel} reached before pending entry filled; plan closed.` };
-          } else if (price >= sig.entryZoneLow && price <= sig.entryZoneHigh) {
-            nextSig = { ...sig, status: 'LIVE', updatedAt: nowMs };
+          } else {
+            const zoneLow = Math.min(sig.entryZoneLow, sig.entryZoneHigh);
+            const zoneHigh = Math.max(sig.entryZoneLow, sig.entryZoneHigh);
+            if (price >= zoneLow && price <= zoneHigh) {
+              nextSig = { ...sig, status: 'LIVE', updatedAt: nowMs };
+            }
           }
         } else if (sig.status === 'TP1 HIT' || sig.status === 'TP2 HIT') {
           if (nowMs < effectiveExpiry) {
@@ -1365,7 +1369,7 @@ export class ZodiceEngine extends DurableObject<Env> {
             nextSig = { ...sig, status: 'TP2 HIT', updatedAt: nowMs, invalidationReason: 'TP2 reached — holding for Full TP3 (SL disabled).' };
           } else if (sig.tp1 > 0 && ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1))) {
             nextSig = { ...sig, status: 'TP1 HIT', updatedAt: nowMs, invalidationReason: 'TP1 reached — SL disabled, holding for Full TP3.' };
-          } else if ((isBuy && price <= sig.stopLoss) || (!isBuy && price >= sig.stopLoss)) {
+          } else if (sig.stopLoss > 0 && ((isBuy && price <= sig.stopLoss) || (!isBuy && price >= sig.stopLoss))) {
             nextSig = { ...sig, status: 'STOP LOSS HIT', updatedAt: nowMs, invalidationReason: 'Price hit Stop Loss.' };
           }
         }
@@ -1377,8 +1381,59 @@ export class ZodiceEngine extends DurableObject<Env> {
         this.ctx.waitUntil(this.d1.saveSignal(nextSig));
         if (this.latestSignal?.id === sig.id) {
           this.latestSignal = nextSig;
-          this.broadcast('signal_update', nextSig);
         }
+        this.broadcast('signal_update', nextSig);
+        const lcAlertType: AlertRecord['type'] =
+          nextSig.status === 'LIVE'
+            ? 'ENTRY_TRIGGERED'
+            : nextSig.status === 'TP1 HIT'
+              ? 'TP1'
+              : nextSig.status === 'TP2 HIT'
+                ? 'TP2'
+                : nextSig.status === 'TP3 HIT'
+                  ? 'TP3'
+                  : nextSig.status === 'STOP LOSS HIT'
+                    ? 'STOP_LOSS'
+                    : 'SIGNAL_INVALIDATED';
+        const lcSeverity: AlertRecord['severity'] =
+          nextSig.status === 'STOP LOSS HIT'
+            ? 'WARNING'
+            : nextSig.status === 'LIVE' || nextSig.status === 'TP1 HIT' || nextSig.status === 'TP2 HIT' || nextSig.status === 'TP3 HIT'
+              ? 'SUCCESS'
+              : 'INFO';
+        const lcAlert: AlertRecord = {
+          id: `alt_lc_${nextSig.id}_${nextSig.status.replace(/\s+/g, '_')}`,
+          type: lcAlertType,
+          severity: lcSeverity,
+          title: `ZODICE ${nextSig.status}: ${nextSig.decision} ${nextSig.symbol}`,
+          message: nextSig.invalidationReason || nextSig.explanation,
+          timestamp: nowMs,
+          read: false,
+          telegramSent: false,
+          metadata: {
+            signalId: nextSig.id,
+            symbol: nextSig.symbol,
+            signalTimestamp: nextSig.updatedAt || nowMs,
+            decision: nextSig.decision,
+            status: nextSig.status,
+            entryPrice: nextSig.entryPrice,
+            stopLoss: nextSig.stopLoss,
+            tp1: nextSig.tp1,
+            tp2: nextSig.tp2,
+            tp3: nextSig.tp3,
+            rr1: nextSig.rr1,
+            confidenceScore: nextSig.confidenceScore,
+          },
+        };
+        this.alerts = dedupeAlertsForDisplay(
+          [lcAlert, ...this.alerts.filter((a) => a.id !== lcAlert.id)],
+          SIGNAL_DEDUP_WINDOW_MS
+        ).slice(0, 100);
+        this.ctx.waitUntil(this.ctx.storage.put('alerts', this.alerts));
+        this.ctx.waitUntil(this.d1.saveAlert(lcAlert));
+        this.ctx.waitUntil(this.emitAlertWebhook(lcAlert));
+        this.ctx.waitUntil(this.deliverAlertToTelegram(lcAlert, nextSig));
+        this.broadcast('alert', lcAlert);
       } else {
         updatedSignals.push(sig);
       }
@@ -1467,6 +1522,12 @@ export class ZodiceEngine extends DurableObject<Env> {
             signalTimestamp: extractSignalTimestamp(candidate, nowMs),
             decision: candidate.decision,
             status: candidate.status,
+            entryPrice: candidate.entryPrice,
+            stopLoss: candidate.stopLoss,
+            tp1: candidate.tp1,
+            tp2: candidate.tp2,
+            tp3: candidate.tp3,
+            rr1: candidate.rr1,
             confidenceScore: candidateScore,
             bypassValidationGating: bypassGating,
           },
@@ -2363,9 +2424,19 @@ export class ZodiceEngine extends DurableObject<Env> {
         typeof candidate.stopLoss !== 'number' ||
         !Number.isFinite(candidate.stopLoss) ||
         typeof candidate.tp1 !== 'number' ||
-        !Number.isFinite(candidate.tp1)
+        !Number.isFinite(candidate.tp1) ||
+        candidate.entryPrice <= 0 ||
+        candidate.stopLoss <= 0 ||
+        candidate.tp1 <= 0
       ) {
         return Response.json({ error: 'Invalid XAUUSD signal webhook payload' }, { status: 400 });
+      }
+      const isBuyWebhook = candidate.decision === 'BUY';
+      const invalidSlTp = isBuyWebhook
+        ? candidate.stopLoss >= candidate.entryPrice || candidate.tp1 <= candidate.entryPrice
+        : candidate.stopLoss <= candidate.entryPrice || candidate.tp1 >= candidate.entryPrice;
+      if (invalidSlTp) {
+        return Response.json({ error: 'Invalid SL/TP levels for signal direction' }, { status: 400 });
       }
       const terminalStatuses = new Set([
         'TP1 HIT',

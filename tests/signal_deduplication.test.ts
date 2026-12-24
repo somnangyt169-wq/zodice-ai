@@ -215,10 +215,21 @@ describe('Strict 60-second signal & alert deduplication', () => {
         'key_2',
         'alt_2'
       );
+      const entryFill = await alertService.trigger(
+        'ENTRY_TRIGGERED',
+        'SUCCESS',
+        'ZODICE LIVE: BUY XAUUSD',
+        'Entry filled',
+        { signalId: 'sig_100', symbol: 'XAUUSD', signalTimestamp: now + 5_000 },
+        60_000,
+        'key_3',
+        'alt_3'
+      );
 
       expect(first).not.toBeNull();
       expect(second).toBeNull();
-      expect(emitted).toHaveLength(1);
+      expect(entryFill).not.toBeNull();
+      expect(emitted).toHaveLength(2);
     } finally {
       db.close();
     }

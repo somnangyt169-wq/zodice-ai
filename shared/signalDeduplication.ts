@@ -313,8 +313,14 @@ export function dedupeAlertsForDisplay(
       const accSigId = extractAlertSignalId(acc);
       const accPair = extractAlertAssetPair(acc);
 
-      // Same signal identifier + same asset pair within 60s
-      if (sigId && accSigId && sigId === accSigId && (!pair || !accPair || pair === accPair)) {
+      // Same signal identifier + same alert type + same asset pair within 60s
+      if (
+        sigId &&
+        accSigId &&
+        sigId === accSigId &&
+        acc.type === alert.type &&
+        (!pair || !accPair || pair === accPair)
+      ) {
         return true;
       }
       // Same alert type + same asset pair within 60s (eliminates duplicate new-signal alert spam)

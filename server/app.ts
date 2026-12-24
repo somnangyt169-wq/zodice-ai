@@ -294,9 +294,21 @@ export function createApp(
       typeof candidate.stopLoss !== 'number' ||
       !Number.isFinite(candidate.stopLoss) ||
       typeof candidate.tp1 !== 'number' ||
-      !Number.isFinite(candidate.tp1)
+      !Number.isFinite(candidate.tp1) ||
+      candidate.entryPrice <= 0 ||
+      candidate.stopLoss <= 0 ||
+      candidate.tp1 <= 0
     ) {
       res.status(400).json({ error: 'Invalid XAUUSD signal webhook payload' });
+      return;
+    }
+
+    const isBuyWebhook = candidate.decision === 'BUY';
+    const invalidSlTp = isBuyWebhook
+      ? candidate.stopLoss >= candidate.entryPrice || candidate.tp1 <= candidate.entryPrice
+      : candidate.stopLoss <= candidate.entryPrice || candidate.tp1 >= candidate.entryPrice;
+    if (invalidSlTp) {
+      res.status(400).json({ error: 'Invalid SL/TP levels for signal direction' });
       return;
     }
 

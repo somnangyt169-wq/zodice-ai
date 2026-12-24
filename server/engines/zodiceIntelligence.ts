@@ -1372,7 +1372,9 @@ export class ZodiceIntelligenceEngine {
           updated.push({ ...sig, status: 'CANCELLED', updatedAt: now, invalidationReason: reason });
           continue;
         }
-        if (price >= sig.entryZoneLow && price <= sig.entryZoneHigh) {
+        const zoneLow = Math.min(sig.entryZoneLow, sig.entryZoneHigh);
+        const zoneHigh = Math.max(sig.entryZoneLow, sig.entryZoneHigh);
+        if (price >= zoneLow && price <= zoneHigh) {
           this.db.updateSignalStatus(sig.id, 'LIVE');
           updated.push({ ...sig, status: 'LIVE', updatedAt: now });
         }
@@ -1403,7 +1405,8 @@ export class ZodiceIntelligenceEngine {
       const hitTp3 = sig.tp3 > 0 && ((isBuy && price >= sig.tp3) || (!isBuy && price <= sig.tp3));
       const hitTp2 = sig.tp2 > 0 && ((isBuy && price >= sig.tp2) || (!isBuy && price <= sig.tp2));
       const hitTp1 = sig.tp1 > 0 && ((isBuy && price >= sig.tp1) || (!isBuy && price <= sig.tp1));
-      const hitSl = isBuy ? price <= sig.stopLoss : price >= sig.stopLoss;
+      const hitSl =
+        sig.stopLoss > 0 && (isBuy ? price <= sig.stopLoss : price >= sig.stopLoss);
 
       if (hitTp3) {
         const reason = 'Full TP3 reached — trade completed successfully.';

@@ -83,8 +83,13 @@ export class AlertService extends EventEmitter {
       if (tsDelta > SIGNAL_DEDUP_WINDOW_MS) {
         return false;
       }
-      if (fp.id === alertId) return true;
-      if (signalId && fp.signalId === signalId && (!pair || !fp.pair || fp.pair === pair)) {
+      if (fp.id === alertId && fp.type === type) return true;
+      if (
+        signalId &&
+        fp.signalId === signalId &&
+        fp.type === type &&
+        (!pair || !fp.pair || fp.pair === pair)
+      ) {
         return true;
       }
       if (
