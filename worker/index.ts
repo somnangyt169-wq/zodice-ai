@@ -10,6 +10,12 @@ import type {
   UserPreferences,
 } from '../shared/types.js';
 import { SIGNAL_DEDUP_WINDOW_MS, dedupeSignalsForDisplay } from '../shared/signalDeduplication.js';
+import {
+  isValidIanaTimezone,
+  legacyTimezoneFromIana,
+  normalizeTvSymbol,
+  resolveTvTimezone,
+} from '../shared/tradingViewConfig.js';
 import { isD1QuotaCooldownActive, isD1QuotaError, WORKER_DEFAULT_PREFERENCES, WorkerD1Database } from './db.js';
 import type { Env } from './types.js';
 
@@ -647,9 +653,32 @@ export default {
           !incomingToken || incomingToken === '••••••••'
             ? current.telegramBotToken
             : incomingToken;
+        const incomingSymbol =
+          typeof body.tradingViewXauSymbol === 'string' && body.tradingViewXauSymbol.trim()
+            ? normalizeTvSymbol(body.tradingViewXauSymbol)
+            : normalizeTvSymbol(current.tradingViewXauSymbol);
+        const incomingTvTz =
+          typeof body.tradingViewTimezone === 'string' && isValidIanaTimezone(body.tradingViewTimezone)
+            ? body.tradingViewTimezone.trim()
+            : undefined;
+        const incomingLegacyTz =
+          body.timezone === 'UTC' || body.timezone === 'GMT+7' ? body.timezone : undefined;
+        const nextTvTz = incomingTvTz
+          ? incomingTvTz
+          : incomingLegacyTz && incomingLegacyTz !== current.timezone
+            ? incomingLegacyTz === 'UTC'
+              ? 'Etc/UTC'
+              : 'Asia/Bangkok'
+            : resolveTvTimezone(current);
+        const nextLegacyTz = incomingTvTz
+          ? legacyTimezoneFromIana(incomingTvTz, current.timezone)
+          : incomingLegacyTz || current.timezone;
         const updated: UserPreferences = {
           ...current,
           ...body,
+          tradingViewXauSymbol: incomingSymbol,
+          tradingViewTimezone: nextTvTz,
+          timezone: nextLegacyTz,
           telegramBotToken: nextToken,
           galaxy: {
             ...WORKER_DEFAULT_PREFERENCES.galaxy!,

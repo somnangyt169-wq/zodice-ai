@@ -35,6 +35,15 @@ import {
   extractAlertSignalId,
   extractSignalTimestamp,
 } from '../shared/signalDeduplication.js';
+import {
+  DEFAULT_TV_SYMBOL,
+  DEFAULT_TV_TIMEZONE,
+  isValidIanaTimezone,
+  legacyTimezoneFromIana,
+  normalizeTvSymbol,
+  resolveBrokerLabel,
+  resolveTvTimezone,
+} from '../shared/tradingViewConfig.js';
 import type { AppDatabase } from '../server/db/database.js';
 import { IndicatorEngine } from '../server/engines/indicatorEngine.js';
 import { ChartAnalyzerEngine } from '../server/engines/chartAnalyzerEngine.js';
@@ -238,8 +247,10 @@ export class ZodiceEngine extends DurableObject<Env> {
     symbol: 'XAUUSD',
     state: 'CONNECTING',
     feedStatus: 'DISCONNECTED',
-    sourceName: 'TradingView Scanner (FX:XAUUSD)',
-    tvSymbol: 'FX:XAUUSD',
+    sourceName: `TradingView Live (${DEFAULT_TV_SYMBOL})`,
+    tvSymbol: DEFAULT_TV_SYMBOL,
+    broker: resolveBrokerLabel(DEFAULT_TV_SYMBOL),
+    tvTimezone: DEFAULT_TV_TIMEZONE,
     lastTickTime: null,
     lastCandleTime: { D1: null, H4: null, H1: null, M30: null, M15: null, M5: null, M1: null },
     missingCandles: { D1: 0, H4: 0, H1: 0, M30: 0, M15: 0, M5: 0, M1: 0 },
@@ -341,6 +352,10 @@ export class ZodiceEngine extends DurableObject<Env> {
       const mergedPrefs: UserPreferences = {
         ...prefs,
         ...(storedPrefs ?? {}),
+        tradingViewXauSymbol: normalizeTvSymbol(
+          storedPrefs?.tradingViewXauSymbol ?? prefs.tradingViewXauSymbol
+        ),
+        tradingViewTimezone: resolveTvTimezone(storedPrefs ?? prefs),
         galaxy: {
           ...WORKER_DEFAULT_PREFERENCES.galaxy!,
           ...(prefs.galaxy ?? {}),
@@ -351,6 +366,17 @@ export class ZodiceEngine extends DurableObject<Env> {
           ...(storedPrefs?.indicators ?? {}),
         },
       };
+      const resolvedSymbol = normalizeTvSymbol(mergedPrefs.tradingViewXauSymbol);
+      const resolvedTz = resolveTvTimezone(mergedPrefs);
+      const cacheMeta = await this.ctx.storage.get<{
+        tvSymbol?: string;
+        tvTimezone?: string;
+        source?: string;
+      }>('candlesCacheMeta');
+      const cacheValid =
+        cacheMeta?.source === 'TRADINGVIEW_WS' &&
+        cacheMeta?.tvSymbol === resolvedSymbol;
+
       const alertMap = new Map<string, AlertRecord>();
       for (const a of alts) alertMap.set(a.id, a);
       for (const a of storedAlerts ?? []) {
@@ -370,13 +396,26 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.researchItems = resItems;
       this.learning = learn;
       this.logs = logs;
-      this.candles.H4 = h4c;
-      this.candles.H1 = h1c;
-      this.candles.M30 = m30c;
-      this.candles.M15 = m15c;
-      this.candles.M5 = m5c;
+      if (cacheValid) {
+        this.candles.H4 = h4c;
+        this.candles.H1 = h1c;
+        this.candles.M30 = m30c;
+        this.candles.M15 = m15c;
+        this.candles.M5 = m5c;
+      } else {
+        // Purge legacy GC=F shifted candles or candles from a different broker feed
+        this.candles.H4 = [];
+        this.candles.H1 = [];
+        this.candles.M30 = [];
+        this.candles.M15 = [];
+        this.candles.M5 = [];
+        await this.d1.clearCandlesCache();
+      }
       if (latestMacro) this.macro = latestMacro;
-      this.tvStatus.tvSymbol = prefs.tradingViewXauSymbol || 'FX:XAUUSD';
+      this.tvStatus.tvSymbol = resolvedSymbol;
+      this.tvStatus.broker = resolveBrokerLabel(resolvedSymbol);
+      this.tvStatus.tvTimezone = resolvedTz;
+      this.tvStatus.sourceName = `TradingView Live (${resolvedSymbol})`;
 
         this.initialized = true;
         // Schedule background alarm if none active
@@ -384,9 +423,9 @@ export class ZodiceEngine extends DurableObject<Env> {
         if (!currentAlarm) {
           await this.ctx.storage.setAlarm(Date.now() + 3000);
         }
-        // Run immediate initial market poll, historical candle hydration, news & macro providers
+        // Run immediate initial market poll, exact TradingView WebSocket candle hydration, news & macro providers
         await this.pollMarketData();
-        await this.hydrateHistoricalCandles();
+        await this.hydrateHistoricalCandles(!cacheValid);
         await this.refreshNews();
         await this.refreshMacroAndProviders(true);
         this.runAnalysisCycle(false);
@@ -530,32 +569,44 @@ export class ZodiceEngine extends DurableObject<Env> {
       errorMessage: null,
     };
 
-    // Update live forming candle across active 5 TFs
+    // Only update the active forming candle from scanner ticks when the market is open.
+    // Never fabricate phantom flat doji candles during holidays/weekends or across multi-bar gaps.
+    const marketOpen = getXauusdMarketState(new Date(tick.time)).status === 'OPEN';
+    if (!marketOpen) {
+      return;
+    }
+
     const secNow = Math.floor(tick.time / 1000);
     for (const tf of ACTIVE_FIVE_TFS) {
       const tfSec = TF_SECONDS[tf];
       const barTime = Math.floor(secNow / tfSec) * tfSec;
       const list = this.candles[tf];
       const last = list[list.length - 1];
-      if (!last || last.time < barTime) {
-        if (last) last.isComplete = true;
+      if (!last) continue;
+      if (last.time === barTime) {
+        last.high = Number(Math.max(last.high, tick.last).toFixed(2));
+        last.low = Number(Math.min(last.low, tick.last).toFixed(2));
+        last.close = Number(tick.last.toFixed(2));
+        last.volume += 1;
+        this.tvStatus.lastCandleTime[tf] = barTime * 1000;
+      } else if (
+        last.time < barTime &&
+        barTime - last.time === tfSec &&
+        Math.abs(tick.last - last.close) >= 0.01
+      ) {
+        last.isComplete = true;
         list.push({
           time: barTime,
-          open: tick.last,
-          high: tick.last,
-          low: tick.last,
-          close: tick.last,
+          open: Number(last.close.toFixed(2)),
+          high: Number(Math.max(last.close, tick.last).toFixed(2)),
+          low: Number(Math.min(last.close, tick.last).toFixed(2)),
+          close: Number(tick.last.toFixed(2)),
           volume: 1,
           isComplete: false,
         });
         if (list.length > 300) list.shift();
-      } else if (last.time === barTime) {
-        last.high = Math.max(last.high, tick.last);
-        last.low = Math.min(last.low, tick.last);
-        last.close = tick.last;
-        last.volume += 1;
+        this.tvStatus.lastCandleTime[tf] = barTime * 1000;
       }
-      this.tvStatus.lastCandleTime[tf] = barTime * 1000;
     }
   }
 
@@ -645,16 +696,223 @@ export class ZodiceEngine extends DurableObject<Env> {
     }));
   }
 
+  private async fetchTradingViewCandlesWs(
+    tvSymbol: string,
+    tvTimezone: string,
+    timeframes: Timeframe[],
+    barCount = 250
+  ): Promise<Partial<Record<Timeframe, Candle[]>>> {
+    const tvResByTf: Record<Timeframe, string> = {
+      D1: '1D',
+      H4: '240',
+      H1: '60',
+      M30: '30',
+      M15: '15',
+      M5: '5',
+      M1: '1',
+    };
+    const pack = (msg: string) => `~m~${msg.length}~m~${msg}`;
+    const result: Partial<Record<Timeframe, Candle[]>> = {};
+    const received = new Set<Timeframe>();
+    const sessionToTf: Record<string, Timeframe> = {};
+
+    const res = await fetch('https://data.tradingview.com/socket.io/websocket', {
+      headers: {
+        Upgrade: 'websocket',
+        Origin: 'https://www.tradingview.com',
+      },
+    });
+    const ws = res.webSocket;
+    if (!ws) {
+      throw new Error('TradingView WebSocket upgrade unavailable in Worker runtime');
+    }
+    ws.accept();
+
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        try {
+          ws.close(1000, 'hydrated');
+        } catch {
+          // ignore close errors
+        }
+        resolve();
+      };
+      const timeout = setTimeout(done, 8000);
+
+      ws.addEventListener('message', (event: MessageEvent) => {
+        const text =
+          typeof event.data === 'string'
+            ? event.data
+            : event.data instanceof ArrayBuffer
+              ? new TextDecoder().decode(event.data)
+              : '';
+        if (!text) return;
+        const frames = text.split(/~m~\d+~m~/).filter(Boolean);
+        for (const frame of frames) {
+          if (frame.startsWith('~h~')) {
+            try {
+              ws.send(pack(frame));
+            } catch {
+              // ignore heartbeat errors
+            }
+            continue;
+          }
+          try {
+            const parsed = JSON.parse(frame) as { m?: string; p?: unknown[] };
+            if ((parsed.m === 'timescale_update' || parsed.m === 'du') && Array.isArray(parsed.p)) {
+              const sessionId = String(parsed.p[0] || '');
+              const tf = sessionToTf[sessionId];
+              const seriesObj = parsed.p[1] as { sds_1?: { s?: Array<{ v?: number[] }> } } | undefined;
+              const bars = seriesObj?.sds_1?.s;
+              if (!tf || !Array.isArray(bars) || bars.length === 0) continue;
+
+              const dedupMap = new Map<number, Candle>();
+              for (const existingBar of result[tf] ?? []) {
+                dedupMap.set(existingBar.time, existingBar);
+              }
+              for (const b of bars) {
+                const v = b.v;
+                if (!v || v.length < 5) continue;
+                const time = Math.floor(v[0]);
+                const open = Number(v[1].toFixed(2));
+                const high = Number(v[2].toFixed(2));
+                const low = Number(v[3].toFixed(2));
+                const close = Number(v[4].toFixed(2));
+                const volume = Number(v[5] ?? 0);
+                if (
+                  !Number.isFinite(time) ||
+                  !Number.isFinite(open) ||
+                  !Number.isFinite(high) ||
+                  !Number.isFinite(low) ||
+                  !Number.isFinite(close)
+                ) {
+                  continue;
+                }
+                dedupMap.set(time, { time, open, high, low, close, volume, isComplete: true });
+              }
+              const sorted = Array.from(dedupMap.values())
+                .sort((a, b) => a.time - b.time)
+                .slice(-300);
+              for (let i = 0; i < sorted.length - 1; i++) {
+                sorted[i].isComplete = true;
+              }
+              if (sorted.length > 0) {
+                sorted[sorted.length - 1].isComplete = false;
+                result[tf] = sorted;
+                if (sorted.length >= 25) {
+                  received.add(tf);
+                }
+              }
+              if (received.size >= timeframes.length) {
+                done();
+                return;
+              }
+            }
+          } catch {
+            // ignore non-JSON frame
+          }
+        }
+      });
+
+      ws.addEventListener('error', done);
+      ws.addEventListener('close', done);
+
+      try {
+        ws.send(pack(JSON.stringify({ m: 'set_auth_token', p: ['unauthorized_user_token'] })));
+        for (const tf of timeframes) {
+          const sessionId = `cs_w_${tf.toLowerCase()}`;
+          sessionToTf[sessionId] = tf;
+          ws.send(pack(JSON.stringify({ m: 'chart_create_session', p: [sessionId, ''] })));
+          ws.send(pack(JSON.stringify({ m: 'switch_timezone', p: [sessionId, tvTimezone] })));
+          ws.send(
+            pack(
+              JSON.stringify({
+                m: 'resolve_symbol',
+                p: [
+                  sessionId,
+                  'sds_sym_1',
+                  '=' + JSON.stringify({ symbol: tvSymbol, adjustment: 'splits' }),
+                ],
+              })
+            )
+          );
+          ws.send(
+            pack(
+              JSON.stringify({
+                m: 'create_series',
+                p: [sessionId, 'sds_1', 's1', 'sds_sym_1', tvResByTf[tf], barCount, ''],
+              })
+            )
+          );
+        }
+      } catch {
+        done();
+      }
+    });
+
+    return result;
+  }
+
   public async hydrateHistoricalCandles(force = false): Promise<boolean> {
     const now = Date.now();
+    const hasClients = this.ctx.getWebSockets().length > 0;
+    const minIntervalMs = hasClients ? 60_000 : 3 * 60_000;
     const needsAny = ACTIVE_FIVE_TFS.some((tf) => this.candles[tf].length < 40);
-    if (!force && !needsAny && now - this.lastCandleHydrateAt < 15 * 60_000) {
+    if (!force && !needsAny && now - this.lastCandleHydrateAt < minIntervalMs) {
       return false;
     }
     this.lastCandleHydrateAt = now;
+    const tvSymbol = normalizeTvSymbol(this.preferences.tradingViewXauSymbol);
+    const tvTimezone = resolveTvTimezone(this.preferences);
+    const t0 = Date.now();
     try {
-      const loadSeries = async (interval: string, range: string): Promise<Candle[]> => {
-        // Yahoo Finance does NOT host XAUUSD=X (returns HTTP 404). Use verified Gold Futures GC=F aligned to live TV spot.
+      // Primary: Direct live TradingView WebSocket stream matching exact broker & timezone
+      const tvSeries = await this.fetchTradingViewCandlesWs(
+        tvSymbol,
+        tvTimezone,
+        ACTIVE_FIVE_TFS,
+        250
+      ).catch((err) => {
+        console.warn('TradingView WS candle hydration warning:', err instanceof Error ? err.message : err);
+        return {} as Partial<Record<Timeframe, Candle[]>>;
+      });
+
+      let updated = false;
+      for (const tf of ACTIVE_FIVE_TFS) {
+        const bars = tvSeries[tf];
+        if (bars && bars.length >= 25) {
+          this.candles[tf] = bars.slice(-300);
+          this.tvStatus.lastCandleTime[tf] = bars[bars.length - 1].time * 1000;
+          this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
+          updated = true;
+        }
+      }
+
+      if (updated) {
+        this.tvStatus.tvSymbol = tvSymbol;
+        this.tvStatus.broker = resolveBrokerLabel(tvSymbol);
+        this.tvStatus.tvTimezone = tvTimezone;
+        this.tvStatus.sourceName = `TradingView Live (${tvSymbol})`;
+        await this.ctx.storage.put('candlesCacheMeta', {
+          tvSymbol,
+          tvTimezone,
+          source: 'TRADINGVIEW_WS',
+          updatedAt: now,
+        });
+        this.apiRegistry.markSuccess('tv_market', Math.max(1, Date.now() - t0), 'REALTIME');
+        this.broadcast('tv_status', this.tvStatus);
+        return true;
+      }
+
+      // Only fall back to Yahoo GC=F when we have NO candles at all (never overwrite genuine TradingView bars)
+      if (!needsAny) {
+        return false;
+      }
+      const loadFallback = async (interval: string, range: string): Promise<Candle[]> => {
         const primary = await this.fetchYahooCandles('GC=F', interval, range, 'query1.finance.yahoo.com').catch(() => []);
         if (primary.length >= 25) return this.alignCandlesToSpot(primary);
         const mirror = await this.fetchYahooCandles('GC=F', interval, range, 'query2.finance.yahoo.com').catch(() => []);
@@ -662,34 +920,27 @@ export class ZodiceEngine extends DurableObject<Env> {
       };
 
       const [h1, m5] = await Promise.all([
-        loadSeries('1h', '1mo'),
-        loadSeries('5m', '5d'),
+        loadFallback('1h', '1mo'),
+        loadFallback('5m', '5d'),
       ]);
-
       const h4 = h1.length > 0 ? this.bucketCandles(h1, TF_SECONDS.H4) : [];
       const m30 = m5.length > 0 ? this.bucketCandles(m5, TF_SECONDS.M30) : h1.length > 0 ? this.bucketCandles(h1, TF_SECONDS.M30) : [];
       const m15 = m5.length > 0 ? this.bucketCandles(m5, TF_SECONDS.M15) : [];
-
-      const next: Partial<Record<Timeframe, Candle[]>> = {
+      const fallbackNext: Partial<Record<Timeframe, Candle[]>> = {
         H4: h4.slice(-300),
         H1: h1.slice(-300),
         M30: m30.slice(-300),
         M15: m15.slice(-300),
         M5: m5.slice(-300),
       };
-
-      let updated = false;
       for (const tf of ACTIVE_FIVE_TFS) {
-        const bars = next[tf];
-        if (bars && bars.length >= 25) {
+        const bars = fallbackNext[tf];
+        if (bars && bars.length >= 25 && this.candles[tf].length < 25) {
           this.candles[tf] = bars;
           this.tvStatus.lastCandleTime[tf] = bars[bars.length - 1].time * 1000;
           this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
           updated = true;
         }
-      }
-      if (updated) {
-        this.apiRegistry.markSuccess('tv_market', 180, 'REALTIME');
       }
       return updated;
     } catch (err) {
@@ -1129,7 +1380,8 @@ export class ZodiceEngine extends DurableObject<Env> {
   }
 
   public async pollMarketData(): Promise<boolean> {
-    const tvSymbol = this.preferences.tradingViewXauSymbol || 'FX:XAUUSD';
+    const tvSymbol = normalizeTvSymbol(this.preferences.tradingViewXauSymbol);
+    const tvTimezone = resolveTvTimezone(this.preferences);
     // 1. Primary: TradingView Scanner CFD endpoint
     try {
       const t0 = Date.now();
@@ -1161,7 +1413,9 @@ export class ZodiceEngine extends DurableObject<Env> {
           // Keep `last` synchronized with `bid` when live bid is valid so header price and Bid/Ask never diverge
           const last = bid;
           this.tvStatus.tvSymbol = tvSymbol;
-          this.tvStatus.sourceName = `TradingView Scanner (${tvSymbol})`;
+          this.tvStatus.broker = resolveBrokerLabel(tvSymbol);
+          this.tvStatus.tvTimezone = tvTimezone;
+          this.tvStatus.sourceName = `TradingView Live (${tvSymbol})`;
           const tick: TickData = {
             symbol: 'XAUUSD',
             bid,
@@ -2184,7 +2438,11 @@ export class ZodiceEngine extends DurableObject<Env> {
         for (const tf of ACTIVE_FIVE_TFS) {
           const arr = body.candles[tf];
           if (arr && arr.length > 0) {
-            this.candles[tf] = arr.slice(-300);
+            const dedup = new Map<number, Candle>();
+            for (const c of arr) dedup.set(Math.floor(c.time), c);
+            this.candles[tf] = Array.from(dedup.values())
+              .sort((a, b) => a.time - b.time)
+              .slice(-300);
             await this.d1.saveCandles(tf, this.candles[tf]);
             this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
           }
@@ -2303,9 +2561,35 @@ export class ZodiceEngine extends DurableObject<Env> {
     }
     if (url.pathname === '/internal/settings' && request.method === 'PUT') {
       const body = (await request.json()) as Partial<UserPreferences>;
+      const prevSymbol = normalizeTvSymbol(this.preferences.tradingViewXauSymbol);
+      const prevTz = resolveTvTimezone(this.preferences);
+      const nextSymbol =
+        typeof body.tradingViewXauSymbol === 'string' && body.tradingViewXauSymbol.trim()
+          ? normalizeTvSymbol(body.tradingViewXauSymbol)
+          : prevSymbol;
+      const incomingTvTz =
+        typeof body.tradingViewTimezone === 'string' && isValidIanaTimezone(body.tradingViewTimezone)
+          ? body.tradingViewTimezone.trim()
+          : undefined;
+      const incomingLegacyTz =
+        body.timezone === 'UTC' || body.timezone === 'GMT+7' ? body.timezone : undefined;
+      const nextTz = incomingTvTz
+        ? incomingTvTz
+        : incomingLegacyTz && incomingLegacyTz !== this.preferences.timezone
+          ? incomingLegacyTz === 'UTC'
+            ? 'Etc/UTC'
+            : 'Asia/Bangkok'
+          : prevTz;
+      const nextLegacyTz = incomingTvTz
+        ? legacyTimezoneFromIana(incomingTvTz, this.preferences.timezone)
+        : incomingLegacyTz || this.preferences.timezone;
+
       this.preferences = {
         ...this.preferences,
         ...body,
+        tradingViewXauSymbol: nextSymbol,
+        tradingViewTimezone: nextTz,
+        timezone: nextLegacyTz,
         galaxy: {
           ...WORKER_DEFAULT_PREFERENCES.galaxy!,
           ...(this.preferences.galaxy ?? {}),
@@ -2318,6 +2602,29 @@ export class ZodiceEngine extends DurableObject<Env> {
       };
       await this.ctx.storage.put('preferences', this.preferences);
       await this.d1.savePreferences(this.preferences);
+
+      this.tvStatus.tvSymbol = nextSymbol;
+      this.tvStatus.broker = resolveBrokerLabel(nextSymbol);
+      this.tvStatus.tvTimezone = nextTz;
+      this.tvStatus.sourceName = `TradingView Live (${nextSymbol})`;
+
+      if (nextSymbol !== prevSymbol) {
+        this.tick = null;
+        for (const tf of ACTIVE_FIVE_TFS) {
+          this.candles[tf] = [];
+          this.tvStatus.lastCandleTime[tf] = null;
+          this.broadcast('candles', { timeframe: tf, candles: [] });
+        }
+        await this.d1.clearCandlesCache();
+        await this.ctx.storage.delete('candlesCacheMeta');
+        this.broadcast('tv_status', this.tvStatus);
+        await this.pollMarketData();
+        await this.hydrateHistoricalCandles(true);
+      } else if (nextTz !== prevTz) {
+        this.broadcast('tv_status', this.tvStatus);
+        await this.hydrateHistoricalCandles(true);
+      }
+
       this.runAnalysisCycle(false);
       return Response.json({ ok: true, preferences: this.preferences });
     }

@@ -18,8 +18,9 @@ import type {
 
 export const WORKER_DEFAULT_PREFERENCES: UserPreferences = {
   timezone: 'GMT+7',
+  tradingViewTimezone: 'Asia/Bangkok',
   language: 'en',
-  tradingViewXauSymbol: 'FX:XAUUSD',
+  tradingViewXauSymbol: 'OANDA:XAUUSD',
   maxSpreadPoints: 55,
   minRiskReward: 1.5,
   signalExpirationMinutes: 60,
@@ -1127,6 +1128,14 @@ export class WorkerD1Database {
       },
       []
     );
+  }
+
+  public async clearCandlesCache(): Promise<void> {
+    clearCachePrefixes(['candles:']);
+    await this.writeSafe(['candles:'], async () => {
+      await this.ensureSchema();
+      await this.db.prepare('DELETE FROM candles_cache').run();
+    });
   }
 
   public async saveTrade(t: TradeRecord): Promise<void> {
