@@ -4,7 +4,7 @@ import type {
   IndicatorSnapshot,
   Timeframe,
 } from '../../shared/types.js';
-import { DEFAULT_PREFERENCES } from '../db/database.js';
+import { BASE_DEFAULT_PREFERENCES } from '../../shared/defaults.js';
 
 export function calculateEmaSeries(values: number[], period: number): (number | null)[] {
   const result: (number | null)[] = new Array(values.length).fill(null);
@@ -231,7 +231,7 @@ export class IndicatorEngine {
   public compute(
     timeframe: Timeframe,
     candles: Candle[],
-    config: IndicatorConfig = DEFAULT_PREFERENCES.indicators
+    config: IndicatorConfig = BASE_DEFAULT_PREFERENCES.indicators
   ): IndicatorSnapshot | null {
     if (candles.length === 0) return null;
 

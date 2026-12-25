@@ -2,16 +2,50 @@ import type {
   BacktestReport,
   BacktestTrade,
   Candle,
+  MarketSymbol,
+  SignalRecord,
+  SignalStatus,
   Timeframe,
   TradingViewStatus,
   UserPreferences,
 } from '../../shared/types.js';
-import { AppDatabase, DEFAULT_PREFERENCES } from '../db/database.js';
-import { DEFAULT_XAUUSD_SPEC } from '../data/tradingview/tradingViewService.js';
+import { BASE_DEFAULT_PREFERENCES, DEFAULT_XAUUSD_SPEC } from '../../shared/defaults.js';
+import type { AppDatabase } from '../db/database.js';
 import { ChartAnalyzerEngine } from './chartAnalyzerEngine.js';
 import { IndicatorEngine } from './indicatorEngine.js';
 import { computeWilsonCi } from './performanceEngine.js';
 import { ZodiceIntelligenceEngine } from './zodiceIntelligence.js';
+
+function createBacktestDbShim(): AppDatabase {
+  const signals: SignalRecord[] = [];
+  const learning: Array<Record<string, unknown>> = [];
+  return {
+    getSignals: (limit = 200, symbol?: MarketSymbol) =>
+      signals.filter((s) => !symbol || s.symbol === symbol).slice(0, limit),
+    getActiveSignals: (symbol?: MarketSymbol) =>
+      signals.filter(
+        (s) =>
+          (!symbol || s.symbol === symbol) &&
+          (s.status === 'WATCHING' || s.status === 'CONFIRMED' || s.status === 'LIVE' || s.status === 'ANALYZING')
+      ),
+    updateSignalStatus: (id: string, status: SignalStatus, reason?: string) => {
+      const idx = signals.findIndex((s) => s.id === id);
+      if (idx >= 0) {
+        signals[idx] = {
+          ...signals[idx],
+          status,
+          updatedAt: Date.now(),
+          ...(reason !== undefined ? { invalidationReason: reason } : {}),
+        };
+      }
+    },
+    getLearningOutcomes: (limit = 200) => learning.slice(0, limit),
+    saveLearningOutcome: (entry: Record<string, unknown>) => {
+      learning.unshift(entry);
+      if (learning.length > 200) learning.length = 200;
+    },
+  } as unknown as AppDatabase;
+}
 
 export interface BacktestOptions {
   spreadPrice?: number; // e.g., 0.25 ($0.25)
@@ -52,9 +86,9 @@ export class BacktestEngine {
     const commissionPerLot = options?.commissionPerLot ?? 7.0;
     const slippagePrice = options?.slippagePrice ?? 0.05;
     const lotSize = options?.lotSize ?? 0.1;
-    const prefs = options?.preferences ?? DEFAULT_PREFERENCES;
+    const prefs = options?.preferences ?? BASE_DEFAULT_PREFERENCES;
 
-    const memDb = new AppDatabase(':memory:');
+    const memDb = createBacktestDbShim();
     const indEngine = new IndicatorEngine();
     const chartEngine = new ChartAnalyzerEngine();
     const zodice = new ZodiceIntelligenceEngine(memDb);
@@ -230,8 +264,6 @@ export class BacktestEngine {
         };
       }
     }
-
-    memDb.close();
 
     const summarize = (list: BacktestTrade[]) => {
       const wins = list.filter((t) => t.outcome === 'WIN');

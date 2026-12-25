@@ -46,7 +46,11 @@ function withCors(response: Response): Response {
   for (const [key, value] of Object.entries(CORS_HEADERS)) {
     headers.set(key, value);
   }
-  return new Response(response.body, {
+  const body =
+    response.status === 204 || response.status === 205 || response.status === 304
+      ? null
+      : response.body;
+  return new Response(body, {
     status: response.status,
     statusText: response.statusText,
     headers,
@@ -72,7 +76,11 @@ function getEngineStub(env: Env | undefined) {
     throw new MissingBindingError('ENGINE');
   }
   const id = env.ENGINE.idFromName('global-xauusd-engine');
-  return env.ENGINE.get(id);
+  const stub = env.ENGINE.get(id);
+  if (!stub || typeof stub.fetch !== 'function') {
+    throw new MissingBindingError('ENGINE');
+  }
+  return stub;
 }
 
 function getD1(env: Env | undefined): WorkerD1Database {

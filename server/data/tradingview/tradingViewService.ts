@@ -23,18 +23,8 @@ import {
 import type { AppDatabase } from '../../db/database.js';
 import { getXauusdMarketState } from '../../services/sessionService.js';
 
-export const DEFAULT_XAUUSD_SPEC: SymbolSpec = {
-  symbol: 'XAUUSD',
-  tickSize: 0.01,
-  tickValue: 1.0,
-  minLot: 0.01,
-  maxLot: 100.0,
-  lotStep: 0.01,
-  contractSize: 100,
-  digits: 2,
-  marketStatus: 'UNKNOWN',
-  tradingSessions: ['ASIAN', 'LONDON', 'NEW YORK'],
-};
+import { DEFAULT_XAUUSD_SPEC } from '../../../shared/defaults.js';
+export { DEFAULT_XAUUSD_SPEC };
 
 export interface TradingViewIngestPayload {
   tick?: TickData;

@@ -18,48 +18,15 @@ import type {
   TradeRecord,
   UserPreferences,
 } from '../../shared/types.js';
+import { BASE_DEFAULT_PREFERENCES } from '../../shared/defaults.js';
 import { runMigrations } from './migrations.js';
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
-  timezone: 'GMT+7',
-  tradingViewTimezone: 'Asia/Bangkok',
-  language: 'en',
-  tradingViewXauSymbol: 'OANDA:XAUUSD',
-  maxSpreadPoints: 55,
-  minRiskReward: 1.5,
-  signalExpirationMinutes: 60,
-  telegramEnabled: false,
+  ...BASE_DEFAULT_PREFERENCES,
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   telegramChatId: process.env.TELEGRAM_CHAT_ID || '',
   localLlmUrl: process.env.LOCAL_LLM_URL || '',
   localLlmModel: process.env.LOCAL_LLM_MODEL || '',
-  autoExecutionEnabled: false,
-  defaultRiskPercent: 0.5,
-  activityProfile: 'HIGH_ACTIVITY',
-  signalFrequencyMode: 'ACTIVE_SCANNING',
-  galaxy: {
-    galaxyEnabled: true,
-    starAnimation: true,
-    particleAnimation: true,
-    nebulaAnimation: false,
-    animationIntensity: 'LOW',
-    brightness: 1.0,
-    glowIntensity: 0.75,
-    reducedMotion: false,
-    layoutDensity: 'COMFORTABLE',
-  },
-  indicators: {
-    ema20: { enabled: true, period: 20 },
-    ema50: { enabled: true, period: 50 },
-    ema100: { enabled: true, period: 100 },
-    ema200: { enabled: true, period: 200 },
-    rsi14: { enabled: true, period: 14 },
-    macd: { enabled: true, fast: 12, slow: 26, signal: 9 },
-    adx: { enabled: true, period: 14 },
-    atr: { enabled: true, period: 14 },
-    bollinger: { enabled: true, period: 20, stdDev: 2 },
-    vwap: { enabled: true },
-  },
 };
 
 export class AppDatabase {
