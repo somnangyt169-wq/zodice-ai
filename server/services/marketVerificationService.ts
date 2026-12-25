@@ -6,6 +6,7 @@ import type {
   TradingViewStatus,
 } from '../../shared/types.js';
 import type { ApiProviderRegistry } from './apiRegistry.js';
+import { isFmpQuotaError } from './fmpQuotaGuard.js';
 
 export interface ReferencePriceQuote {
   provider: string;
@@ -50,6 +51,7 @@ export class MarketDataVerificationService {
 
     let lastError = 'Invalid Financial Modeling Prep response';
     for (const candidate of candidates) {
+      this.registry.consumeFmpQuotaOrThrow();
       try {
         const url = `https://financialmodelingprep.com/stable/quote?symbol=${encodeURIComponent(candidate.symbol)}`;
         const json = await this.registry.fetchJson<unknown>(url, {
@@ -74,6 +76,9 @@ export class MarketDataVerificationService {
         }
         lastError = `FMP returned no valid quote for ${candidate.symbol}`;
       } catch (err) {
+        if (isFmpQuotaError(err)) {
+          throw err;
+        }
         const msg = err instanceof Error ? err.message : 'FMP request failed';
         lastError = msg;
         if (msg.includes('401') || msg.includes('403') || msg.includes('429')) {

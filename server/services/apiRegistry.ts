@@ -1,9 +1,17 @@
 import type {
   ApiConnectionStatus,
+  ApiDailyUsage,
   ApiFreshnessStatus,
   ApiProviderCategory,
   ApiProviderStatus,
 } from '../../shared/types.js';
+import {
+  FMP_DAILY_STOP_LIMIT,
+  FMP_FREE_DAILY_QUOTA,
+  FmpQuotaGuard,
+  isFmpQuotaError,
+  type FmpQuotaState,
+} from './fmpQuotaGuard.js';
 
 interface ProviderSpec {
   id: string;
@@ -80,7 +88,7 @@ const PROVIDER_SPECS: ProviderSpec[] = [
     requiresKey: true,
     keyEnvVar: 'FINANCIAL_MODELING_PREP_API_KEY',
     cacheTtlMs: 300000,
-    rateLimitNote: 'FMP stable quote (XAUUSD / GCUSD); cached 5m when configured',
+    rateLimitNote: `Daily stop limit: ${FMP_DAILY_STOP_LIMIT}/${FMP_FREE_DAILY_QUOTA} free req/day (UTC); cached 5m`,
     docsUrl: 'https://site.financialmodelingprep.com/developer/docs',
   },
   {
@@ -126,8 +134,15 @@ export class ApiProviderRegistry {
   private readonly states = new Map<string, ApiProviderStatus>();
   private readonly secretKeys = new Map<string, string>();
   private readonly endpoints = new Map<string, string>();
+  public readonly fmpQuota: FmpQuotaGuard;
 
-  constructor() {
+  constructor(options?: { now?: () => number; onFmpQuotaChange?: (state: FmpQuotaState) => void }) {
+    this.fmpQuota = new FmpQuotaGuard({
+      limit: FMP_DAILY_STOP_LIMIT,
+      dailyQuota: FMP_FREE_DAILY_QUOTA,
+      now: options?.now,
+      onChange: options?.onFmpQuotaChange,
+    });
     for (const spec of PROVIDER_SPECS) {
       const configured = !spec.requiresKey || Boolean(spec.keyEnvVar && process.env[spec.keyEnvVar]);
       this.states.set(spec.id, {
@@ -148,8 +163,61 @@ export class ApiProviderRegistry {
         cacheTtlMs: spec.cacheTtlMs,
         rateLimitNote: spec.rateLimitNote,
         docsUrl: spec.docsUrl,
+        ...(spec.id === 'fmp_gold' ? { dailyUsage: this.fmpQuota.getStatus() } : {}),
       });
     }
+  }
+
+  public getFmpQuotaStatus(): ApiDailyUsage {
+    return this.fmpQuota.getStatus();
+  }
+
+  public hydrateFmpQuota(state: FmpQuotaState | null | undefined): void {
+    this.fmpQuota.hydrate(state);
+    this.syncFmpQuotaStatus();
+  }
+
+  public setFmpQuotaListener(listener: (state: FmpQuotaState) => void): void {
+    this.fmpQuota.setOnChange(listener);
+  }
+
+  public consumeFmpQuotaOrThrow(): ApiDailyUsage {
+    const result = this.fmpQuota.consume();
+    this.syncFmpQuotaStatus();
+    if (!result.allowed) {
+      this.markFailure('fmp_gold', result.error.message, 'RATE_LIMITED');
+      throw result.error;
+    }
+    return result.status;
+  }
+
+  private syncFmpQuotaStatus(): void {
+    const cur = this.states.get('fmp_gold');
+    if (!cur) return;
+    const usage = this.fmpQuota.getStatus();
+    const rateLimitNote = usage.blocked
+      ? `Daily limit reached: ${usage.used}/${usage.limit} (${usage.dailyQuota} free/day) · resets 00:00 UTC`
+      : `Daily quota: ${usage.used}/${usage.limit} (${usage.dailyQuota} free/day) · ${usage.remaining} left · cached 5m`;
+    const wasBlockedByQuota = cur.status === 'RATE_LIMITED' && cur.lastError?.includes('FMP daily quota limit reached');
+    const nextStatus: ApiConnectionStatus = usage.blocked
+      ? 'RATE_LIMITED'
+      : wasBlockedByQuota
+        ? cur.configured
+          ? 'DISCONNECTED'
+          : 'UNCONFIGURED'
+        : cur.status;
+    const nextError = usage.blocked
+      ? `FMP daily quota limit reached (${usage.used}/${usage.dailyQuota} requests on ${usage.dateKey}; stop limit ${usage.limit}). Pausing calls until ${usage.resetsAt}.`
+      : wasBlockedByQuota
+        ? null
+        : cur.lastError;
+    this.states.set('fmp_gold', {
+      ...cur,
+      status: nextStatus,
+      lastError: nextError,
+      rateLimitNote,
+      dailyUsage: usage,
+    });
   }
 
   public getApiKey(envVar: string): string | null {
@@ -301,6 +369,14 @@ export class ApiProviderRegistry {
             : [probeUrl];
         let lastStatus = 0;
         for (const candidateUrl of probeUrls) {
+          if (resolvedId === 'fmp_gold') {
+            const quota = this.fmpQuota.consume();
+            this.syncFmpQuotaStatus();
+            if (!quota.allowed) {
+              this.markFailure(resolvedId, quota.error.message, 'RATE_LIMITED');
+              return { ok: false, status: this.states.get(resolvedId)!, message: quota.error.message };
+            }
+          }
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 6000);
           try {
@@ -309,6 +385,7 @@ export class ApiProviderRegistry {
               const latency = Date.now() - start;
               cur.requestCount += 1;
               this.markSuccess(resolvedId, latency, 'REALTIME');
+              if (resolvedId === 'fmp_gold') this.syncFmpQuotaStatus();
               return { ok: true, status: this.states.get(resolvedId)!, message: `Connected (${latency}ms)` };
             }
             lastStatus = res.status;
@@ -321,6 +398,7 @@ export class ApiProviderRegistry {
         }
         const status: ApiConnectionStatus = lastStatus === 429 ? 'RATE_LIMITED' : lastStatus === 401 || lastStatus === 403 ? 'DISCONNECTED' : 'DEGRADED';
         this.markFailure(resolvedId, `HTTP ${lastStatus}`, status);
+        if (resolvedId === 'fmp_gold') this.syncFmpQuotaStatus();
         return { ok: false, status: this.states.get(resolvedId)!, message: `Endpoint returned HTTP ${lastStatus}` };
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Connection failed';
@@ -385,6 +463,7 @@ export class ApiProviderRegistry {
         });
       }
     }
+    this.syncFmpQuotaStatus();
     return Array.from(this.states.values());
   }
 
@@ -409,6 +488,14 @@ export class ApiProviderRegistry {
       return { ok: true, data: hit.value as T, cached: true };
     }
 
+    if (providerId === 'fmp_gold' && !this.fmpQuota.canRequest()) {
+      const usage = this.fmpQuota.getStatus();
+      const msg = `FMP daily quota limit reached (${usage.used}/${usage.dailyQuota} requests on ${usage.dateKey}; stop limit ${usage.limit}). Pausing calls until ${usage.resetsAt}.`;
+      this.syncFmpQuotaStatus();
+      this.markFailure(providerId, msg, 'RATE_LIMITED');
+      return { ok: false, error: msg };
+    }
+
     const existingFlight = this.inflight.get(cacheKey);
     if (existingFlight) {
       try {
@@ -428,9 +515,13 @@ export class ApiProviderRegistry {
           const data = await fetcher();
           this.cache.set(cacheKey, { value: data, fetchedAt: Date.now(), expiresAt: Date.now() + ttl });
           this.markSuccess(providerId, Date.now() - start, 'REALTIME');
+          if (providerId === 'fmp_gold') this.syncFmpQuotaStatus();
           return data;
         } catch (err) {
           lastErr = err;
+          if (isFmpQuotaError(err)) {
+            break;
+          }
           const errMsg = err instanceof Error ? err.message : '';
           if (errMsg.includes('429') || errMsg.includes('401') || errMsg.includes('403')) {
             break;
@@ -441,12 +532,14 @@ export class ApiProviderRegistry {
         }
       }
       const msg = lastErr instanceof Error ? lastErr.message : 'Request failed';
-      const status: ApiConnectionStatus = msg.includes('429')
-        ? 'RATE_LIMITED'
-        : msg.includes('401') || msg.includes('403')
-          ? 'DISCONNECTED'
-          : 'DEGRADED';
+      const status: ApiConnectionStatus =
+        isFmpQuotaError(lastErr) || msg.includes('429')
+          ? 'RATE_LIMITED'
+          : msg.includes('401') || msg.includes('403')
+            ? 'DISCONNECTED'
+            : 'DEGRADED';
       this.markFailure(providerId, msg, status);
+      if (providerId === 'fmp_gold') this.syncFmpQuotaStatus();
       throw lastErr;
     };
 

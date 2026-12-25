@@ -59,6 +59,7 @@ import { routeStrategies } from '../server/engines/strategyRouter.js';
 import { buildMarketScannerPayload } from '../server/intelligence/marketScanner.js';
 import { SessionService } from '../server/services/sessionService.js';
 import { ApiProviderRegistry } from '../server/services/apiRegistry.js';
+import type { FmpQuotaState } from '../server/services/fmpQuotaGuard.js';
 import { ForexFactoryService, type ForexFactoryStatus } from '../server/services/forexFactoryService.js';
 import {
   computeAdaptiveNewsPollIntervalMs,
@@ -284,6 +285,9 @@ export class ZodiceEngine extends DurableObject<Env> {
     this.d1 = new WorkerD1Database(env.DB);
     this.marketVerification = new MarketDataVerificationService(this.apiRegistry);
     this.multiNewsService = new MultiSourceNewsService(this.apiRegistry);
+    this.apiRegistry.setFmpQuotaListener((state) => {
+      this.ctx.waitUntil(this.ctx.storage.put('fmpDailyQuota', state));
+    });
 
     // Hydrate Worker Secrets into apiRegistry env-safe lookup
     if (env.FINANCIAL_MODELING_PREP_API_KEY) {
@@ -333,10 +337,11 @@ export class ZodiceEngine extends DurableObject<Env> {
       try {
         // Ensure D1 schema tables/indexes exist before reading or batching
         await this.d1.ensureSchema(false);
-        const [storedPrefs, storedAlerts, prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
+        const [storedPrefs, storedAlerts, storedFmpQuota, prefs, sigs, evs, trs, alts, resItems, learn, logs, h4c, h1c, m30c, m15c, m5c, latestMacro] =
         await Promise.all([
           this.ctx.storage.get<UserPreferences>('preferences'),
           this.ctx.storage.get<AlertRecord[]>('alerts'),
+          this.ctx.storage.get<FmpQuotaState>('fmpDailyQuota'),
           this.d1.getPreferences(),
           this.d1.getSignals(100, 'XAUUSD', true),
           this.d1.getEconomicEvents(100),
@@ -400,6 +405,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.researchItems = resItems;
       this.learning = learn;
       this.logs = logs;
+      this.apiRegistry.hydrateFmpQuota(storedFmpQuota);
       if (cacheValid) {
         this.candles.H4 = h4c;
         this.candles.H1 = h1c;
@@ -2536,6 +2542,9 @@ export class ZodiceEngine extends DurableObject<Env> {
       const { id } = (await request.json()) as { id: string };
       const res = await this.apiRegistry.testProvider(id);
       return Response.json({ ...res, bundle: this.getV3Bundle() });
+    }
+    if (url.pathname === '/internal/providers/fmp-quota' && request.method === 'GET') {
+      return Response.json(this.apiRegistry.getFmpQuotaStatus());
     }
     if (url.pathname === '/internal/providers') {
       return Response.json({

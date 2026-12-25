@@ -400,6 +400,9 @@ export default {
       if (pathname === '/api/providers' && request.method === 'GET') {
         return forwardToEngine(env, '/internal/providers');
       }
+      if (pathname === '/api/providers/fmp-quota' && request.method === 'GET') {
+        return forwardToEngine(env, '/internal/providers/fmp-quota');
+      }
       if (pathname === '/api/providers/refresh' && request.method === 'POST') {
         return forwardToEngine(env, '/internal/v3?force=1');
       }

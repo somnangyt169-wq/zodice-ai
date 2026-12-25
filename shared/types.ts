@@ -1825,6 +1825,16 @@ export type ApiConnectionStatus =
 
 export type ApiFreshnessStatus = 'REALTIME' | 'DELAYED' | 'HISTORICAL' | 'UNAVAILABLE';
 
+export interface ApiDailyUsage {
+  dateKey: string;
+  used: number;
+  limit: number;
+  dailyQuota: number;
+  remaining: number;
+  blocked: boolean;
+  resetsAt: string;
+}
+
 export interface ApiProviderStatus {
   id: string;
   name: string;
@@ -1843,6 +1853,7 @@ export interface ApiProviderStatus {
   cacheTtlMs: number;
   rateLimitNote: string;
   docsUrl: string;
+  dailyUsage?: ApiDailyUsage;
 }
 
 export interface MarketDataValidationResult {

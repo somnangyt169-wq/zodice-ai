@@ -208,9 +208,11 @@ export const ApiManagementWorkspace: React.FC = () => {
                     className={`rounded px-2 py-0.5 font-bold ${
                       p.status === 'CONNECTED'
                         ? 'bg-bull/15 text-bull-bright'
-                        : p.status === 'UNCONFIGURED'
-                          ? 'bg-slate-800 text-slate-400'
-                          : 'bg-yellow-500/15 text-yellow-300'
+                        : p.status === 'RATE_LIMITED'
+                          ? 'bg-bear/15 text-bear-bright'
+                          : p.status === 'UNCONFIGURED'
+                            ? 'bg-slate-800 text-slate-400'
+                            : 'bg-yellow-500/15 text-yellow-300'
                     }`}
                   >
                     {p.status}
@@ -218,7 +220,36 @@ export const ApiManagementWorkspace: React.FC = () => {
                 </td>
                 <td className="py-2 pr-3 text-slate-300">{p.freshness}</td>
                 <td className="py-2 pr-3 text-slate-300">
-                  {p.requestCount} / {p.cacheHits}
+                  <div>{p.requestCount} / {p.cacheHits}</div>
+                  {p.dailyUsage && (
+                    <div className="mt-1 space-y-0.5">
+                      <div
+                        className={`text-[10px] font-bold ${
+                          p.dailyUsage.blocked
+                            ? 'text-bear-bright'
+                            : p.dailyUsage.used >= Math.floor(p.dailyUsage.limit * 0.8)
+                              ? 'text-yellow-300'
+                              : 'text-cyan-300'
+                        }`}
+                      >
+                        {p.dailyUsage.used}/{p.dailyUsage.limit} today ({p.dailyUsage.dailyQuota} max)
+                      </div>
+                      <div className="h-1 w-24 overflow-hidden rounded bg-slate-800">
+                        <div
+                          className={`h-full transition-all ${
+                            p.dailyUsage.blocked
+                              ? 'bg-bear'
+                              : p.dailyUsage.used >= Math.floor(p.dailyUsage.limit * 0.8)
+                                ? 'bg-yellow-400'
+                                : 'bg-cyan-400'
+                          }`}
+                          style={{
+                            width: `${Math.min(100, Math.round((p.dailyUsage.used / p.dailyUsage.limit) * 100))}%`,
+                          }}
+                        />
+                      </div>
+                    </div>
+                  )}
                 </td>
                 <td className="py-2 pr-3">
                   {!p.requiresKey ? (

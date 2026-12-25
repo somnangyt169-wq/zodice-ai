@@ -338,6 +338,10 @@ export function createApp(
     });
   });
 
+  app.get('/api/providers/fmp-quota', (_req, res) => {
+    res.json(orchestrator.apiRegistry.getFmpQuotaStatus());
+  });
+
   app.post('/api/providers/refresh', async (_req, res, next) => {
     try {
       await orchestrator.refreshV3ExternalIntelligence();
