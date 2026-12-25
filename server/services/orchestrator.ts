@@ -24,6 +24,7 @@ import {
 } from '../../shared/signalDeduplication.js';
 import type { AppDatabase } from '../db/database.js';
 import { TradingViewMarketService } from '../data/tradingview/tradingViewService.js';
+import { normalizeTvSymbol, resolveTvTimezone } from '../../shared/tradingViewConfig.js';
 import { BacktestEngine } from '../engines/backtestEngine.js';
 import { ChartAnalyzerEngine } from '../engines/chartAnalyzerEngine.js';
 import { GoldIntelligenceEngine } from '../engines/gold/goldIntelligenceEngine.js';
@@ -109,7 +110,8 @@ export class PlatformOrchestrator extends EventEmitter {
     const prefs = db.getPreferences();
     this.xauFeed = new TradingViewMarketService(db, {
       symbol: 'XAUUSD',
-      tvSymbol: prefs.tradingViewXauSymbol || 'FX:XAUUSD',
+      tvSymbol: normalizeTvSymbol(prefs.tradingViewXauSymbol),
+      tvTimezone: resolveTvTimezone(prefs),
       staleThresholdMs: 120000,
       defaultSpread: 0.25,
     });

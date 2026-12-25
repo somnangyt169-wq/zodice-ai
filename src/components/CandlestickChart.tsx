@@ -8,6 +8,12 @@ import type {
   Timeframe,
   TimeframeAnalysis,
 } from '../../shared/types';
+import {
+  DEFAULT_TV_TIMEZONE,
+  formatCandleAxisLabel,
+  formatCandleTooltipLabel,
+  getTimezoneOffsetLabel,
+} from '../../shared/tradingViewConfig';
 
 export interface ChartOverlaysState {
   ema20: boolean;
@@ -34,6 +40,8 @@ interface CandlestickChartProps {
   signal: SignalRecord | null;
   sessions: MarketSessionsState | null;
   overlays: ChartOverlaysState;
+  timezone?: string;
+  tvSymbol?: string;
   height?: number;
 }
 
@@ -48,6 +56,8 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   signal,
   sessions,
   overlays,
+  timezone = DEFAULT_TV_TIMEZONE,
+  tvSymbol,
   height = 480,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -286,11 +296,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.lineTo(x, padTop + chartH);
       ctx.stroke();
 
-      const d = new Date(bar.time * 1000);
-      const label =
-        timeframe === 'H4' || timeframe === 'D1'
-          ? `${d.toLocaleString('en-US', { month: 'short', day: 'numeric' })}`
-          : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+      const label = formatCandleAxisLabel(bar.time, timeframe, timezone);
       ctx.fillStyle = '#64748b';
       ctx.fillText(label, x, height - 9);
     }
@@ -577,14 +583,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.fillText(cp.toFixed(2), chartW + 6, hoverInfo.y + 3.5);
 
       if (hoverInfo.candle) {
-        const tLabel = new Date(hoverInfo.candle.time * 1000).toLocaleString('en-US', {
-          month: 'short',
-          day: 'numeric',
-          hour: '2-digit',
-          minute: '2-digit',
-          hour12: false,
-        });
-        const tw = 96;
+        const tLabel = formatCandleTooltipLabel(hoverInfo.candle.time, timezone);
+        ctx.font = '10px "JetBrains Mono", monospace';
+        const tw = Math.max(108, Math.ceil(ctx.measureText(tLabel).width) + 14);
         const tx = Math.max(4, Math.min(chartW - tw - 4, hoverInfo.x - tw / 2));
         ctx.fillStyle = '#1e293b';
         ctx.fillRect(tx, drawHeight - 22, tw, 18);
@@ -594,7 +595,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.textAlign = 'left';
       }
     }
-  }, [candles, timeframe, indicators, analysis, signal, sessions, overlays, height, hoverInfo, renderTick]);
+  }, [candles, timeframe, indicators, analysis, signal, sessions, overlays, height, hoverInfo, renderTick, timezone, tvSymbol]);
 
   const getAxisWidth = (rectWidth: number) => (rectWidth < 480 ? 58 : 78);
 
@@ -753,7 +754,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     <div ref={containerRef} className="relative w-full min-w-0 select-none touch-none overflow-hidden rounded-2xl">
       {/* Glassmorphic OHLC & Indicator HUD */}
       <div className="pointer-events-none absolute left-2 top-2 sm:left-3 sm:top-2.5 z-10 flex max-w-[calc(100%-16px)] flex-wrap items-center gap-x-2 gap-y-0.5 rounded-xl bg-[#070d1c]/90 px-2.5 py-1 text-[10px] sm:text-[11px] font-mono border border-white/[0.1] shadow-lg">
-        <span className="text-cyan-300 font-semibold whitespace-nowrap">XAUUSD · {timeframe}</span>
+        <span className="text-cyan-300 font-semibold whitespace-nowrap">
+          {tvSymbol || 'XAUUSD'} · {timeframe} · {getTimezoneOffsetLabel(timezone)}
+        </span>
         {hoverInfo.candle ? (
           <>
             <span className="text-slate-400">O <strong className="text-slate-100 tabular-nums">{hoverInfo.candle.open.toFixed(2)}</strong></span>

@@ -11,6 +11,13 @@ import type {
   TradingViewStatus,
 } from '../../../shared/types.js';
 import { ALL_TIMEFRAMES, TV_RESOLUTION_BY_TF } from '../../../shared/types.js';
+import {
+  DEFAULT_TV_TIMEZONE,
+  formatDateKeyInTimezone,
+  isValidIanaTimezone,
+  normalizeTvSymbol,
+  resolveBrokerLabel,
+} from '../../../shared/tradingViewConfig.js';
 import type { AppDatabase } from '../../db/database.js';
 import { getXauusdMarketState } from '../../services/sessionService.js';
 
@@ -52,6 +59,7 @@ export interface TradingViewWebhookPayload {
 export interface TradingViewServiceOptions {
   symbol: MarketSymbol;
   tvSymbol: string;
+  tvTimezone?: string;
   staleThresholdMs?: number;
   defaultSpread?: number;
 }
@@ -64,6 +72,7 @@ export interface TradingViewServiceOptions {
 export class TradingViewMarketService extends EventEmitter {
   public readonly symbol: MarketSymbol;
   private tvSymbol: string;
+  private tvTimezone: string;
   private state: TradingViewConnectionState = 'DISCONNECTED';
   private sourceName: string;
   private lastTick: TickData | null = null;
@@ -125,20 +134,33 @@ export class TradingViewMarketService extends EventEmitter {
   ) {
     super();
     this.symbol = options.symbol;
-    this.tvSymbol = options.tvSymbol;
+    this.tvSymbol = normalizeTvSymbol(options.tvSymbol);
+    this.tvTimezone =
+      options.tvTimezone && isValidIanaTimezone(options.tvTimezone)
+        ? options.tvTimezone.trim()
+        : DEFAULT_TV_TIMEZONE;
     this.sourceName = `TradingView (${this.tvSymbol})`;
     this.staleThresholdMs =
       options.staleThresholdMs || Number(process.env.TV_STALE_THRESHOLD_MS || 15000);
     this.defaultSpread = options.defaultSpread ?? 0.35;
     this.symbolSpec = { ...DEFAULT_XAUUSD_SPEC };
 
-    // Recover cached historical candles from persistent DB across active timeframes (skip in zero-state posture)
+    // Recover cached historical candles only when they belong to the exact same broker feed
     if (!this.db.getEnginePosture().awaitingFreshFeed) {
-      for (const tf of ALL_TIMEFRAMES) {
-        const cached = this.db.getCachedCandles(tf, 300, this.symbol);
-        if (cached.length > 0) {
-          this.candles[tf] = cached;
-          this.lastCandleTime[tf] = cached[cached.length - 1].time * 1000;
+      const cachedSymbol = this.db.getCandlesCacheSymbol();
+      if (cachedSymbol && cachedSymbol !== this.tvSymbol) {
+        this.db.clearCandlesCache();
+        this.db.setCandlesCacheSymbol(this.tvSymbol);
+      } else {
+        if (!cachedSymbol) {
+          this.db.setCandlesCacheSymbol(this.tvSymbol);
+        }
+        for (const tf of ALL_TIMEFRAMES) {
+          const cached = this.db.getCachedCandles(tf, 300, this.symbol);
+          if (cached.length > 0) {
+            this.candles[tf] = cached;
+            this.lastCandleTime[tf] = cached[cached.length - 1].time * 1000;
+          }
         }
       }
     } else {
@@ -235,11 +257,15 @@ export class TradingViewMarketService extends EventEmitter {
   }
 
   public setTvSymbol(tvSymbol: string): void {
-    const clean = tvSymbol.trim().toUpperCase();
+    const clean = normalizeTvSymbol(tvSymbol);
     if (!clean || clean === this.tvSymbol) return;
     this.tvSymbol = clean;
     this.sourceName = `TradingView (${this.tvSymbol})`;
     this.reconnectAttempts = 0;
+    this.lastTick = null;
+    this.lastTickTime = null;
+    this.volume24h = null;
+    this.lastWebhookDedupKey = '';
     this.tvQuoteState = {
       bid: 0,
       ask: 0,
@@ -251,9 +277,57 @@ export class TradingViewMarketService extends EventEmitter {
       chReceived: false,
       chpReceived: false,
     };
+    this.candles = {
+      D1: [],
+      H4: [],
+      H1: [],
+      M30: [],
+      M15: [],
+      M5: [],
+      M1: [],
+    };
+    this.lastCandleTime = {
+      D1: null,
+      H4: null,
+      H1: null,
+      M30: null,
+      M15: null,
+      M5: null,
+      M1: null,
+    };
+    this.missingCandles = {
+      D1: 0,
+      H4: 0,
+      H1: 0,
+      M30: 0,
+      M15: 0,
+      M5: 0,
+      M1: 0,
+    };
+    this.db.clearCandlesCache();
+    this.db.setCandlesCacheSymbol(clean);
+    for (const tf of ALL_TIMEFRAMES) {
+      this.emit('candles', { symbol: this.symbol, timeframe: tf, candles: [] });
+    }
+    this.setState('CONNECTING', `Switching feed to ${clean}...`);
+    if (this.watchdogTimer) {
+      this.startTradingViewWs();
+      void this.pollTradingViewScanner();
+    }
+  }
+
+  public setTvTimezone(tvTimezone: string): void {
+    const clean = (tvTimezone || '').trim();
+    if (!isValidIanaTimezone(clean) || clean === this.tvTimezone) return;
+    this.tvTimezone = clean;
+    this.emit('status', this.getStatus());
     if (this.watchdogTimer) {
       this.startTradingViewWs();
     }
+  }
+
+  public getTvTimezone(): string {
+    return this.tvTimezone;
   }
 
   public getTvSymbol(): string {
@@ -278,6 +352,8 @@ export class TradingViewMarketService extends EventEmitter {
     return {
       symbol: this.symbol,
       tvSymbol: this.tvSymbol,
+      broker: resolveBrokerLabel(this.tvSymbol),
+      tvTimezone: this.tvTimezone,
       sourceName: this.sourceName,
       state: this.state,
       feedStatus,
@@ -437,14 +513,15 @@ export class TradingViewMarketService extends EventEmitter {
       for (const tf of ALL_TIMEFRAMES) {
         const list = payload.candles[tf];
         if (list && list.length > 0) {
-          this.candles[tf] = list.slice(-500);
-          this.lastCandleTime[tf] = list[list.length - 1].time * 1000;
+          this.candles[tf] = list.slice(-500).sort((a, b) => a.time - b.time);
+          this.lastCandleTime[tf] = this.candles[tf][this.candles[tf].length - 1].time * 1000;
           let gaps = 0;
           for (let i = 1; i < this.candles[tf].length; i++) {
             const diff = this.candles[tf][i].time - this.candles[tf][i - 1].time;
             if (diff > tfSec[tf] * 1.5 && diff < tfSec[tf] * 4) gaps += 1;
           }
           this.missingCandles[tf] = gaps;
+          this.db.setCandlesCacheSymbol(this.tvSymbol);
           this.db.saveCandles(tf, this.candles[tf], this.symbol);
           this.emit('candles', { symbol: this.symbol, timeframe: tf, candles: this.candles[tf] });
         }
@@ -534,9 +611,9 @@ export class TradingViewMarketService extends EventEmitter {
 
   private findDailyOpen(h1Candles: Candle[]): number | null {
     if (h1Candles.length === 0) return null;
-    const todayUtc = new Date().toISOString().slice(0, 10);
+    const todayKey = formatDateKeyInTimezone(Date.now(), this.tvTimezone);
     const firstToday = h1Candles.find(
-      (c) => new Date(c.time * 1000).toISOString().slice(0, 10) === todayUtc
+      (c) => formatDateKeyInTimezone(c.time * 1000, this.tvTimezone) === todayKey
     );
     return firstToday ? firstToday.open : h1Candles[0].open;
   }
@@ -594,6 +671,7 @@ export class TradingViewMarketService extends EventEmitter {
         ];
         for (const [, sessionId, interval] of tvTfs) {
           ws.send(pack(JSON.stringify({ m: 'chart_create_session', p: [sessionId, ''] })));
+          ws.send(pack(JSON.stringify({ m: 'switch_timezone', p: [sessionId, this.tvTimezone] })));
           ws.send(
             pack(
               JSON.stringify({
@@ -666,19 +744,31 @@ export class TradingViewMarketService extends EventEmitter {
                 }
                 if (incoming.length > 0) {
                   if (parsed.m === 'timescale_update' && incoming.length > 10) {
-                    incoming[incoming.length - 1].isComplete = false;
-                    this.ingest({ candles: { [tf]: incoming } }, Date.now());
-                  } else {
-                    const existing = [...this.candles[tf]];
+                    const dedupMap = new Map<number, Candle>();
                     for (const bar of incoming) {
-                      const idx = existing.findIndex((c) => c.time === bar.time);
-                      if (idx >= 0) existing[idx] = { ...bar, isComplete: false };
-                      else existing.push({ ...bar, isComplete: false });
+                      dedupMap.set(bar.time, { ...bar, isComplete: true });
                     }
-                    if (existing.length >= 2) {
-                      existing[existing.length - 2].isComplete = true;
+                    const sorted = Array.from(dedupMap.values()).sort((a, b) => a.time - b.time);
+                    if (sorted.length > 0) {
+                      sorted[sorted.length - 1].isComplete = false;
                     }
-                    this.ingest({ candles: { [tf]: existing } }, Date.now());
+                    this.ingest({ candles: { [tf]: sorted } }, Date.now());
+                  } else {
+                    const dedupMap = new Map<number, Candle>();
+                    for (const bar of this.candles[tf]) {
+                      dedupMap.set(bar.time, { ...bar });
+                    }
+                    for (const bar of incoming) {
+                      dedupMap.set(bar.time, { ...bar, isComplete: false });
+                    }
+                    const sorted = Array.from(dedupMap.values()).sort((a, b) => a.time - b.time);
+                    for (let i = 0; i < sorted.length - 1; i++) {
+                      sorted[i].isComplete = true;
+                    }
+                    if (sorted.length > 0) {
+                      sorted[sorted.length - 1].isComplete = false;
+                    }
+                    this.ingest({ candles: { [tf]: sorted } }, Date.now());
                   }
                 }
               }

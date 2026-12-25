@@ -60,11 +60,17 @@ import { LanguageProvider } from './i18n/LanguageContext';
 import { OverviewWorkspace } from './components/workspaces/OverviewWorkspace';
 import { GalaxyBackground, DEFAULT_GALAXY_SETTINGS } from './components/galaxy/GalaxyBackground';
 import { GalaxyLoader } from './components/galaxy/GalaxyLoader';
+import {
+  DEFAULT_TV_SYMBOL,
+  DEFAULT_TV_TIMEZONE,
+  resolveTvTimezone,
+} from '../shared/tradingViewConfig';
 
 const FALLBACK_PREFERENCES: UserPreferences = {
   timezone: 'GMT+7',
+  tradingViewTimezone: DEFAULT_TV_TIMEZONE,
   language: 'en',
-  tradingViewXauSymbol: 'FX:XAUUSD',
+  tradingViewXauSymbol: DEFAULT_TV_SYMBOL,
   maxSpreadPoints: 55,
   minRiskReward: 1.5,
   signalExpirationMinutes: 60,
@@ -670,7 +676,7 @@ export default function App() {
               setOverview(msg.payload as SystemOverviewPayload);
             }
           } else if (msg.type === 'candles') {
-            // Live candle update — keep the ZODICE SMC chart in sync with TradingView
+            // Live candle update — keep the ZODICE VIEW chart in sync with TradingView
             const { timeframe, candles } = (msg.payload || {}) as { timeframe?: Timeframe; candles?: Candle[] };
             if (timeframe && Array.isArray(candles)) {
               setCandlesByTf((prev) => ({ ...prev, [timeframe]: candles }));
@@ -1524,13 +1530,27 @@ export default function App() {
                   <StrategyCenterWorkspace activeMarket={activeMarket} />
                 )}
                 {activeTab === 'terminal' && (
-                  <TerminalWorkspace overview={overview} candlesByTf={candlesByTf} />
+                  <TerminalWorkspace
+                    overview={overview}
+                    candlesByTf={candlesByTf}
+                    preferences={preferences ?? FALLBACK_PREFERENCES}
+                    onPreferencesUpdated={persistPreferences}
+                  />
                 )}
                 {(activeTab === 'chart-analyzer' || activeTab === 'smc-analysis') && (
-                  <ChartAnalyzerWorkspace overview={overview} candlesByTf={candlesByTf} />
+                  <ChartAnalyzerWorkspace
+                    overview={overview}
+                    candlesByTf={candlesByTf}
+                    timezone={resolveTvTimezone(preferences ?? FALLBACK_PREFERENCES)}
+                  />
                 )}
                 {(activeTab === 'desk-chart' || activeTab === 'mtf-analysis') && (
-                  <ChartAnalyzerWorkspace overview={overview} candlesByTf={candlesByTf} deskMode />
+                  <ChartAnalyzerWorkspace
+                    overview={overview}
+                    candlesByTf={candlesByTf}
+                    deskMode
+                    timezone={resolveTvTimezone(preferences ?? FALLBACK_PREFERENCES)}
+                  />
                 )}
                 {activeTab === 'indicators' && (
                   <IndicatorsWorkspace

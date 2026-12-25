@@ -4,6 +4,7 @@ import type { Timeframe } from '../../shared/types';
 interface TradingViewChartProps {
   timeframe: Timeframe;
   symbol?: string;
+  timezone?: string;
   height?: number;
 }
 
@@ -19,7 +20,8 @@ const TF_TO_TV: Record<Timeframe, string> = {
 
 export const TradingViewChart: React.FC<TradingViewChartProps> = ({
   timeframe,
-  symbol = 'FX:XAUUSD',
+  symbol = 'OANDA:XAUUSD',
+  timezone = 'Asia/Bangkok',
   height = 380,
 }) => {
   const outerRef = useRef<HTMLDivElement | null>(null);
@@ -76,7 +78,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
       height: size.h,
       symbol,
       interval: TF_TO_TV[timeframe],
-      timezone: 'Asia/Bangkok',
+      timezone,
       theme: 'dark',
       style: '1',
       locale: 'en',
@@ -108,7 +110,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
       container.innerHTML = '';
       container.style.height = '';
     };
-  }, [timeframe, symbol, size.w, size.h]);
+  }, [timeframe, symbol, timezone, size.w, size.h]);
 
   return (
     <div

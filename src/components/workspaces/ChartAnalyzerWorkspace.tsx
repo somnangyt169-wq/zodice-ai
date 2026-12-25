@@ -10,23 +10,31 @@ import { api } from '../../services/api';
 import { CandlestickChart, type ChartOverlaysState } from '../CandlestickChart';
 import { TradingViewChart } from '../TradingViewChart';
 import { ZodiceSignalCard } from '../ZodiceSignalCard';
+import {
+  DEFAULT_TV_SYMBOL,
+  DEFAULT_TV_TIMEZONE,
+  getTimezoneOffsetLabel,
+  resolveBrokerLabel,
+} from '../../../shared/tradingViewConfig';
 
 interface Props {
   overview: SystemOverviewPayload;
   candlesByTf: Record<Timeframe, Candle[]>;
   deskMode?: boolean;
+  timezone?: string;
 }
 
 export const ChartAnalyzerWorkspace: React.FC<Props> = ({
   overview,
   candlesByTf,
   deskMode = false,
+  timezone = DEFAULT_TV_TIMEZONE,
 }) => {
   const [tf, setTf] = useState<Timeframe>('M15');
   const [expanded, setExpanded] = useState(false);
   const [showAdvancedOverlays, setShowAdvancedOverlays] = useState(false);
-  const [chartMode, setChartMode] = useState<'ZODICE_SMC' | 'TRADINGVIEW'>(
-    'ZODICE_SMC'
+  const [chartMode, setChartMode] = useState<'ZODICE_VIEW' | 'TRADINGVIEW'>(
+    'ZODICE_VIEW'
   );
   const [overlays, setOverlays] = useState<ChartOverlaysState>({
     ema20: true,
@@ -88,9 +96,14 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
       <div className="zodice-glass flex flex-col gap-2.5 p-3 sm:p-3.5">
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-bold text-cyan-200 truncate">
-              {deskMode ? 'ZODICE Desk Chart — XAUUSD' : 'ZODICE Chart Analyzer — XAUUSD'}
-            </span>
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="text-xs font-bold text-cyan-200 truncate">
+                {deskMode ? 'ZODICE Desk Chart — XAUUSD' : 'ZODICE Chart Analyzer — XAUUSD'}
+              </span>
+              <span className="hidden sm:inline-flex items-center rounded-md border border-cyan-400/25 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-mono font-semibold text-cyan-200 whitespace-nowrap">
+                {resolveBrokerLabel(overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL)} · {overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL} · {getTimezoneOffsetLabel(overview.tvStatus.tvTimezone || timezone)}
+              </span>
+            </div>
             <button
               type="button"
               onClick={() => setExpanded((v) => !v)}
@@ -123,14 +136,14 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             <div className="zodice-scroll-strip sm:border-l sm:border-white/[0.1] sm:pl-2">
               <button
                 type="button"
-                onClick={() => setChartMode('ZODICE_SMC')}
+                onClick={() => setChartMode('ZODICE_VIEW')}
                 className={`zodice-btn min-h-[48px] lg:min-h-[34px] rounded-xl px-3 text-xs font-bold ${
-                  chartMode === 'ZODICE_SMC'
+                  chartMode === 'ZODICE_VIEW'
                     ? 'bg-cyan-400/20 text-cyan-100 border border-cyan-300/40'
                     : 'bg-white/[0.04] text-slate-400 border border-white/[0.06] hover:text-white'
                 }`}
               >
-                ZODICE SMC
+                ZODICE VIEW
               </button>
               <button
                 type="button"
@@ -220,7 +233,8 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
         {chartMode === 'TRADINGVIEW' ? (
           <TradingViewChart
             timeframe={tf}
-            symbol={overview.tvStatus.tvSymbol || 'FX:XAUUSD'}
+            symbol={overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL}
+            timezone={overview.tvStatus.tvTimezone || timezone}
             height={expanded ? 520 : deskMode ? 420 : 380}
           />
         ) : (
@@ -232,6 +246,8 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             signal={overview.latestSignal}
             sessions={overview.sessions}
             overlays={overlays}
+            timezone={overview.tvStatus.tvTimezone || timezone}
+            tvSymbol={overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL}
             height={expanded ? 520 : deskMode ? 420 : 380}
           />
         )}

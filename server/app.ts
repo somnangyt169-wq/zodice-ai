@@ -8,6 +8,12 @@ import { routeStrategies } from './engines/strategyRouter.js';
 import { formatInstitutionalJson } from './engines/institutionalJsonFormatter.js';
 import { SIGNAL_DEDUP_WINDOW_MS, dedupeSignalsForDisplay } from '../shared/signalDeduplication.js';
 import {
+  isValidIanaTimezone,
+  legacyTimezoneFromIana,
+  normalizeTvSymbol,
+  resolveTvTimezone,
+} from '../shared/tradingViewConfig.js';
+import {
   formatSignalForTelegram,
   resolveTelegramConfig,
   sendTelegramMessage,
@@ -911,9 +917,33 @@ export function createApp(
       body.galaxy && typeof body.galaxy === 'object' && !Array.isArray(body.galaxy)
         ? (body.galaxy as Partial<NonNullable<UserPreferences['galaxy']>>)
         : {};
+    const incomingTvSymbol =
+      typeof body.tradingViewXauSymbol === 'string' && body.tradingViewXauSymbol.trim()
+        ? normalizeTvSymbol(body.tradingViewXauSymbol)
+        : normalizeTvSymbol(current.tradingViewXauSymbol);
+    const incomingTvTzRaw =
+      typeof body.tradingViewTimezone === 'string' && isValidIanaTimezone(body.tradingViewTimezone)
+        ? body.tradingViewTimezone.trim()
+        : undefined;
+    const incomingLegacyTz =
+      body.timezone === 'UTC' || body.timezone === 'GMT+7' ? body.timezone : undefined;
+    const resolvedTvTz = incomingTvTzRaw
+      ? incomingTvTzRaw
+      : incomingLegacyTz && incomingLegacyTz !== current.timezone
+        ? incomingLegacyTz === 'UTC'
+          ? 'Etc/UTC'
+          : 'Asia/Bangkok'
+        : resolveTvTimezone(current);
+    const resolvedLegacyTz = incomingTvTzRaw
+      ? legacyTimezoneFromIana(incomingTvTzRaw, current.timezone)
+      : incomingLegacyTz || current.timezone;
+
     const updated: UserPreferences = {
       ...current,
       ...(body as Partial<UserPreferences>),
+      timezone: resolvedLegacyTz,
+      tradingViewTimezone: resolvedTvTz,
+      tradingViewXauSymbol: incomingTvSymbol,
       telegramBotToken: nextToken,
       language: sanitizedLang,
       indicators: {
@@ -936,8 +966,13 @@ export function createApp(
       },
     };
     orchestrator.db.savePreferences(updated);
-    if (updated.tradingViewXauSymbol && updated.tradingViewXauSymbol !== current.tradingViewXauSymbol) {
-      orchestrator.xauFeed.setTvSymbol(updated.tradingViewXauSymbol);
+    const prevSymbol = normalizeTvSymbol(current.tradingViewXauSymbol);
+    const prevTz = resolveTvTimezone(current);
+    if (incomingTvSymbol !== prevSymbol) {
+      orchestrator.xauFeed.setTvSymbol(incomingTvSymbol);
+    }
+    if (resolvedTvTz !== prevTz) {
+      orchestrator.xauFeed.setTvTimezone(resolvedTvTz);
     }
     orchestrator.runFullAnalysisCycle();
     res.json({ ok: true, preferences: sanitizePrefsForClient(updated) });

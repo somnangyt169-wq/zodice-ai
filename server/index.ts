@@ -138,7 +138,7 @@ async function bootstrap(): Promise<void> {
   orchestrator.on('signal_update', (signal) => broadcast('signal_update', signal));
   orchestrator.on('alert', (alert) => broadcast('alert', alert));
   orchestrator.on('overview', scheduleOverviewBroadcast);
-  // Broadcast live candle updates so the ZODICE SMC chart stays in sync with TradingView
+  // Broadcast live candle updates so the ZODICE VIEW chart stays in sync with TradingView
   orchestrator.on('candles', (data) => broadcast('candles', data));
 
   let viteServer: { close: () => Promise<void> } | null = null;

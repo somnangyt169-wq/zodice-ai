@@ -188,6 +188,8 @@ export interface SymbolSpec {
 export interface TradingViewStatus {
   symbol?: MarketSymbol;
   tvSymbol: string;
+  broker?: string;
+  tvTimezone?: string;
   sourceName: string;
   state: TradingViewConnectionState;
   feedStatus: DataFeedStatus;
@@ -1414,6 +1416,7 @@ export interface GalaxyAppearanceSettings {
 
 export interface UserPreferences {
   timezone: 'UTC' | 'GMT+7';
+  tradingViewTimezone?: string;
   language?: AppLanguage;
   tradingViewXauSymbol?: string;
   maxSpreadPoints: number;

@@ -22,8 +22,9 @@ import { runMigrations } from './migrations.js';
 
 export const DEFAULT_PREFERENCES: UserPreferences = {
   timezone: 'GMT+7',
+  tradingViewTimezone: 'Asia/Bangkok',
   language: 'en',
-  tradingViewXauSymbol: 'FX:XAUUSD',
+  tradingViewXauSymbol: 'OANDA:XAUUSD',
   maxSpreadPoints: 55,
   minRiskReward: 1.5,
   signalExpirationMinutes: 60,
@@ -480,6 +481,32 @@ export class AppDatabase {
         isComplete: Boolean(r.is_complete),
       }))
       .reverse();
+  }
+
+  public clearCandlesCache(): void {
+    this.db.exec('DELETE FROM candles_cache;');
+  }
+
+  public getCandlesCacheSymbol(): string | null {
+    const row = this.db
+      .prepare('SELECT value_json FROM preferences WHERE key = ?')
+      .get('candles_cache_symbol') as { value_json: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value_json) as { tvSymbol?: unknown };
+      return typeof parsed.tvSymbol === 'string' && parsed.tvSymbol.trim()
+        ? parsed.tvSymbol.trim().toUpperCase()
+        : null;
+    } catch {
+      return null;
+    }
+  }
+
+  public setCandlesCacheSymbol(tvSymbol: string): void {
+    const clean = tvSymbol.trim().toUpperCase();
+    this.db
+      .prepare('INSERT OR REPLACE INTO preferences (key, value_json, updated_at) VALUES (?, ?, ?)')
+      .run('candles_cache_symbol', JSON.stringify({ tvSymbol: clean }), Date.now());
   }
 
   // ==================== TRADES ====================

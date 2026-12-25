@@ -1,28 +1,71 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Radio, RefreshCw, Server, Terminal as TerminalIcon } from 'lucide-react';
-import type { Candle, SystemOverviewPayload, Timeframe } from '../../../shared/types';
+import type { Candle, SystemOverviewPayload, Timeframe, UserPreferences } from '../../../shared/types';
+import {
+  BROKER_FEED_PRESETS,
+  DEFAULT_TV_SYMBOL,
+  TV_TIMEZONE_PRESETS,
+  getTimezoneOffsetLabel,
+  legacyTimezoneFromIana,
+  normalizeTvSymbol,
+  resolveBrokerLabel,
+  resolveTvTimezone,
+} from '../../../shared/tradingViewConfig';
 import { api } from '../../services/api';
 import { useTranslation } from '../../i18n/LanguageContext';
 
 interface Props {
   overview: SystemOverviewPayload;
   candlesByTf: Record<Timeframe, Candle[]>;
+  preferences?: UserPreferences;
+  onPreferencesUpdated?: (prefs: UserPreferences) => void;
 }
 
-export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) => {
+export const TerminalWorkspace: React.FC<Props> = ({
+  overview,
+  candlesByTf,
+  preferences,
+  onPreferencesUpdated,
+}) => {
   const { dict } = useTranslation();
   const { tvStatus, tick, symbolSpec } = overview;
   const [tf, setTf] = useState<Timeframe>('M15');
-  const [tvSymbol, setTvSymbol] = useState(tvStatus.tvSymbol || 'FX:XAUUSD');
+  const [tvSymbol, setTvSymbol] = useState(normalizeTvSymbol(tvStatus.tvSymbol));
+  const [tvTimezone, setTvTimezone] = useState(
+    tvStatus.tvTimezone || resolveTvTimezone(preferences)
+  );
   const [saving, setSaving] = useState(false);
   const [replaying, setReplaying] = useState(false);
 
+  useEffect(() => {
+    if (tvStatus.tvSymbol) {
+      setTvSymbol(normalizeTvSymbol(tvStatus.tvSymbol));
+    }
+  }, [tvStatus.tvSymbol]);
+
+  useEffect(() => {
+    if (tvStatus.tvTimezone) {
+      setTvTimezone(tvStatus.tvTimezone);
+    } else if (preferences) {
+      setTvTimezone(resolveTvTimezone(preferences));
+    }
+  }, [tvStatus.tvTimezone, preferences]);
+
   const handleUpdateTvSymbol = async () => {
     setSaving(true);
+    const nextSymbol = normalizeTvSymbol(tvSymbol);
+    const nextTz = tvTimezone || resolveTvTimezone(preferences);
     try {
-      await api.saveSettings({ tradingViewXauSymbol: tvSymbol.trim() || 'FX:XAUUSD' });
+      const res = await api.saveSettings({
+        tradingViewXauSymbol: nextSymbol,
+        tradingViewTimezone: nextTz,
+        timezone: legacyTimezoneFromIana(nextTz, preferences?.timezone ?? 'GMT+7'),
+      });
+      if (res.preferences && onPreferencesUpdated) {
+        onPreferencesUpdated(res.preferences);
+      }
     } catch (err) {
-      console.warn('Update TradingView symbol failed:', err instanceof Error ? err.message : err);
+      console.warn('Update TradingView feed failed:', err instanceof Error ? err.message : err);
     } finally {
       setSaving(false);
     }
@@ -79,22 +122,51 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
 
         <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-borderSubtle pt-3">
           <span className="rounded-lg px-3 py-1.5 text-xs font-bold border border-gold bg-gold/15 text-gold-bright">
-            TradingView ONLY
+            TradingView ONLY · {resolveBrokerLabel(tvStatus.tvSymbol)} · {getTimezoneOffsetLabel(tvStatus.tvTimezone || tvTimezone)}
           </span>
-          <Server className="h-4 w-4 text-slate-400 ml-2" />
+          <Server className="h-4 w-4 text-slate-400 ml-1" />
+          <select
+            value={
+              BROKER_FEED_PRESETS.some((p) => p.symbol === normalizeTvSymbol(tvSymbol))
+                ? normalizeTvSymbol(tvSymbol)
+                : 'CUSTOM'
+            }
+            onChange={(e) => {
+              if (e.target.value !== 'CUSTOM') setTvSymbol(e.target.value);
+            }}
+            className="rounded-lg border border-borderSubtle bg-terminal px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold focus:outline-none"
+          >
+            {BROKER_FEED_PRESETS.map((p) => (
+              <option key={p.symbol} value={p.symbol}>
+                {p.label}
+              </option>
+            ))}
+            <option value="CUSTOM">Custom Broker</option>
+          </select>
           <input
             value={tvSymbol}
-            onChange={(e) => setTvSymbol(e.target.value)}
-            className="flex-1 min-w-[200px] rounded-lg border border-borderSubtle bg-terminal px-3 py-1.5 text-xs font-mono text-slate-200 focus:border-gold focus:outline-none"
-            placeholder="FX:XAUUSD"
+            onChange={(e) => setTvSymbol(e.target.value.toUpperCase())}
+            className="w-[170px] rounded-lg border border-borderSubtle bg-terminal px-3 py-1.5 text-xs font-mono text-slate-200 focus:border-gold focus:outline-none"
+            placeholder={DEFAULT_TV_SYMBOL}
           />
+          <select
+            value={tvTimezone}
+            onChange={(e) => setTvTimezone(e.target.value)}
+            className="flex-1 min-w-[200px] rounded-lg border border-borderSubtle bg-terminal px-2.5 py-1.5 text-xs text-slate-200 focus:border-gold focus:outline-none"
+          >
+            {TV_TIMEZONE_PRESETS.map((tz) => (
+              <option key={tz.id} value={tz.id}>
+                {tz.label}
+              </option>
+            ))}
+          </select>
           <button
             onClick={handleUpdateTvSymbol}
             disabled={saving}
             className="inline-flex items-center gap-1.5 rounded-lg bg-gold px-3 py-1.5 text-xs font-bold text-obsidian hover:bg-gold-bright"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${saving ? 'animate-spin' : ''}`} />
-            Apply Symbol
+            Apply Feed &amp; TZ
           </button>
         </div>
         {tvStatus.errorMessage && (
@@ -104,7 +176,9 @@ export const TerminalWorkspace: React.FC<Props> = ({ overview, candlesByTf }) =>
         )}
         <div className="mt-3 rounded-lg border border-borderSubtle bg-terminal p-3 text-xs text-slate-300 space-y-1.5">
           <div className="font-bold text-gold">TradingView Data &amp; Webhook Integration:</div>
-          <div>1. Primary live feed streams directly from <code className="text-gold-bright">{tvStatus.tvSymbol}</code> (XAUUSD).</div>
+          <div>
+            1. Primary live feed streams directly from <code className="text-gold-bright">{tvStatus.tvSymbol}</code> ({resolveBrokerLabel(tvStatus.tvSymbol)}) aligned to <code className="text-gold-bright">{tvStatus.tvTimezone || tvTimezone}</code> ({getTimezoneOffsetLabel(tvStatus.tvTimezone || tvTimezone)}).
+          </div>
           <div>2. Optional Pine Script Alert Webhook: <code className="text-gold-bright">POST /api/tv/webhook</code></div>
           {tvStatus.state !== 'CONNECTED' && (
             <div className="pt-2 flex items-center gap-2">

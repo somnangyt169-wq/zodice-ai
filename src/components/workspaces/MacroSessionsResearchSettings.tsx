@@ -8,6 +8,14 @@ import type {
 } from '../../../shared/types';
 import { api } from '../../services/api';
 import { useTranslation } from '../../i18n/LanguageContext';
+import {
+  BROKER_FEED_PRESETS,
+  DEFAULT_TV_SYMBOL,
+  TV_TIMEZONE_PRESETS,
+  legacyTimezoneFromIana,
+  normalizeTvSymbol,
+  resolveTvTimezone,
+} from '../../../shared/tradingViewConfig';
 
 // ==================== MACRO RADAR ====================
 export const MacroRadarWorkspace: React.FC<{ macro: MacroAssessment }> = ({ macro }) => {
@@ -283,8 +291,12 @@ export const SettingsWorkspace: React.FC<{
     setSavedMsg(null);
     const finiteOr = (val: number | undefined, fallback: number) =>
       typeof val === 'number' && Number.isFinite(val) ? val : fallback;
+    const nextTvTz = resolveTvTimezone(form);
     const pending: UserPreferences = {
       ...form,
+      tradingViewXauSymbol: normalizeTvSymbol(form.tradingViewXauSymbol),
+      tradingViewTimezone: nextTvTz,
+      timezone: legacyTimezoneFromIana(nextTvTz, form.timezone),
       language,
       maxSpreadPoints: Math.max(1, finiteOr(form.maxSpreadPoints, preferences.maxSpreadPoints)),
       minRiskReward: Math.max(0.5, finiteOr(form.minRiskReward, preferences.minRiskReward)),
@@ -561,13 +573,36 @@ export const SettingsWorkspace: React.FC<{
             TradingView Symbols, Risk &amp; Local LLM
           </div>
         <div>
-          <label className="block text-slate-400 mb-1">TradingView XAUUSD Symbol</label>
+          <label className="block text-slate-400 mb-1">TradingView Broker Feed (XAUUSD)</label>
+          <select
+            value={
+              BROKER_FEED_PRESETS.some((p) => p.symbol === normalizeTvSymbol(form.tradingViewXauSymbol))
+                ? normalizeTvSymbol(form.tradingViewXauSymbol)
+                : 'CUSTOM'
+            }
+            onChange={(e) => {
+              if (e.target.value !== 'CUSTOM') {
+                setForm({ ...form, tradingViewXauSymbol: e.target.value });
+              }
+            }}
+            className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white mb-2"
+          >
+            {BROKER_FEED_PRESETS.map((p) => (
+              <option key={p.symbol} value={p.symbol}>
+                {p.label}
+              </option>
+            ))}
+            <option value="CUSTOM">Custom Broker Symbol</option>
+          </select>
           <input
-            value={form.tradingViewXauSymbol || 'FX:XAUUSD'}
-            onChange={(e) => setForm({ ...form, tradingViewXauSymbol: e.target.value })}
-            placeholder="FX:XAUUSD"
+            value={form.tradingViewXauSymbol || DEFAULT_TV_SYMBOL}
+            onChange={(e) => setForm({ ...form, tradingViewXauSymbol: e.target.value.toUpperCase() })}
+            placeholder="OANDA:XAUUSD"
             className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white font-mono"
           />
+          <p className="mt-1 text-[10px] text-slate-400">
+            Match the exact broker shown on your TradingView chart (e.g. OANDA:XAUUSD or FX:XAUUSD for FXCM). Switching brokers clears stale cached candles automatically.
+          </p>
         </div>
         <div>
           <label className="block text-slate-400 mb-1">Signal Frequency Mode (Daily Target)</label>
@@ -587,15 +622,28 @@ export const SettingsWorkspace: React.FC<{
           </select>
         </div>
         <div>
-          <label className="block text-slate-400 mb-1">Display Timezone</label>
+          <label className="block text-slate-400 mb-1">TradingView Timezone / UTC Offset</label>
           <select
-            value={form.timezone}
-            onChange={(e) => setForm({ ...form, timezone: e.target.value as 'UTC' | 'GMT+7' })}
+            value={resolveTvTimezone(form)}
+            onChange={(e) => {
+              const nextIana = e.target.value;
+              setForm({
+                ...form,
+                tradingViewTimezone: nextIana,
+                timezone: legacyTimezoneFromIana(nextIana, form.timezone),
+              });
+            }}
             className="w-full rounded border border-borderSubtle bg-terminal px-3 py-2 text-white"
           >
-            <option value="GMT+7">GMT+7 (Bangkok / Jakarta / Vietnam)</option>
-            <option value="UTC">UTC</option>
+            {TV_TIMEZONE_PRESETS.map((tz) => (
+              <option key={tz.id} value={tz.id}>
+                {tz.label}
+              </option>
+            ))}
           </select>
+          <p className="mt-1 text-[10px] text-slate-400">
+            Synchronizes both ZODICE VIEW and TradingView Live candlestick timestamps with the same UTC offset.
+          </p>
         </div>
         <div>
           <label className="block text-slate-400 mb-1">Max Allowed Spread (Points)</label>
