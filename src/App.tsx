@@ -1542,6 +1542,8 @@ export default function App() {
                     overview={overview}
                     candlesByTf={candlesByTf}
                     timezone={resolveTvTimezone(preferences ?? FALLBACK_PREFERENCES)}
+                    preferences={preferences ?? FALLBACK_PREFERENCES}
+                    onPreferencesUpdated={persistPreferences}
                   />
                 )}
                 {(activeTab === 'desk-chart' || activeTab === 'mtf-analysis') && (
@@ -1550,6 +1552,8 @@ export default function App() {
                     candlesByTf={candlesByTf}
                     deskMode
                     timezone={resolveTvTimezone(preferences ?? FALLBACK_PREFERENCES)}
+                    preferences={preferences ?? FALLBACK_PREFERENCES}
+                    onPreferencesUpdated={persistPreferences}
                   />
                 )}
                 {activeTab === 'indicators' && (

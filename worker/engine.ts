@@ -38,11 +38,14 @@ import {
 import {
   DEFAULT_TV_SYMBOL,
   DEFAULT_TV_TIMEZONE,
+  formatDateKeyInTimezone,
   isValidIanaTimezone,
   legacyTimezoneFromIana,
   normalizeTvSymbol,
+  pricescaleToDigits,
   resolveBrokerLabel,
   resolveTvTimezone,
+  roundToDigits,
 } from '../shared/tradingViewConfig.js';
 import type { AppDatabase } from '../server/db/database.js';
 import { IndicatorEngine } from '../server/engines/indicatorEngine.js';
@@ -243,6 +246,7 @@ export class ZodiceEngine extends DurableObject<Env> {
   private logs: { id: number; level: string; service: string; message: string; timestamp: number }[] = [];
 
   private tick: TickData | null = null;
+  private symbolSpec: SymbolSpec = { ...DEFAULT_XAUUSD_SPEC };
   private tvStatus: TradingViewStatus = {
     symbol: 'XAUUSD',
     state: 'CONNECTING',
@@ -576,6 +580,8 @@ export class ZodiceEngine extends DurableObject<Env> {
       return;
     }
 
+    const digits = this.symbolSpec.digits || 2;
+    const minStep = this.symbolSpec.tickSize || Math.pow(10, -digits);
     const secNow = Math.floor(tick.time / 1000);
     for (const tf of ACTIVE_FIVE_TFS) {
       const tfSec = TF_SECONDS[tf];
@@ -584,23 +590,23 @@ export class ZodiceEngine extends DurableObject<Env> {
       const last = list[list.length - 1];
       if (!last) continue;
       if (last.time === barTime) {
-        last.high = Number(Math.max(last.high, tick.last).toFixed(2));
-        last.low = Number(Math.min(last.low, tick.last).toFixed(2));
-        last.close = Number(tick.last.toFixed(2));
+        last.high = roundToDigits(Math.max(last.high, tick.last), digits);
+        last.low = roundToDigits(Math.min(last.low, tick.last), digits);
+        last.close = roundToDigits(tick.last, digits);
         last.volume += 1;
         this.tvStatus.lastCandleTime[tf] = barTime * 1000;
       } else if (
         last.time < barTime &&
         barTime - last.time === tfSec &&
-        Math.abs(tick.last - last.close) >= 0.01
+        Math.abs(tick.last - last.close) >= minStep
       ) {
         last.isComplete = true;
         list.push({
           time: barTime,
-          open: Number(last.close.toFixed(2)),
-          high: Number(Math.max(last.close, tick.last).toFixed(2)),
-          low: Number(Math.min(last.close, tick.last).toFixed(2)),
-          close: Number(tick.last.toFixed(2)),
+          open: roundToDigits(last.close, digits),
+          high: roundToDigits(Math.max(last.close, tick.last), digits),
+          low: roundToDigits(Math.min(last.close, tick.last), digits),
+          close: roundToDigits(tick.last, digits),
           volume: 1,
           isComplete: false,
         });
@@ -763,6 +769,24 @@ export class ZodiceEngine extends DurableObject<Env> {
           }
           try {
             const parsed = JSON.parse(frame) as { m?: string; p?: unknown[] };
+            if (parsed.m === 'symbol_resolved' && Array.isArray(parsed.p)) {
+              const meta = parsed.p[2] as
+                | { pricescale?: number; minmov?: number; minmove2?: number }
+                | undefined;
+              if (meta && typeof meta.pricescale === 'number' && meta.pricescale > 0) {
+                const digits = pricescaleToDigits(meta.pricescale, this.symbolSpec.digits);
+                const tickSize =
+                  typeof meta.minmov === 'number' && meta.minmov > 0
+                    ? meta.minmov / meta.pricescale
+                    : Math.pow(10, -digits);
+                this.symbolSpec = {
+                  ...this.symbolSpec,
+                  digits,
+                  tickSize,
+                };
+              }
+              continue;
+            }
             if ((parsed.m === 'timescale_update' || parsed.m === 'du') && Array.isArray(parsed.p)) {
               const sessionId = String(parsed.p[0] || '');
               const tf = sessionToTf[sessionId];
@@ -770,6 +794,7 @@ export class ZodiceEngine extends DurableObject<Env> {
               const bars = seriesObj?.sds_1?.s;
               if (!tf || !Array.isArray(bars) || bars.length === 0) continue;
 
+              const digits = this.symbolSpec.digits || 2;
               const dedupMap = new Map<number, Candle>();
               for (const existingBar of result[tf] ?? []) {
                 dedupMap.set(existingBar.time, existingBar);
@@ -778,10 +803,10 @@ export class ZodiceEngine extends DurableObject<Env> {
                 const v = b.v;
                 if (!v || v.length < 5) continue;
                 const time = Math.floor(v[0]);
-                const open = Number(v[1].toFixed(2));
-                const high = Number(v[2].toFixed(2));
-                const low = Number(v[3].toFixed(2));
-                const close = Number(v[4].toFixed(2));
+                const open = roundToDigits(v[1], digits);
+                const high = roundToDigits(v[2], digits);
+                const low = roundToDigits(v[3], digits);
+                const close = roundToDigits(v[4], digits);
                 const volume = Number(v[5] ?? 0);
                 if (
                   !Number.isFinite(time) ||
@@ -908,41 +933,9 @@ export class ZodiceEngine extends DurableObject<Env> {
         return true;
       }
 
-      // Only fall back to Yahoo GC=F when we have NO candles at all (never overwrite genuine TradingView bars)
-      if (!needsAny) {
-        return false;
-      }
-      const loadFallback = async (interval: string, range: string): Promise<Candle[]> => {
-        const primary = await this.fetchYahooCandles('GC=F', interval, range, 'query1.finance.yahoo.com').catch(() => []);
-        if (primary.length >= 25) return this.alignCandlesToSpot(primary);
-        const mirror = await this.fetchYahooCandles('GC=F', interval, range, 'query2.finance.yahoo.com').catch(() => []);
-        return this.alignCandlesToSpot(mirror);
-      };
-
-      const [h1, m5] = await Promise.all([
-        loadFallback('1h', '1mo'),
-        loadFallback('5m', '5d'),
-      ]);
-      const h4 = h1.length > 0 ? this.bucketCandles(h1, TF_SECONDS.H4) : [];
-      const m30 = m5.length > 0 ? this.bucketCandles(m5, TF_SECONDS.M30) : h1.length > 0 ? this.bucketCandles(h1, TF_SECONDS.M30) : [];
-      const m15 = m5.length > 0 ? this.bucketCandles(m5, TF_SECONDS.M15) : [];
-      const fallbackNext: Partial<Record<Timeframe, Candle[]>> = {
-        H4: h4.slice(-300),
-        H1: h1.slice(-300),
-        M30: m30.slice(-300),
-        M15: m15.slice(-300),
-        M5: m5.slice(-300),
-      };
-      for (const tf of ACTIVE_FIVE_TFS) {
-        const bars = fallbackNext[tf];
-        if (bars && bars.length >= 25 && this.candles[tf].length < 25) {
-          this.candles[tf] = bars;
-          this.tvStatus.lastCandleTime[tf] = bars[bars.length - 1].time * 1000;
-          this.broadcast('candles', { timeframe: tf, candles: this.candles[tf] });
-          updated = true;
-        }
-      }
-      return updated;
+      // Never inject shifted COMEX GC=F futures candles into a spot TradingView broker chart.
+      // Preserve any existing verified TradingView bars and retry on the next alarm cycle.
+      return false;
     } catch (err) {
       console.error('hydrateHistoricalCandles error:', err);
       return false;
@@ -1406,25 +1399,27 @@ export class ZodiceEngine extends DurableObject<Env> {
           const changePct = row[2] ?? (open > 0 ? ((close - open) / open) * 100 : 0);
           const rawBid = row[3];
           const rawAsk = row[4];
+          const digits = this.symbolSpec.digits || 2;
           const bidValid = typeof rawBid === 'number' && rawBid > 0 && Math.abs(rawBid - close) <= 1.0;
-          const bid = bidValid ? Number(rawBid.toFixed(2)) : Number(close.toFixed(2));
+          const bid = bidValid ? roundToDigits(rawBid, digits) : roundToDigits(close, digits);
           const askValid = typeof rawAsk === 'number' && rawAsk >= bid && Math.abs(rawAsk - bid) <= 1.2;
-          const ask = askValid ? Number(rawAsk.toFixed(2)) : Number((bid + 0.30).toFixed(2));
-          // Keep `last` synchronized with `bid` when live bid is valid so header price and Bid/Ask never diverge
-          const last = bid;
+          const ask = askValid ? roundToDigits(rawAsk, digits) : roundToDigits(bid + 0.30, digits);
+          // Match TradingView Live chart candle close directly rather than substituting bid
+          const last = roundToDigits(close, digits);
           this.tvStatus.tvSymbol = tvSymbol;
           this.tvStatus.broker = resolveBrokerLabel(tvSymbol);
           this.tvStatus.tvTimezone = tvTimezone;
           this.tvStatus.sourceName = `TradingView Live (${tvSymbol})`;
+          const spreadVal = Math.max(this.symbolSpec.tickSize || 0.01, ask - bid);
           const tick: TickData = {
             symbol: 'XAUUSD',
             bid,
             ask,
-            spread: Number(Math.max(0.01, ask - bid).toFixed(2)),
-            spreadPoints: Math.round(Math.max(0.01, ask - bid) * 100),
+            spread: roundToDigits(spreadVal, digits),
+            spreadPoints: Math.round(spreadVal * Math.pow(10, digits)),
             last,
-            dailyOpen: Number(open.toFixed(2)),
-            dailyChange: Number((close - open).toFixed(2)),
+            dailyOpen: roundToDigits(open, digits),
+            dailyChange: roundToDigits(close - open, digits),
             dailyChangePercent: Number(changePct.toFixed(2)),
             time: Date.now(),
             source: 'TRADINGVIEW',
@@ -1452,13 +1447,14 @@ export class ZodiceEngine extends DurableObject<Env> {
           const tdJson = (await tdRes.json()) as { price?: string };
           const p = tdJson.price ? Number.parseFloat(tdJson.price) : NaN;
           if (Number.isFinite(p) && p > 0) {
+            const digits = this.symbolSpec.digits || 2;
             const tick: TickData = {
               symbol: 'XAUUSD',
-              bid: Number(p.toFixed(2)),
-              ask: Number((p + 0.35).toFixed(2)),
+              bid: roundToDigits(p, digits),
+              ask: roundToDigits(p + 0.35, digits),
               spread: 0.35,
-              spreadPoints: 35,
-              last: Number(p.toFixed(2)),
+              spreadPoints: Math.round(0.35 * Math.pow(10, digits)),
+              last: roundToDigits(p, digits),
               time: Date.now(),
               source: 'TRADINGVIEW',
             };
@@ -1520,7 +1516,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     const evaluation = this.zodiceEngine.evaluate({
       tvStatus: this.tvStatus,
       tick: this.tick,
-      symbolSpec: { ...DEFAULT_XAUUSD_SPEC, marketStatus: getXauusdMarketState().status },
+      symbolSpec: { ...this.symbolSpec, marketStatus: getXauusdMarketState().status },
       analyses: this.analysis,
       indicators: this.indicators,
       newsRisk,
@@ -1535,14 +1531,14 @@ export class ZodiceEngine extends DurableObject<Env> {
     });
 
     // Daily Signal Counter
-    const tzOffsetMs = this.preferences.timezone === 'GMT+7' ? 7 * 3600_000 : 0;
-    const todayStr = new Date(nowMs + tzOffsetMs).toISOString().slice(0, 10);
+    const tvTz = resolveTvTimezone(this.preferences);
+    const todayStr = formatDateKeyInTimezone(nowMs, tvTz);
     const todayValid = this.signals.filter(
       (s) =>
         (s.decision === 'BUY' || s.decision === 'SELL') &&
         s.status !== 'CANCELLED' &&
         s.status !== 'EXPIRED' &&
-        new Date(s.createdAt + tzOffsetMs).toISOString().slice(0, 10) === todayStr
+        formatDateKeyInTimezone(s.createdAt, tvTz) === todayStr
     );
     evaluation.summary.dailySignalCounter = {
       date: todayStr,
@@ -1887,7 +1883,7 @@ export class ZodiceEngine extends DurableObject<Env> {
       timestamp: Date.now(),
       tvStatus: this.tvStatus,
       tick: this.tick,
-      symbolSpec: { ...DEFAULT_XAUUSD_SPEC, marketStatus: getXauusdMarketState().status },
+      symbolSpec: { ...this.symbolSpec, marketStatus: getXauusdMarketState().status },
       analysis: syncedAnalysis,
       indicators: this.indicators,
       latestSignal: this.latestSignal,
@@ -2610,6 +2606,7 @@ export class ZodiceEngine extends DurableObject<Env> {
 
       if (nextSymbol !== prevSymbol) {
         this.tick = null;
+        this.symbolSpec = { ...DEFAULT_XAUUSD_SPEC };
         for (const tf of ACTIVE_FIVE_TFS) {
           this.candles[tf] = [];
           this.tvStatus.lastCandleTime[tf] = null;

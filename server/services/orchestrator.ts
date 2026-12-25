@@ -24,7 +24,11 @@ import {
 } from '../../shared/signalDeduplication.js';
 import type { AppDatabase } from '../db/database.js';
 import { TradingViewMarketService } from '../data/tradingview/tradingViewService.js';
-import { normalizeTvSymbol, resolveTvTimezone } from '../../shared/tradingViewConfig.js';
+import {
+  formatDateKeyInTimezone,
+  normalizeTvSymbol,
+  resolveTvTimezone,
+} from '../../shared/tradingViewConfig.js';
 import { BacktestEngine } from '../engines/backtestEngine.js';
 import { ChartAnalyzerEngine } from '../engines/chartAnalyzerEngine.js';
 import { GoldIntelligenceEngine } from '../engines/gold/goldIntelligenceEngine.js';
@@ -781,13 +785,13 @@ export class PlatformOrchestrator extends EventEmitter {
       ),
     });
     // Compute Daily Signal Counter (Target: 3+ distinct valid BUY/SELL signals per active day)
-    const tzOffsetMs = prefs.timezone === 'GMT+7' ? 7 * 3600_000 : 0;
-    const todayStr = new Date(nowMs + tzOffsetMs).toISOString().slice(0, 10);
+    const tvTz = resolveTvTimezone(prefs);
+    const todayStr = formatDateKeyInTimezone(nowMs, tvTz);
     const allXauSignals = this.db.getSignals(250, 'XAUUSD');
     const todayValidSignals = allXauSignals.filter((s) => {
       if (s.decision !== 'BUY' && s.decision !== 'SELL') return false;
       if (s.status === 'CANCELLED' || s.status === 'EXPIRED') return false;
-      return new Date(s.createdAt + tzOffsetMs).toISOString().slice(0, 10) === todayStr;
+      return formatDateKeyInTimezone(s.createdAt, tvTz) === todayStr;
     });
     const buySignals = todayValidSignals.filter((s) => s.decision === 'BUY').length;
     const sellSignals = todayValidSignals.filter((s) => s.decision === 'SELL').length;

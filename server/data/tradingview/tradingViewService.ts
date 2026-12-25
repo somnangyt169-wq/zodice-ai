@@ -16,7 +16,9 @@ import {
   formatDateKeyInTimezone,
   isValidIanaTimezone,
   normalizeTvSymbol,
+  pricescaleToDigits,
   resolveBrokerLabel,
+  roundToDigits,
 } from '../../../shared/tradingViewConfig.js';
 import type { AppDatabase } from '../../db/database.js';
 import { getXauusdMarketState } from '../../services/sessionService.js';
@@ -722,22 +724,35 @@ export class TradingViewMarketService extends EventEmitter {
           }
           try {
             const parsed = JSON.parse(frame) as { m?: string; p?: unknown[] };
+            if (parsed.m === 'symbol_resolved' && Array.isArray(parsed.p)) {
+              const meta = parsed.p[2] as { pricescale?: number } | undefined;
+              if (meta?.pricescale) {
+                const digits = pricescaleToDigits(meta.pricescale, this.symbolSpec.digits);
+                this.symbolSpec = {
+                  ...this.symbolSpec,
+                  digits,
+                  tickSize: Number((1 / Math.pow(10, digits)).toFixed(digits)),
+                };
+              }
+              continue;
+            }
             if ((parsed.m === 'timescale_update' || parsed.m === 'du') && Array.isArray(parsed.p)) {
               const sessionId = String(parsed.p[0] || '');
               const tf = sessionToTf[sessionId];
               const seriesObj = parsed.p[1] as { sds_1?: { s?: Array<{ v?: number[] }> } } | undefined;
               const bars = seriesObj?.sds_1?.s;
               if (tf && Array.isArray(bars) && bars.length > 0) {
+                const digits = this.symbolSpec.digits || 2;
                 const incoming: Candle[] = [];
                 for (const b of bars) {
                   const v = b.v;
                   if (!v || v.length < 5) continue;
                   incoming.push({
                     time: Math.floor(v[0]),
-                    open: Number(v[1].toFixed(2)),
-                    high: Number(v[2].toFixed(2)),
-                    low: Number(v[3].toFixed(2)),
-                    close: Number(v[4].toFixed(2)),
+                    open: roundToDigits(v[1], digits),
+                    high: roundToDigits(v[2], digits),
+                    low: roundToDigits(v[3], digits),
+                    close: roundToDigits(v[4], digits),
                     volume: Number(v[5] ?? 0),
                     isComplete: true,
                   });
@@ -789,15 +804,16 @@ export class TradingViewMarketService extends EventEmitter {
 
                 const price = this.tvQuoteState.lp || this.tvQuoteState.bid;
                 if (price > 0) {
-                  const bid = Number((this.tvQuoteState.bid || price).toFixed(2));
-                  const ask = Number((this.tvQuoteState.ask || bid + this.defaultSpread).toFixed(2));
-                  const spread = Number(Math.max(0.01, ask - bid).toFixed(2));
+                  const digits = this.symbolSpec.digits || 2;
+                  const bid = roundToDigits(this.tvQuoteState.bid || price, digits);
+                  const ask = roundToDigits(this.tvQuoteState.ask || bid + this.defaultSpread, digits);
+                  const spread = roundToDigits(Math.max(0.01, ask - bid), digits);
                   const dailyOpen =
                     this.tvQuoteState.open ||
-                    (this.tvQuoteState.chReceived ? Number((price - this.tvQuoteState.ch).toFixed(2)) : price);
+                    (this.tvQuoteState.chReceived ? roundToDigits(price - this.tvQuoteState.ch, digits) : price);
                   const dailyChange = this.tvQuoteState.chReceived
-                    ? Number(this.tvQuoteState.ch.toFixed(2))
-                    : Number((bid - dailyOpen).toFixed(2));
+                    ? roundToDigits(this.tvQuoteState.ch, digits)
+                    : roundToDigits(bid - dailyOpen, digits);
                   const dailyChangePercent = this.tvQuoteState.chpReceived
                     ? Number(this.tvQuoteState.chp.toFixed(2))
                     : dailyOpen > 0
@@ -813,7 +829,7 @@ export class TradingViewMarketService extends EventEmitter {
                         ask,
                         spread,
                         spreadPoints: Math.round(spread * 100),
-                        last: Number(price.toFixed(2)),
+                        last: roundToDigits(price, digits),
                         dailyOpen,
                         dailyChange,
                         dailyChangePercent,
@@ -822,7 +838,7 @@ export class TradingViewMarketService extends EventEmitter {
                         source: 'TRADINGVIEW',
                       },
                       symbolSpec: {
-                        ...DEFAULT_XAUUSD_SPEC,
+                        ...this.symbolSpec,
                         marketStatus: getXauusdMarketState().status,
                       },
                     },

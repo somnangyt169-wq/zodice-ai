@@ -132,6 +132,19 @@ export function formatDateKeyInTimezone(timestampMs: number, ianaTz: string): st
   return `${y}-${m}-${d}`;
 }
 
+export function pricescaleToDigits(pricescale?: number | null, fallback = 2): number {
+  if (typeof pricescale !== 'number' || !Number.isFinite(pricescale) || pricescale <= 0) {
+    return fallback;
+  }
+  const d = Math.round(Math.log10(pricescale));
+  return Math.max(0, Math.min(6, d));
+}
+
+export function roundToDigits(value: number, digits = 2): number {
+  if (!Number.isFinite(value)) return 0;
+  return Number(value.toFixed(Math.max(0, Math.min(6, digits))));
+}
+
 export function formatCandleAxisLabel(
   unixSec: number,
   timeframe: Timeframe,
@@ -139,12 +152,26 @@ export function formatCandleAxisLabel(
 ): string {
   const safeTz = isValidIanaTimezone(ianaTz) ? ianaTz : DEFAULT_TV_TIMEZONE;
   const date = new Date(unixSec * 1000);
-  if (timeframe === 'H4' || timeframe === 'D1') {
+  if (timeframe === 'D1') {
     return new Intl.DateTimeFormat('en-US', {
       timeZone: safeTz,
       month: 'short',
       day: 'numeric',
     }).format(date);
+  }
+  if (timeframe === 'H4') {
+    const d = new Intl.DateTimeFormat('en-US', {
+      timeZone: safeTz,
+      month: 'short',
+      day: 'numeric',
+    }).format(date);
+    const t = new Intl.DateTimeFormat('en-GB', {
+      timeZone: safeTz,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).format(date);
+    return `${d} ${t}`;
   }
   return new Intl.DateTimeFormat('en-GB', {
     timeZone: safeTz,

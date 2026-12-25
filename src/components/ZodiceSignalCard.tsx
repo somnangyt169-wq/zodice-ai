@@ -62,16 +62,39 @@ export const ZodiceSignalCard: React.FC<Props> = ({
     setAutoCountdown(autoIntervalSec);
   }, [autoIntervalSec]);
 
-  const { tick, tvStatus, latestSignal, analysis, indicators, zodiceSummary, signalPerformance, lastSuccessfulAnalysisAt } = overview;
+  const { tick, tvStatus, latestSignal, analysis, indicators, zodiceSummary, signalPerformance } = overview;
   const activeAna = analysis[selectedTf];
   const activeInd = indicators[selectedTf];
 
-  // 1s live clock + Auto-Analyze 10-15s countdown (uses ref so live ticks never reset/delay the timer
-  // and onAnalyzeNow is never invoked inside a React state updater function)
+  const hasActiveDispatchedSignal = Boolean(
+    latestSignal &&
+      (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL') &&
+      (latestSignal.status === 'CONFIRMED' ||
+        latestSignal.status === 'LIVE' ||
+        latestSignal.status === 'TP1 HIT' ||
+        latestSignal.status === 'TP2 HIT')
+  );
+  const activeSignalTimestamp = hasActiveDispatchedSignal && latestSignal ? latestSignal.createdAt : null;
+
+  // Sync elapsed timer immediately when a new active signal is dispatched
   useEffect(() => {
+    if (activeSignalTimestamp !== null) {
+      setNowMs(Date.now());
+    }
+  }, [activeSignalTimestamp, latestSignal?.id]);
+
+  // 1s live clock (only when a signal is actively dispatched) + Auto-Analyze 10-15s countdown
+  // Uses ref so live ticks never reset/delay the timer and onAnalyzeNow is never invoked inside a React updater
+  useEffect(() => {
+    const needsAutoTimer = autoAnalyze && Boolean(onAnalyzeNowRef.current);
+    if (!hasActiveDispatchedSignal && !needsAutoTimer) {
+      return;
+    }
     const id = window.setInterval(() => {
       if (document.hidden) return;
-      setNowMs(Date.now());
+      if (hasActiveDispatchedSignal) {
+        setNowMs(Date.now());
+      }
       if (autoAnalyze && onAnalyzeNowRef.current) {
         countdownRef.current -= 1;
         if (countdownRef.current <= 0) {
@@ -84,7 +107,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [autoAnalyze]);
+  }, [autoAnalyze, hasActiveDispatchedSignal]);
 
   const handleManualAnalyze = () => {
     countdownRef.current = intervalRef.current;
@@ -109,11 +132,8 @@ export const ZodiceSignalCard: React.FC<Props> = ({
         ? 'bg-bear/20 text-bear-bright border-bear/50'
         : 'bg-yellow-500/15 text-yellow-300 border-yellow-500/40';
 
-  const signalRefTime =
-    latestSignal && (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL')
-      ? latestSignal.createdAt
-      : lastSuccessfulAnalysisAt ?? tick?.time ?? nowMs;
-  const signalAgoLabel = formatAgo(nowMs - signalRefTime);
+  const signalAgoLabel =
+    activeSignalTimestamp !== null ? formatAgo(nowMs - activeSignalTimestamp) : null;
 
   const buildNarrative = () => {
     if (!activeAna) {
@@ -412,15 +432,15 @@ export const ZodiceSignalCard: React.FC<Props> = ({
             >
               <Radio className="h-3 w-3" />
               {tvStatus.feedStatus === 'LIVE'
-                ? `Live · ${signalAgoLabel} · ${
-                    latestSignal && (latestSignal.decision === 'BUY' || latestSignal.decision === 'SELL')
-                      ? `${latestSignal.decision} Dropped `
-                      : 'Analyzed '
-                  }${new Date(signalRefTime).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  })}`
+                ? hasActiveDispatchedSignal && latestSignal && signalAgoLabel && activeSignalTimestamp !== null
+                  ? `Live · ${signalAgoLabel} · ${latestSignal.decision} Dropped ${new Date(
+                      activeSignalTimestamp
+                    ).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })}`
+                  : 'LIVE'
                 : `${tvStatus.feedStatus}`}
             </span>
             <span className="inline-flex items-center gap-1 text-slate-400">

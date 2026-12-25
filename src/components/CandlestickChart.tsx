@@ -42,6 +42,7 @@ interface CandlestickChartProps {
   overlays: ChartOverlaysState;
   timezone?: string;
   tvSymbol?: string;
+  digits?: number;
   height?: number;
 }
 
@@ -58,6 +59,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   overlays,
   timezone = DEFAULT_TV_TIMEZONE,
   tvSymbol,
+  digits = 2,
   height = 480,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -128,6 +130,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       if (rafRef.current !== null) window.cancelAnimationFrame(rafRef.current);
     };
   }, []);
+
+  useEffect(() => {
+    setHoverInfo({ candle: null, price: null, x: 0, y: 0, cursorPrice: null });
+  }, [tvSymbol, timeframe]);
 
   const updateZoomPct = useCallback((visibleCount: number) => {
     const pct = Math.round((DEFAULT_VISIBLE / Math.max(MIN_VISIBLE, visibleCount)) * 100);
@@ -228,7 +234,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       return;
     }
 
-    const padRight = width < 480 ? 58 : 78;
+    const padRight = width < 480 ? (digits >= 3 ? 64 : 58) : digits >= 3 ? 84 : 78;
     const padTop = width < 480 ? 36 : 24;
     const padBottom = 28;
     const chartW = width - padRight;
@@ -281,7 +287,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.moveTo(0, y);
       ctx.lineTo(chartW, y);
       ctx.stroke();
-      ctx.fillText(p.toFixed(2), chartW + 8, y + 3.5);
+      ctx.fillText(p.toFixed(digits), chartW + 8, y + 3.5);
     }
 
     // Subtle vertical time grid + axis labels
@@ -376,7 +382,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.setLineDash([]);
         ctx.fillStyle = color;
         ctx.font = '10px "JetBrains Mono", monospace';
-        ctx.fillText(`${label} ${price.toFixed(2)}`, chartW - 116, y - 3);
+        ctx.fillText(`${label} ${price.toFixed(digits)}`, chartW - 122, y - 3);
       };
       drawSessionLine(sessions.previousDayHigh, 'PDH', '#fb7185');
       drawSessionLine(sessions.previousDayLow, 'PDL', '#34d399');
@@ -567,7 +573,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.fillRect(chartW + 2, ly - 9, padRight - 6, 18);
         ctx.fillStyle = '#04070e';
         ctx.font = 'bold 10.5px "JetBrains Mono", monospace';
-        ctx.fillText(lastBar.close.toFixed(2), chartW + 6, ly + 3.5);
+        ctx.fillText(lastBar.close.toFixed(digits), chartW + 6, ly + 3.5);
       }
     }
 
@@ -580,7 +586,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       ctx.strokeRect(chartW + 2, hoverInfo.y - 9, padRight - 6, 18);
       ctx.fillStyle = '#e2e8f0';
       ctx.font = '10px "JetBrains Mono", monospace';
-      ctx.fillText(cp.toFixed(2), chartW + 6, hoverInfo.y + 3.5);
+      ctx.fillText(cp.toFixed(digits), chartW + 6, hoverInfo.y + 3.5);
 
       if (hoverInfo.candle) {
         const tLabel = formatCandleTooltipLabel(hoverInfo.candle.time, timezone);
@@ -595,9 +601,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         ctx.textAlign = 'left';
       }
     }
-  }, [candles, timeframe, indicators, analysis, signal, sessions, overlays, height, hoverInfo, renderTick, timezone, tvSymbol]);
+  }, [candles, timeframe, indicators, analysis, signal, sessions, overlays, height, hoverInfo, renderTick, timezone, tvSymbol, digits]);
 
-  const getAxisWidth = (rectWidth: number) => (rectWidth < 480 ? 58 : 78);
+  const getAxisWidth = (rectWidth: number) =>
+    rectWidth < 480 ? (digits >= 3 ? 64 : 58) : digits >= 3 ? 84 : 78;
 
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
@@ -759,10 +766,10 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         </span>
         {hoverInfo.candle ? (
           <>
-            <span className="text-slate-400">O <strong className="text-slate-100 tabular-nums">{hoverInfo.candle.open.toFixed(2)}</strong></span>
-            <span className="text-slate-400">H <strong className="text-bull-bright tabular-nums">{hoverInfo.candle.high.toFixed(2)}</strong></span>
-            <span className="text-slate-400">L <strong className="text-bear-bright tabular-nums">{hoverInfo.candle.low.toFixed(2)}</strong></span>
-            <span className="text-slate-400">C <strong className="text-white tabular-nums">{hoverInfo.candle.close.toFixed(2)}</strong></span>
+            <span className="text-slate-400">O <strong className="text-slate-100 tabular-nums">{hoverInfo.candle.open.toFixed(digits)}</strong></span>
+            <span className="text-slate-400">H <strong className="text-bull-bright tabular-nums">{hoverInfo.candle.high.toFixed(digits)}</strong></span>
+            <span className="text-slate-400">L <strong className="text-bear-bright tabular-nums">{hoverInfo.candle.low.toFixed(digits)}</strong></span>
+            <span className="text-slate-400">C <strong className="text-white tabular-nums">{hoverInfo.candle.close.toFixed(digits)}</strong></span>
           </>
         ) : (
           indicators && (
@@ -770,7 +777,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               {indicators.ema20 && <span className="text-sky-300 tabular-nums hidden sm:inline">EMA20 {indicators.ema20.toFixed(1)}</span>}
               {indicators.ema50 && <span className="text-amber-300 tabular-nums hidden md:inline">EMA50 {indicators.ema50.toFixed(1)}</span>}
               {indicators.rsi14 && <span className="text-violet-300 tabular-nums">RSI {indicators.rsi14.toFixed(1)}</span>}
-              {indicators.atr && <span className="text-slate-300 tabular-nums">ATR {indicators.atr.toFixed(2)}</span>}
+              {indicators.atr && <span className="text-slate-300 tabular-nums">ATR {indicators.atr.toFixed(digits)}</span>}
             </>
           )
         )}

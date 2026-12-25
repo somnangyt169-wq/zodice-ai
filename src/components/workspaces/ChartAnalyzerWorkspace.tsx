@@ -5,16 +5,22 @@ import type {
   ScreenshotAnalysisResult,
   SystemOverviewPayload,
   Timeframe,
+  UserPreferences,
 } from '../../../shared/types';
 import { api } from '../../services/api';
 import { CandlestickChart, type ChartOverlaysState } from '../CandlestickChart';
 import { TradingViewChart } from '../TradingViewChart';
 import { ZodiceSignalCard } from '../ZodiceSignalCard';
 import {
+  BROKER_FEED_PRESETS,
   DEFAULT_TV_SYMBOL,
   DEFAULT_TV_TIMEZONE,
+  TV_TIMEZONE_PRESETS,
   getTimezoneOffsetLabel,
+  legacyTimezoneFromIana,
+  normalizeTvSymbol,
   resolveBrokerLabel,
+  resolveTvTimezone,
 } from '../../../shared/tradingViewConfig';
 
 interface Props {
@@ -22,6 +28,8 @@ interface Props {
   candlesByTf: Record<Timeframe, Candle[]>;
   deskMode?: boolean;
   timezone?: string;
+  preferences?: UserPreferences;
+  onPreferencesUpdated?: (prefs: UserPreferences) => void;
 }
 
 export const ChartAnalyzerWorkspace: React.FC<Props> = ({
@@ -29,6 +37,8 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
   candlesByTf,
   deskMode = false,
   timezone = DEFAULT_TV_TIMEZONE,
+  preferences,
+  onPreferencesUpdated,
 }) => {
   const [tf, setTf] = useState<Timeframe>('M15');
   const [expanded, setExpanded] = useState(false);
@@ -53,6 +63,45 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
     sessionLevels: true,
   });
   const [screenshotRes, setScreenshotRes] = useState<ScreenshotAnalysisResult | null>(null);
+  const [syncingFeed, setSyncingFeed] = useState(false);
+
+  const activeTvSymbol = normalizeTvSymbol(
+    preferences?.tradingViewXauSymbol || overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL
+  );
+  const activeTvTimezone = resolveTvTimezone(
+    preferences || {
+      tradingViewTimezone: overview.tvStatus.tvTimezone || timezone,
+    }
+  );
+  const activeDigits = overview.symbolSpec?.digits ?? 2;
+
+  const handleSyncFeedChange = async (nextSymbol: string, nextTimezone: string) => {
+    const cleanSymbol = normalizeTvSymbol(nextSymbol);
+    const cleanTz = nextTimezone || DEFAULT_TV_TIMEZONE;
+    const legacyTz = legacyTimezoneFromIana(cleanTz, preferences?.timezone || 'GMT+7');
+    setSyncingFeed(true);
+    try {
+      const saved = await api.saveSettings({
+        tradingViewXauSymbol: cleanSymbol,
+        tradingViewTimezone: cleanTz,
+        timezone: legacyTz,
+      });
+      if (saved?.preferences && onPreferencesUpdated) {
+        onPreferencesUpdated(saved.preferences);
+      } else if (preferences && onPreferencesUpdated) {
+        onPreferencesUpdated({
+          ...preferences,
+          tradingViewXauSymbol: cleanSymbol,
+          tradingViewTimezone: cleanTz,
+          timezone: legacyTz,
+        });
+      }
+    } catch (err) {
+      console.warn('Feed/timezone sync failed:', err instanceof Error ? err.message : err);
+    } finally {
+      setSyncingFeed(false);
+    }
+  };
 
   const toggleOverlay = (key: keyof ChartOverlaysState) => {
     setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
@@ -96,13 +145,54 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
       <div className="zodice-glass flex flex-col gap-2.5 p-3 sm:p-3.5">
         <div className="flex flex-col gap-2 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="text-xs font-bold text-cyan-200 truncate">
                 {deskMode ? 'ZODICE Desk Chart — XAUUSD' : 'ZODICE Chart Analyzer — XAUUSD'}
               </span>
-              <span className="hidden sm:inline-flex items-center rounded-md border border-cyan-400/25 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-mono font-semibold text-cyan-200 whitespace-nowrap">
-                {resolveBrokerLabel(overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL)} · {overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL} · {getTimezoneOffsetLabel(overview.tvStatus.tvTimezone || timezone)}
-              </span>
+              {onPreferencesUpdated ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <select
+                    aria-label="TradingView Broker Data Feed"
+                    disabled={syncingFeed}
+                    value={activeTvSymbol}
+                    onChange={(e) => void handleSyncFeedChange(e.target.value, activeTvTimezone)}
+                    className="rounded-md border border-cyan-400/25 bg-[#070d1c]/90 px-2 py-0.5 text-[10px] font-mono font-semibold text-cyan-200 focus:border-cyan-300 focus:outline-none disabled:opacity-60"
+                  >
+                    {!BROKER_FEED_PRESETS.some((p) => p.symbol === activeTvSymbol) && (
+                      <option value={activeTvSymbol}>
+                        {resolveBrokerLabel(activeTvSymbol)} ({activeTvSymbol})
+                      </option>
+                    )}
+                    {BROKER_FEED_PRESETS.map((preset) => (
+                      <option key={preset.symbol} value={preset.symbol}>
+                        {preset.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="TradingView Timezone UTC Offset"
+                    disabled={syncingFeed}
+                    value={activeTvTimezone}
+                    onChange={(e) => void handleSyncFeedChange(activeTvSymbol, e.target.value)}
+                    className="rounded-md border border-cyan-400/25 bg-[#070d1c]/90 px-2 py-0.5 text-[10px] font-mono font-semibold text-cyan-200 focus:border-cyan-300 focus:outline-none disabled:opacity-60"
+                  >
+                    {!TV_TIMEZONE_PRESETS.some((p) => p.id === activeTvTimezone) && (
+                      <option value={activeTvTimezone}>
+                        {getTimezoneOffsetLabel(activeTvTimezone)} — {activeTvTimezone}
+                      </option>
+                    )}
+                    {TV_TIMEZONE_PRESETS.map((tz) => (
+                      <option key={tz.id} value={tz.id}>
+                        {tz.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              ) : (
+                <span className="hidden sm:inline-flex items-center rounded-md border border-cyan-400/25 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-mono font-semibold text-cyan-200 whitespace-nowrap">
+                  {resolveBrokerLabel(activeTvSymbol)} · {activeTvSymbol} · {getTimezoneOffsetLabel(activeTvTimezone)}
+                </span>
+              )}
             </div>
             <button
               type="button"
@@ -233,8 +323,8 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
         {chartMode === 'TRADINGVIEW' ? (
           <TradingViewChart
             timeframe={tf}
-            symbol={overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL}
-            timezone={overview.tvStatus.tvTimezone || timezone}
+            symbol={activeTvSymbol}
+            timezone={activeTvTimezone}
             height={expanded ? 520 : deskMode ? 420 : 380}
           />
         ) : (
@@ -246,8 +336,9 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             signal={overview.latestSignal}
             sessions={overview.sessions}
             overlays={overlays}
-            timezone={overview.tvStatus.tvTimezone || timezone}
-            tvSymbol={overview.tvStatus.tvSymbol || DEFAULT_TV_SYMBOL}
+            timezone={activeTvTimezone}
+            tvSymbol={activeTvSymbol}
+            digits={activeDigits}
             height={expanded ? 520 : deskMode ? 420 : 380}
           />
         )}
