@@ -2013,7 +2013,7 @@ export class ZodiceEngine extends DurableObject<Env> {
     const url = new URL(request.url);
 
     // WebSocket Upgrade (/ws) using WebSocket Hibernation with persistent attachment state
-    if (url.pathname === '/ws' && request.headers.get('Upgrade') === 'websocket') {
+    if (url.pathname === '/ws' && (request.headers.get('Upgrade') || '').toLowerCase() === 'websocket') {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       const now = Date.now();

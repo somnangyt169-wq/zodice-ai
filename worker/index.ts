@@ -25,7 +25,33 @@ const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
   'Access-Control-Allow-Headers': 'Content-Type, Authorization, X-Zodice-Signature, x-zodice-signature',
+  'Access-Control-Max-Age': '86400',
 };
+
+class MissingBindingError extends Error {
+  constructor(public readonly bindingName: 'ASSETS' | 'DB' | 'ENGINE') {
+    super(
+      `Cloudflare Worker binding "${bindingName}" is not configured. Deploy with wrangler.jsonc (npm run deploy) so all bindings are attached.`
+    );
+    this.name = 'MissingBindingError';
+  }
+}
+
+function withCors(response: Response): Response {
+  // Never reconstruct a 101 Switching Protocols WebSocket upgrade response
+  if (response.status === 101) {
+    return response;
+  }
+  const headers = new Headers(response.headers);
+  for (const [key, value] of Object.entries(CORS_HEADERS)) {
+    headers.set(key, value);
+  }
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
+    headers,
+  });
+}
 
 function jsonResponse(data: unknown, status = 200): Response {
   return new Response(JSON.stringify(data), {
@@ -37,9 +63,23 @@ function jsonResponse(data: unknown, status = 200): Response {
   });
 }
 
-function getEngineStub(env: Env) {
+function getEngineStub(env: Env | undefined) {
+  if (
+    !env?.ENGINE ||
+    typeof env.ENGINE.idFromName !== 'function' ||
+    typeof env.ENGINE.get !== 'function'
+  ) {
+    throw new MissingBindingError('ENGINE');
+  }
   const id = env.ENGINE.idFromName('global-xauusd-engine');
   return env.ENGINE.get(id);
+}
+
+function getD1(env: Env | undefined): WorkerD1Database {
+  if (!env?.DB || typeof env.DB.prepare !== 'function') {
+    throw new MissingBindingError('DB');
+  }
+  return new WorkerD1Database(env.DB);
 }
 
 async function forwardToEngine(env: Env, internalPath: string, init?: RequestInit): Promise<Response> {
@@ -97,28 +137,43 @@ const tradeCreateSchema = z.object({
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const url = new URL(request.url);
-    const { pathname, searchParams } = url;
-
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
-    // 1. WebSocket upgrade -> ZodiceEngine Durable Object
-    if (pathname === '/ws') {
-      const stub = getEngineStub(env);
-      return stub.fetch(request);
-    }
-
-    // 2. Non-API routes -> Static Vite React SPA Assets
-    if (!pathname.startsWith('/api/')) {
-      return env.ASSETS.fetch(request);
-    }
-
-    const d1 = new WorkerD1Database(env.DB);
-    const perfEngine = new PerformanceEngine();
-
     try {
+      const url = new URL(request.url);
+      const { pathname, searchParams } = url;
+
+      // 1. WebSocket upgrade -> ZodiceEngine Durable Object
+      if (pathname === '/ws') {
+        const upgrade = (request.headers.get('Upgrade') || '').toLowerCase();
+        if (upgrade !== 'websocket') {
+          return jsonResponse({ ok: false, error: 'Expected WebSocket upgrade request.' }, 426);
+        }
+        const stub = getEngineStub(env);
+        const wsRes = await stub.fetch(request);
+        return withCors(wsRes);
+      }
+
+      // 2. Non-API routes -> Static Vite React SPA Assets (if ASSETS binding is attached)
+      if (!pathname.startsWith('/api/')) {
+        if (env?.ASSETS && typeof env.ASSETS.fetch === 'function') {
+          const assetRes = await env.ASSETS.fetch(request);
+          return withCors(assetRes);
+        }
+        return jsonResponse(
+          {
+            ok: true,
+            service: 'ZODICE AI Worker API',
+            message:
+              'Static ASSETS binding is not configured on this Worker. API endpoints are served under /api/* and WebSocket under /ws.',
+          },
+          pathname === '/' || pathname === '' ? 200 : 404
+        );
+      }
+
+      const perfEngine = new PerformanceEngine();
       // ==================== HEALTH & OVERVIEW ====================
       if (pathname === '/api/health') {
         const [ovRes, wsRes] = await Promise.all([
@@ -222,7 +277,7 @@ export default {
         const limit = Number(searchParams.get('limit') || 50);
         const includeWait = searchParams.get('includeWait') === 'true';
         const [signals, ovRes, waitRes] = await Promise.all([
-          d1.getSignals(limit, 'XAUUSD', !includeWait),
+          getD1(env).getSignals(limit, 'XAUUSD', !includeWait),
           getEngineStub(env).fetch('https://zodice-engine/internal/overview'),
           getEngineStub(env).fetch('https://zodice-engine/internal/filtered-wait-count'),
         ]);
@@ -288,7 +343,7 @@ export default {
         }
         const [ovRes, prefs] = await Promise.all([
           getEngineStub(env).fetch('https://zodice-engine/internal/overview'),
-          d1.getPreferences(),
+          getD1(env).getPreferences(),
         ]);
         const ov = (await ovRes.json()) as {
           tick: unknown;
@@ -354,7 +409,7 @@ export default {
 
       // ==================== LEARNING & REPORTS ====================
       if (pathname === '/api/learning') {
-        const rows = await d1.getLearningOutcomes(200);
+        const rows = await getD1(env).getLearningOutcomes(200);
         const rightCount = rows.filter((r) => r.outcome === 'WIN').length;
         const wrongCount = rows.filter((r) => r.outcome === 'LOSS').length;
         const buyRows = rows.filter((r) => r.direction === 'BUY');
@@ -389,7 +444,7 @@ export default {
         if (body.outcome !== 'WIN' && body.outcome !== 'LOSS') {
           return jsonResponse({ error: 'outcome must be WIN or LOSS' }, 400);
         }
-        await d1.recordLearningOutcome({
+        await getD1(env).recordLearningOutcome({
           id: `learn_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           signalId,
           direction: body.direction || 'BUY',
@@ -404,6 +459,7 @@ export default {
       }
 
       if (pathname === '/api/reports/daily') {
+        const d1 = getD1(env);
         const prefs = await d1.getPreferences();
         const signals = await d1.getSignals(200, 'XAUUSD');
         const date = searchParams.get('date') || undefined;
@@ -415,6 +471,7 @@ export default {
       }
 
       if (pathname === '/api/reports/weekly') {
+        const d1 = getD1(env);
         const prefs = await d1.getPreferences();
         const signals = await d1.getSignals(200, 'XAUUSD');
         const tz = (searchParams.get('tz') as 'UTC' | 'GMT+7' | null) || prefs.timezone;
@@ -431,12 +488,12 @@ export default {
       }
 
       if (pathname === '/api/review') {
-        const signals = await d1.getSignals(200, 'XAUUSD');
+        const signals = await getD1(env).getSignals(200, 'XAUUSD');
         return jsonResponse(perfEngine.computeTradeReview(signals));
       }
 
       if (pathname === '/api/performance/timeframes') {
-        const signals = await d1.getSignals(200, 'XAUUSD');
+        const signals = await getD1(env).getSignals(200, 'XAUUSD');
         return jsonResponse(perfEngine.computeTimeframePerformance(signals, 'XAUUSD'));
       }
 
@@ -487,7 +544,7 @@ export default {
           retrievedAt: now,
           isManualEntry: true,
         };
-        await d1.saveEconomicEvents([ev]);
+        await getD1(env).saveEconomicEvents([ev]);
         return jsonResponse({ ok: true, event: ev });
       }
 
@@ -507,7 +564,7 @@ export default {
       if (pathname === '/api/trades' && request.method === 'GET') {
         const source = searchParams.get('source') as TradeSource | null;
         const symbol = searchParams.get('symbol')?.toUpperCase() === 'XAUUSD' ? 'XAUUSD' : undefined;
-        const allTrades = await d1.getTrades(source ?? undefined, symbol as MarketSymbol | undefined);
+        const allTrades = await getD1(env).getTrades(source ?? undefined, symbol as MarketSymbol | undefined);
         return jsonResponse({
           trades: allTrades,
           stats: {
@@ -546,11 +603,12 @@ export default {
           closedAt: null,
           notes: b.notes,
         };
-        await d1.saveTrade(trade);
+        await getD1(env).saveTrade(trade);
         return jsonResponse({ ok: true, trade });
       }
 
       if (pathname.startsWith('/api/trades/') && pathname.endsWith('/close') && request.method === 'POST') {
+        const d1 = getD1(env);
         const tradeId = pathname.split('/')[3];
         const { exitPrice } = (await request.json()) as { exitPrice: number };
         const list = await d1.getTrades(undefined, 'XAUUSD');
@@ -603,7 +661,7 @@ export default {
       }
 
       if (pathname === '/api/research' && request.method === 'GET') {
-        return jsonResponse({ items: await d1.getResearchItems(100) });
+        return jsonResponse({ items: await getD1(env).getResearchItems(100) });
       }
       if (pathname === '/api/research' && request.method === 'POST') {
         const body = (await request.json()) as Record<string, unknown>;
@@ -618,11 +676,12 @@ export default {
           sourceUrl: body.sourceUrl ? String(body.sourceUrl) : undefined,
           retrievedAt: now,
         };
-        await d1.saveResearchItem(item);
+        await getD1(env).saveResearchItem(item);
         return jsonResponse({ ok: true, item });
       }
 
       if (pathname === '/api/settings' && request.method === 'GET') {
+        const d1 = getD1(env);
         const [enginePrefRes, logs] = await Promise.all([
           getEngineStub(env)
             .fetch('https://zodice-engine/internal/settings')
@@ -642,6 +701,7 @@ export default {
         });
       }
       if (pathname === '/api/settings' && request.method === 'PUT') {
+        const d1 = getD1(env);
         const body = (await request.json()) as Partial<UserPreferences>;
         const enginePrefRes = await getEngineStub(env)
           .fetch('https://zodice-engine/internal/settings')
@@ -706,6 +766,7 @@ export default {
       }
 
       if (pathname === '/api/risk/acknowledge' && request.method === 'POST') {
+        const d1 = getD1(env);
         const enginePrefRes = await getEngineStub(env)
           .fetch('https://zodice-engine/internal/settings')
           .then((r) => (r.ok ? (r.json() as Promise<{ preferences?: UserPreferences }>) : null))
@@ -721,6 +782,7 @@ export default {
       }
 
       if (pathname === '/api/backup' && request.method === 'POST') {
+        const d1 = getD1(env);
         const [preferences, signals, trades, alerts, research] = await Promise.all([
           d1.getPreferences(),
           d1.getSignals(200, 'XAUUSD'),
@@ -754,6 +816,16 @@ export default {
 
       return jsonResponse({ error: `Route not found: ${pathname}` }, 404);
     } catch (err) {
+      if (err instanceof MissingBindingError) {
+        return jsonResponse(
+          {
+            ok: false,
+            error: err.message,
+            missingBinding: err.bindingName,
+          },
+          503
+        );
+      }
       if (isD1QuotaError(err)) {
         return jsonResponse({
           ok: false,
