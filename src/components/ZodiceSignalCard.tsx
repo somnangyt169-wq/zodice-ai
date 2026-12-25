@@ -415,7 +415,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
               </span>
             )}
             <span className="text-xl font-black font-mono text-white tabular-nums">
-              {tick ? `$${tick.bid.toFixed(2)}` : '--.--'}
+              {tick ? `$${tick.last.toFixed(2)}` : '--.--'}
             </span>
           </div>
         </div>

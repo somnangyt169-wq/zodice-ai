@@ -263,7 +263,7 @@ export const OverviewWorkspace: React.FC<Props> = ({
             <div>
               <div className="text-slate-500">BID</div>
               <div className="font-mono font-semibold text-slate-200 tabular-nums">
-                {tick ? tick.last.toFixed(2) : 'N/A'}
+                {tick ? tick.bid.toFixed(2) : 'N/A'}
               </div>
             </div>
             <div>

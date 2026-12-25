@@ -1099,7 +1099,7 @@ export default function App() {
           <div className="min-w-0 leading-tight">
             <div className="text-sm font-bold tracking-tight text-white truncate">ZODICE AI</div>
             <div className="font-mono text-[11px] font-semibold tabular-nums text-cyan-300 truncate">
-              XAU {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
+              XAU {overview?.tick ? `$${overview.tick.last.toFixed(2)}` : '--.--'}
             </div>
           </div>
         </button>
@@ -1271,7 +1271,7 @@ export default function App() {
             <span className="font-mono text-slate-300 whitespace-nowrap tabular-nums">
               XAUUSD{' '}
               <strong className="text-cyan-300">
-                {overview?.tick ? `$${overview.tick.bid.toFixed(2)}` : '--.--'}
+                {overview?.tick ? `$${overview.tick.last.toFixed(2)}` : '--.--'}
               </strong>
             </span>
             <span className="text-slate-600" aria-hidden="true">·</span>
