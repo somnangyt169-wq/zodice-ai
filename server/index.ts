@@ -47,10 +47,45 @@ async function bootstrap(): Promise<void> {
     }
   }
 
+  const aliveClients = new Map<WebSocket, boolean>();
+  const heartbeatInterval = setInterval(() => {
+    for (const client of wss.clients) {
+      if (aliveClients.get(client) === false) {
+        aliveClients.delete(client);
+        try {
+          client.terminate();
+        } catch {
+          // Ignore terminate errors on already-closing sockets
+        }
+        continue;
+      }
+      aliveClients.set(client, false);
+      try {
+        if (client.readyState === WebSocket.OPEN) {
+          client.ping();
+        }
+      } catch {
+        // Ignore ping errors; close handler will clean up
+      }
+    }
+  }, 25_000);
+
+  wss.on('close', () => {
+    clearInterval(heartbeatInterval);
+    aliveClients.clear();
+  });
+
   // On new WS connection — send full overview, alerts & candle snapshot immediately
   wss.on('connection', (ws) => {
+    aliveClients.set(ws, true);
+    ws.on('pong', () => {
+      aliveClients.set(ws, true);
+    });
+    ws.on('close', () => {
+      aliveClients.delete(ws);
+    });
     ws.on('error', () => {
-      // Ignore client socket errors
+      aliveClients.delete(ws);
     });
     safeSend(
       ws,
@@ -77,6 +112,7 @@ async function bootstrap(): Promise<void> {
     }
 
     ws.on('message', (raw) => {
+      aliveClients.set(ws, true);
       try {
         const msg = JSON.parse(raw.toString()) as { type?: string };
         if (msg.type === 'ping') {
@@ -165,11 +201,17 @@ async function bootstrap(): Promise<void> {
   });
 
   const shutdown = () => {
+    clearInterval(heartbeatInterval);
     if (overviewTimer) {
       clearTimeout(overviewTimer);
       overviewTimer = null;
     }
     orchestrator.stop();
+    try {
+      wss.close();
+    } catch {
+      // ignore wss close error
+    }
     void viteServer?.close();
     db.close();
     server.close(() => process.exit(0));

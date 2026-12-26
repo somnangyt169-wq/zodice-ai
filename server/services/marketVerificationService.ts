@@ -6,7 +6,7 @@ import type {
   TradingViewStatus,
 } from '../../shared/types.js';
 import type { ApiProviderRegistry } from './apiRegistry.js';
-import { isFmpQuotaError } from './fmpQuotaGuard.js';
+import { FMP_MIN_REQUEST_INTERVAL_MS, isFmpRateLimitError } from './fmpQuotaGuard.js';
 
 export interface ReferencePriceQuote {
   provider: string;
@@ -76,7 +76,7 @@ export class MarketDataVerificationService {
         }
         lastError = `FMP returned no valid quote for ${candidate.symbol}`;
       } catch (err) {
-        if (isFmpQuotaError(err)) {
+        if (isFmpRateLimitError(err)) {
           throw err;
         }
         const msg = err instanceof Error ? err.message : 'FMP request failed';
@@ -98,7 +98,7 @@ export class MarketDataVerificationService {
         'fmp_gold',
         'ref:XAUUSD:fmp',
         () => this.fetchFmpGoldQuote(fmpKey),
-        300000
+        FMP_MIN_REQUEST_INTERVAL_MS
       );
       if (fmpRes.ok) return fmpRes.data;
     }

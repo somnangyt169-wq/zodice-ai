@@ -245,10 +245,16 @@ export function createApp(
   app.post('/api/signals/analyze', (_req, res) => {
     const startedAt = Date.now();
     const overview = orchestrator.runFullAnalysisCycle(true);
+    const marketClosed = overview.sessions.marketStatusLabel === 'CLOSED';
     res.json({
       symbol: 'XAUUSD',
       analyzedAt: Date.now(),
       analysisDurationMs: Date.now() - startedAt,
+      skipped: marketClosed,
+      marketClosed,
+      skippedReason: marketClosed
+        ? `Market is CLOSED (${overview.sessions.marketReason}) — technical analysis and signal generation skipped; News Radar remains active.`
+        : undefined,
       signal: overview.latestSignal,
       zodiceSummary: overview.zodiceSummary,
       signalPerformance: overview.signalPerformance,

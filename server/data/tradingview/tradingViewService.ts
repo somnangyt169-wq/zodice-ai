@@ -22,6 +22,7 @@ import {
 } from '../../../shared/tradingViewConfig.js';
 import type { AppDatabase } from '../../db/database.js';
 import { getXauusdMarketState } from '../../services/sessionService.js';
+import { computeWsReconnectDelayMs, fetchWithRetry } from '../../../shared/resilience.js';
 
 import { DEFAULT_XAUUSD_SPEC } from '../../../shared/defaults.js';
 export { DEFAULT_XAUUSD_SPEC };
@@ -101,6 +102,9 @@ export class TradingViewMarketService extends EventEmitter {
   private errorMessage: string | null = 'Connecting to TradingView live stream...';
   private tvWs: WebSocket | null = null;
   private tvReconnectTimer: NodeJS.Timeout | null = null;
+  private tvPingTimer: NodeJS.Timeout | null = null;
+  private wsIsAlive = false;
+  private lastWsMessageAt = 0;
   private scannerFallbackTimer: NodeJS.Timeout | null = null;
   private pollingScanner = false;
   private watchdogTimer: NodeJS.Timeout | null = null;
@@ -425,6 +429,27 @@ export class TradingViewMarketService extends EventEmitter {
       );
       this.emit('stale', this.getStatus(now));
     }
+
+    // Force-recycle silently stalled WebSocket connections that stopped sending frames/heartbeats
+    if (
+      this.watchdogTimer &&
+      this.tvWs?.readyState === WebSocket.OPEN &&
+      this.lastWsMessageAt > 0 &&
+      now - this.lastWsMessageAt > Math.max(this.staleThresholdMs * 2, 60_000)
+    ) {
+      this.setState(
+        'RECONNECTING',
+        `TradingView keep-alive timeout (${this.tvSymbol}) — reconnecting stream...`
+      );
+      const staleSocket = this.tvWs;
+      this.stopTradingViewWs();
+      try {
+        staleSocket.terminate();
+      } catch {
+        // ignore terminate errors
+      }
+      this.scheduleTradingViewReconnect();
+    }
   }
 
   public disconnect(reason = 'TradingView feed disconnected'): void {
@@ -619,19 +644,51 @@ export class TradingViewMarketService extends EventEmitter {
     }
   }
 
+  private safeSendWs(ws: WebSocket, payload: string): boolean {
+    if (ws.readyState !== WebSocket.OPEN) return false;
+    try {
+      ws.send(payload);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private scheduleTradingViewReconnect(): void {
+    if (!this.watchdogTimer || this.tvReconnectTimer) return;
+    const delayMs = computeWsReconnectDelayMs(this.reconnectAttempts, {
+      baseDelayMs: 1_000,
+      maxDelayMs: 30_000,
+      jitterMs: 500,
+    });
+    this.reconnectAttempts += 1;
+    this.tvReconnectTimer = setTimeout(() => {
+      this.tvReconnectTimer = null;
+      if (this.watchdogTimer) {
+        this.startTradingViewWs();
+      }
+    }, delayMs);
+  }
+
   private stopTradingViewWs(): void {
     if (this.tvReconnectTimer) {
       clearTimeout(this.tvReconnectTimer);
       this.tvReconnectTimer = null;
     }
+    if (this.tvPingTimer) {
+      clearInterval(this.tvPingTimer);
+      this.tvPingTimer = null;
+    }
+    this.wsIsAlive = false;
     if (this.tvWs) {
+      const oldWs = this.tvWs;
+      this.tvWs = null;
       try {
-        this.tvWs.removeAllListeners();
-        this.tvWs.terminate();
+        oldWs.removeAllListeners();
+        oldWs.terminate();
       } catch {
         // ignore close errors
       }
-      this.tvWs = null;
     }
   }
 
@@ -643,15 +700,51 @@ export class TradingViewMarketService extends EventEmitter {
     try {
       const ws = new WebSocket('wss://data.tradingview.com/socket.io/websocket', {
         origin: 'https://www.tradingview.com',
+        handshakeTimeout: 10_000,
       });
       this.tvWs = ws;
+      this.wsIsAlive = true;
+      this.lastWsMessageAt = Date.now();
+
+      ws.on('pong', () => {
+        if (this.tvWs !== ws) return;
+        this.wsIsAlive = true;
+        this.lastWsMessageAt = Date.now();
+      });
 
       ws.on('open', () => {
+        if (this.tvWs !== ws) return;
         this.reconnectAttempts = 0;
+        this.wsIsAlive = true;
+        this.lastWsMessageAt = Date.now();
         this.sourceName = `TradingView Live (${this.tvSymbol})`;
-        ws.send(pack(JSON.stringify({ m: 'set_auth_token', p: ['unauthorized_user_token'] })));
-        ws.send(pack(JSON.stringify({ m: 'quote_create_session', p: [`qs_zod_${prefix}`] })));
-        ws.send(pack(JSON.stringify({ m: 'quote_add_symbols', p: [`qs_zod_${prefix}`, this.tvSymbol] })));
+
+        // Keep-alive ping loop to detect half-open TCP drops behind proxies/NAT
+        this.tvPingTimer = setInterval(() => {
+          if (this.tvWs !== ws) return;
+          if (!this.wsIsAlive) {
+            try {
+              ws.terminate();
+            } catch {
+              // ignore terminate errors
+            }
+            return;
+          }
+          this.wsIsAlive = false;
+          try {
+            ws.ping();
+          } catch {
+            try {
+              ws.terminate();
+            } catch {
+              // ignore terminate errors
+            }
+          }
+        }, 20_000);
+
+        this.safeSendWs(ws, pack(JSON.stringify({ m: 'set_auth_token', p: ['unauthorized_user_token'] })));
+        this.safeSendWs(ws, pack(JSON.stringify({ m: 'quote_create_session', p: [`qs_zod_${prefix}`] })));
+        this.safeSendWs(ws, pack(JSON.stringify({ m: 'quote_add_symbols', p: [`qs_zod_${prefix}`, this.tvSymbol] })));
 
         const tvTfs: Array<[Timeframe, string, string]> = [
           ['H4', `cs_${prefix}_h4`, TV_RESOLUTION_BY_TF.H4],
@@ -662,9 +755,10 @@ export class TradingViewMarketService extends EventEmitter {
           ['M1', `cs_${prefix}_m1`, TV_RESOLUTION_BY_TF.M1],
         ];
         for (const [, sessionId, interval] of tvTfs) {
-          ws.send(pack(JSON.stringify({ m: 'chart_create_session', p: [sessionId, ''] })));
-          ws.send(pack(JSON.stringify({ m: 'switch_timezone', p: [sessionId, this.tvTimezone] })));
-          ws.send(
+          this.safeSendWs(ws, pack(JSON.stringify({ m: 'chart_create_session', p: [sessionId, ''] })));
+          this.safeSendWs(ws, pack(JSON.stringify({ m: 'switch_timezone', p: [sessionId, this.tvTimezone] })));
+          this.safeSendWs(
+            ws,
             pack(
               JSON.stringify({
                 m: 'resolve_symbol',
@@ -676,7 +770,8 @@ export class TradingViewMarketService extends EventEmitter {
               })
             )
           );
-          ws.send(
+          this.safeSendWs(
+            ws,
             pack(
               JSON.stringify({
                 m: 'create_series',
@@ -697,17 +792,17 @@ export class TradingViewMarketService extends EventEmitter {
       };
 
       ws.on('message', (raw) => {
+        if (this.tvWs !== ws) return;
+        this.wsIsAlive = true;
+        this.lastWsMessageAt = Date.now();
         const text = raw.toString();
         const frames = text.split(/~m~\d+~m~/).filter(Boolean);
         for (const frame of frames) {
           if (frame.startsWith('~h~')) {
-            if (ws.readyState === WebSocket.OPEN) {
-              ws.send(pack(frame));
-              if (this.lastTick) {
-                this.lastTickTime = Date.now();
-                if (this.state === 'STALE DATA') {
-                  this.setState('CONNECTED', null);
-                }
+            if (this.safeSendWs(ws, pack(frame)) && this.lastTick) {
+              this.lastTickTime = Date.now();
+              if (this.state === 'STALE DATA') {
+                this.setState('CONNECTED', null);
               }
             }
             continue;
@@ -844,42 +939,51 @@ export class TradingViewMarketService extends EventEmitter {
       });
 
       ws.on('error', (err) => {
-        this.reconnectAttempts += 1;
+        if (this.tvWs !== ws) return;
         this.setState('RECONNECTING', `TradingView stream error: ${err.message}`);
       });
 
       ws.on('close', () => {
+        if (this.tvWs !== ws) return;
+        if (this.tvPingTimer) {
+          clearInterval(this.tvPingTimer);
+          this.tvPingTimer = null;
+        }
+        this.wsIsAlive = false;
+        this.tvWs = null;
         if (!this.watchdogTimer) return;
-        this.reconnectAttempts += 1;
         this.setState('RECONNECTING', `Reconnecting to TradingView (${this.tvSymbol})...`);
-        this.tvReconnectTimer = setTimeout(() => {
-          this.tvReconnectTimer = null;
-          this.startTradingViewWs();
-        }, 2000);
+        this.scheduleTradingViewReconnect();
       });
     } catch (err) {
       this.setState(
-        'DISCONNECTED',
+        this.watchdogTimer ? 'RECONNECTING' : 'DISCONNECTED',
         err instanceof Error ? err.message : 'TradingView WS failed to initialize'
       );
+      this.scheduleTradingViewReconnect();
     }
   }
 
   public async pollTradingViewScanner(): Promise<boolean> {
     const url = 'https://scanner.tradingview.com/cfd/scan';
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          symbols: { tickers: [this.tvSymbol] },
-          columns: ['close', 'open', 'change', 'bid', 'ask'],
-        }),
-        signal: controller.signal,
-      });
-      clearTimeout(timer);
+      const res = await fetchWithRetry(
+        url,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            symbols: { tickers: [this.tvSymbol] },
+            columns: ['close', 'open', 'change', 'bid', 'ask'],
+          }),
+        },
+        {
+          timeoutMs: 4500,
+          retries: 2,
+          baseDelayMs: 250,
+          maxDelayMs: 2000,
+        }
+      );
       if (!res.ok) return false;
       const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
       const row = json.data?.[0]?.d;

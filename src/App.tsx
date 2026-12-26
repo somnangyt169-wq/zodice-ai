@@ -1,5 +1,6 @@
 import React, { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import { getAlertTheme } from './utils/alertTheme';
+import { computeWsReconnectDelayMs } from '../shared/resilience';
 import {
   Activity,
   BarChart3,
@@ -581,13 +582,16 @@ export default function App() {
 
     const scheduleReconnect = () => {
       if (isDisposed || reconnectTimer !== null) return;
-      const baseMs = Math.min(30_000, 1_000 * Math.pow(2, retryAttempt));
-      const jitterMs = Math.floor(Math.random() * 500);
+      const delayMs = computeWsReconnectDelayMs(retryAttempt, {
+        baseDelayMs: 1_000,
+        maxDelayMs: 30_000,
+        jitterMs: 500,
+      });
       retryAttempt = Math.min(retryAttempt + 1, 6);
       reconnectTimer = window.setTimeout(() => {
         reconnectTimer = null;
         connect();
-      }, baseMs + jitterMs);
+      }, delayMs);
     };
 
     const sendJson = (payload: Record<string, unknown>) => {
@@ -935,14 +939,15 @@ export default function App() {
       const res = await api.analyzeNow('XAUUSD', null, controller.signal);
       if (controller.signal.aborted) return;
       setLastAnalyzedAt(res.analyzedAt ?? Date.now());
-      if (res.signal.decision === 'BUY' || res.signal.decision === 'SELL') {
-        const dedupCheck = signalDedupRef.current.check(res.signal, [], {
+      const sig = res.signal;
+      if (sig && (sig.decision === 'BUY' || sig.decision === 'SELL')) {
+        const dedupCheck = signalDedupRef.current.check(sig, [], {
           allowStatusTransition: true,
         });
         if (!dedupCheck.isDuplicate) {
-          signalDedupRef.current.record(res.signal);
+          signalDedupRef.current.record(sig);
           setSignals((prev) =>
-            dedupeSignalsForDisplay([res.signal, ...prev.filter((s) => s.id !== res.signal.id)], SIGNAL_DEDUP_WINDOW_MS).slice(0, 100)
+            dedupeSignalsForDisplay([sig, ...prev.filter((s) => s.id !== sig.id)], SIGNAL_DEDUP_WINDOW_MS).slice(0, 100)
           );
         }
       }

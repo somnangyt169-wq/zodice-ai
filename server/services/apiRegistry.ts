@@ -8,10 +8,18 @@ import type {
 import {
   FMP_DAILY_STOP_LIMIT,
   FMP_FREE_DAILY_QUOTA,
+  FMP_MIN_REQUEST_INTERVAL_MS,
   FmpQuotaGuard,
-  isFmpQuotaError,
+  formatFmpWaitDuration,
+  isFmpRateLimitError,
   type FmpQuotaState,
 } from './fmpQuotaGuard.js';
+import {
+  computeBackoffDelayMs,
+  fetchWithRetry,
+  isRetryableNetworkError,
+  sleepWithAbort,
+} from '../../shared/resilience.js';
 
 interface ProviderSpec {
   id: string;
@@ -87,8 +95,8 @@ const PROVIDER_SPECS: ProviderSpec[] = [
     category: 'MARKET_DATA',
     requiresKey: true,
     keyEnvVar: 'FINANCIAL_MODELING_PREP_API_KEY',
-    cacheTtlMs: 300000,
-    rateLimitNote: `Daily stop limit: ${FMP_DAILY_STOP_LIMIT}/${FMP_FREE_DAILY_QUOTA} free req/day (UTC); cached 5m`,
+    cacheTtlMs: FMP_MIN_REQUEST_INTERVAL_MS,
+    rateLimitNote: `24h paced scheduler: ${FMP_DAILY_STOP_LIMIT}/${FMP_FREE_DAILY_QUOTA} req/day (1 req / ${formatFmpWaitDuration(FMP_MIN_REQUEST_INTERVAL_MS)}, UTC reset)`,
     docsUrl: 'https://site.financialmodelingprep.com/developer/docs',
   },
   {
@@ -134,13 +142,17 @@ export class ApiProviderRegistry {
   private readonly states = new Map<string, ApiProviderStatus>();
   private readonly secretKeys = new Map<string, string>();
   private readonly endpoints = new Map<string, string>();
+  private readonly nowFn: () => number;
   public readonly fmpQuota: FmpQuotaGuard;
 
-  constructor(options?: { now?: () => number; onFmpQuotaChange?: (state: FmpQuotaState) => void }) {
+  constructor(options?: { now?: () => number; onFmpQuotaChange?: (state: FmpQuotaState) => void; enforceFmpPacing?: boolean }) {
+    this.nowFn = options?.now ?? (() => Date.now());
     this.fmpQuota = new FmpQuotaGuard({
       limit: FMP_DAILY_STOP_LIMIT,
       dailyQuota: FMP_FREE_DAILY_QUOTA,
-      now: options?.now,
+      minIntervalMs: FMP_MIN_REQUEST_INTERVAL_MS,
+      enforcePacing: options?.enforceFmpPacing ?? true,
+      now: this.nowFn,
       onChange: options?.onFmpQuotaChange,
     });
     for (const spec of PROVIDER_SPECS) {
@@ -195,22 +207,34 @@ export class ApiProviderRegistry {
     const cur = this.states.get('fmp_gold');
     if (!cur) return;
     const usage = this.fmpQuota.getStatus();
+    const intervalLabel = formatFmpWaitDuration(usage.minIntervalMs ?? FMP_MIN_REQUEST_INTERVAL_MS);
     const rateLimitNote = usage.blocked
-      ? `Daily limit reached: ${usage.used}/${usage.limit} (${usage.dailyQuota} free/day) · resets 00:00 UTC`
-      : `Daily quota: ${usage.used}/${usage.limit} (${usage.dailyQuota} free/day) · ${usage.remaining} left · cached 5m`;
-    const wasBlockedByQuota = cur.status === 'RATE_LIMITED' && cur.lastError?.includes('FMP daily quota limit reached');
+      ? `Daily limit reached: ${usage.used}/${usage.limit} (${usage.dailyQuota} max) · paused until 00:00 UTC reset`
+      : usage.throttled
+        ? `Paced: ${usage.used}/${usage.limit} · next in ${formatFmpWaitDuration(usage.waitMs ?? 0)} (1 req / ${intervalLabel})`
+        : `24h paced: ${usage.used}/${usage.limit} (${usage.remaining} left · 1 req / ${intervalLabel})`;
+    const wasLimitedByScheduler =
+      cur.status === 'RATE_LIMITED' &&
+      Boolean(
+        cur.lastError?.includes('FMP daily quota limit reached') ||
+          cur.lastError?.includes('FMP rate-limit scheduler pacing active')
+      );
     const nextStatus: ApiConnectionStatus = usage.blocked
       ? 'RATE_LIMITED'
-      : wasBlockedByQuota
-        ? cur.configured
-          ? 'DISCONNECTED'
-          : 'UNCONFIGURED'
-        : cur.status;
+      : usage.throttled
+        ? 'RATE_LIMITED'
+        : wasLimitedByScheduler
+          ? cur.configured
+            ? 'DISCONNECTED'
+            : 'UNCONFIGURED'
+          : cur.status;
     const nextError = usage.blocked
       ? `FMP daily quota limit reached (${usage.used}/${usage.dailyQuota} requests on ${usage.dateKey}; stop limit ${usage.limit}). Pausing calls until ${usage.resetsAt}.`
-      : wasBlockedByQuota
-        ? null
-        : cur.lastError;
+      : usage.throttled
+        ? `FMP rate-limit scheduler pacing active (${usage.used}/${usage.limit} used on ${usage.dateKey}; 1 req every ${intervalLabel}). Next request allowed in ${formatFmpWaitDuration(usage.waitMs ?? 0)}.`
+        : wasLimitedByScheduler
+          ? null
+          : cur.lastError;
     this.states.set('fmp_gold', {
       ...cur,
       status: nextStatus,
@@ -377,23 +401,26 @@ export class ApiProviderRegistry {
               return { ok: false, status: this.states.get(resolvedId)!, message: quota.error.message };
             }
           }
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 6000);
-          try {
-            const res = await fetch(candidateUrl, { method: 'GET', headers, signal: controller.signal });
-            if (res.ok) {
-              const latency = Date.now() - start;
-              cur.requestCount += 1;
-              this.markSuccess(resolvedId, latency, 'REALTIME');
-              if (resolvedId === 'fmp_gold') this.syncFmpQuotaStatus();
-              return { ok: true, status: this.states.get(resolvedId)!, message: `Connected (${latency}ms)` };
+          const res = await fetchWithRetry(
+            candidateUrl,
+            { method: 'GET', headers },
+            {
+              timeoutMs: 6000,
+              retries: resolvedId === 'fmp_gold' ? 0 : 1,
+              baseDelayMs: 250,
+              maxDelayMs: 2000,
             }
-            lastStatus = res.status;
-            if (res.status === 401 || res.status === 403 || res.status === 429) {
-              break;
-            }
-          } finally {
-            clearTimeout(timer);
+          );
+          if (res.ok) {
+            const latency = Date.now() - start;
+            cur.requestCount += 1;
+            this.markSuccess(resolvedId, latency, 'REALTIME');
+            if (resolvedId === 'fmp_gold') this.syncFmpQuotaStatus();
+            return { ok: true, status: this.states.get(resolvedId)!, message: `Connected (${latency}ms)` };
+          }
+          lastStatus = res.status;
+          if (res.status === 401 || res.status === 403 || res.status === 429) {
+            break;
           }
         }
         const status: ApiConnectionStatus = lastStatus === 429 ? 'RATE_LIMITED' : lastStatus === 401 || lastStatus === 403 ? 'DISCONNECTED' : 'DEGRADED';
@@ -474,7 +501,7 @@ export class ApiProviderRegistry {
     ttlOverrideMs?: number
   ): Promise<{ ok: true; data: T; cached: boolean } | { ok: false; error: string }> {
     const state = this.states.get(providerId);
-    const now = Date.now();
+    const now = this.nowFn();
     const ttl = ttlOverrideMs ?? state?.cacheTtlMs ?? 30000;
 
     if (state?.requiresKey && !this.getApiKey(state.keyEnvVar || '')) {
@@ -490,9 +517,16 @@ export class ApiProviderRegistry {
 
     if (providerId === 'fmp_gold' && !this.fmpQuota.canRequest()) {
       const usage = this.fmpQuota.getStatus();
-      const msg = `FMP daily quota limit reached (${usage.used}/${usage.dailyQuota} requests on ${usage.dateKey}; stop limit ${usage.limit}). Pausing calls until ${usage.resetsAt}.`;
+      const intervalLabel = formatFmpWaitDuration(usage.minIntervalMs ?? FMP_MIN_REQUEST_INTERVAL_MS);
+      const msg = usage.blocked
+        ? `FMP daily quota limit reached (${usage.used}/${usage.dailyQuota} requests on ${usage.dateKey}; stop limit ${usage.limit}). Pausing calls until ${usage.resetsAt}.`
+        : `FMP rate-limit scheduler pacing active (${usage.used}/${usage.limit} used on ${usage.dateKey}; 1 req every ${intervalLabel}). Next request allowed in ${formatFmpWaitDuration(usage.waitMs ?? 0)}.`;
       this.syncFmpQuotaStatus();
       this.markFailure(providerId, msg, 'RATE_LIMITED');
+      if (hit) {
+        if (state) state.cacheHits += 1;
+        return { ok: true, data: hit.value as T, cached: true };
+      }
       return { ok: false, error: msg };
     }
 
@@ -509,31 +543,42 @@ export class ApiProviderRegistry {
     const run = async (): Promise<T> => {
       if (state) state.requestCount += 1;
       const start = Date.now();
+      const maxAttempts = providerId === 'fmp_gold' ? 1 : 3;
       let lastErr: unknown;
-      for (let attempt = 0; attempt < 2; attempt++) {
+      for (let attempt = 0; attempt < maxAttempts; attempt++) {
         try {
           const data = await fetcher();
-          this.cache.set(cacheKey, { value: data, fetchedAt: Date.now(), expiresAt: Date.now() + ttl });
+          const completedAt = this.nowFn();
+          this.cache.set(cacheKey, { value: data, fetchedAt: completedAt, expiresAt: completedAt + ttl });
           this.markSuccess(providerId, Date.now() - start, 'REALTIME');
           if (providerId === 'fmp_gold') this.syncFmpQuotaStatus();
           return data;
         } catch (err) {
           lastErr = err;
-          if (isFmpQuotaError(err)) {
+          if (isFmpRateLimitError(err)) {
             break;
           }
           const errMsg = err instanceof Error ? err.message : '';
-          if (errMsg.includes('429') || errMsg.includes('401') || errMsg.includes('403')) {
+          if (/\b(400|401|403|404|429)\b/.test(errMsg)) {
             break;
           }
-          if (attempt === 0) {
-            await new Promise((r) => setTimeout(r, 120));
+          if (attempt + 1 < maxAttempts) {
+            const retryable = isRetryableNetworkError(err) || !/\bHTTP\s+4\d\d\b/i.test(errMsg);
+            if (!retryable) {
+              break;
+            }
+            const delayMs = computeBackoffDelayMs(attempt, {
+              baseDelayMs: 200,
+              maxDelayMs: 5000,
+              jitterMs: 150,
+            });
+            await sleepWithAbort(delayMs);
           }
         }
       }
       const msg = lastErr instanceof Error ? lastErr.message : 'Request failed';
       const status: ApiConnectionStatus =
-        isFmpQuotaError(lastErr) || msg.includes('429')
+        isFmpRateLimitError(lastErr) || msg.includes('429')
           ? 'RATE_LIMITED'
           : msg.includes('401') || msg.includes('403')
             ? 'DISCONNECTED'
@@ -559,17 +604,21 @@ export class ApiProviderRegistry {
     }
   }
 
-  public async fetchJson<T>(url: string, init?: RequestInit, timeoutMs = 5000): Promise<T> {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-      const res = await fetch(url, { ...init, signal: controller.signal });
-      if (!res.ok) {
-        throw new Error(`HTTP ${res.status} ${res.statusText}`);
-      }
-      return (await res.json()) as T;
-    } finally {
-      clearTimeout(timer);
+  public async fetchJson<T>(
+    url: string,
+    init?: RequestInit,
+    timeoutMs = 5000,
+    retries = 2
+  ): Promise<T> {
+    const res = await fetchWithRetry(url, init, {
+      timeoutMs,
+      retries,
+      baseDelayMs: 200,
+      maxDelayMs: 3000,
+    });
+    if (!res.ok) {
+      throw new Error(`HTTP ${res.status} ${res.statusText}`);
     }
+    return (await res.json()) as T;
   }
 }

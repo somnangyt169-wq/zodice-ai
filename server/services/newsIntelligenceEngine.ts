@@ -6,6 +6,7 @@ import type {
   NewsLifecycle,
   NewsSurprise,
 } from '../../shared/types.js';
+import { fetchWithRetry } from '../../shared/resilience.js';
 
 export interface ParsedNumericWithUnit {
   value: number;
@@ -273,14 +274,23 @@ export async function fetchTradingViewCalendarEvents(
     const fromIso = new Date(now - 3 * 86400_000).toISOString();
     const toIso = new Date(now + 5 * 86400_000).toISOString();
     const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&countries=US`;
-    const res = await fetch(url, {
-      headers: {
-        Accept: 'application/json',
-        Origin: 'https://www.tradingview.com',
-        Referer: 'https://www.tradingview.com/',
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+    const res = await fetchWithRetry(
+      url,
+      {
+        headers: {
+          Accept: 'application/json',
+          Origin: 'https://www.tradingview.com',
+          Referer: 'https://www.tradingview.com/',
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36',
+        },
       },
-    });
+      {
+        timeoutMs: 6000,
+        retries: 2,
+        baseDelayMs: 300,
+        maxDelayMs: 3000,
+      }
+    );
     if (!res.ok) {
       return { events: [], error: `TradingView Calendar HTTP ${res.status}` };
     }

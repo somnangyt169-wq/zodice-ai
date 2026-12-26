@@ -31,6 +31,7 @@ import type {
   WeeklyReportPayload,
   ZodiceDecisionSummary,
 } from '../../shared/types';
+import { fetchWithRetry } from '../../shared/resilience';
 
 const WORKER_API_URL = 'https://zodice.zodice.workers.dev';
 const API_BASE =
@@ -43,10 +44,26 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   if (init?.body !== undefined && !headers.has('Content-Type') && !(init.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
   }
-  const res = await fetch(fullUrl, {
-    ...init,
-    headers,
-  });
+  const method = (init?.method || 'GET').toUpperCase();
+  const isIdempotentRead = method === 'GET' || method === 'HEAD';
+  const res = await fetchWithRetry(
+    fullUrl,
+    {
+      ...init,
+      headers,
+    },
+    isIdempotentRead
+      ? {
+          timeoutMs: 10_000,
+          retries: 2,
+          baseDelayMs: 300,
+          maxDelayMs: 3_000,
+        }
+      : {
+          timeoutMs: 15_000,
+          retries: 0,
+        }
+  );
   if (!res.ok) {
     const text = await res.text();
     throw new Error(text || `HTTP ${res.status}`);
@@ -79,7 +96,10 @@ export const api = {
       symbol?: MarketSymbol;
       analyzedAt?: number;
       analysisDurationMs?: number;
-      signal: SignalRecord;
+      skipped?: boolean;
+      marketClosed?: boolean;
+      skippedReason?: string;
+      signal: SignalRecord | null;
       zodiceSummary: ZodiceDecisionSummary | null;
       signalPerformance: SignalPerformanceStats;
       overview?: SystemOverviewPayload;

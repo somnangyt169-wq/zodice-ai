@@ -7,6 +7,7 @@ import type {
 } from '../../shared/types.js';
 import type { AppDatabase } from '../db/database.js';
 import type { ApiProviderRegistry } from './apiRegistry.js';
+import { fetchWithRetry } from '../../shared/resilience.js';
 
 interface LiveMacroQuote {
   symbol: string;
@@ -42,29 +43,31 @@ export class MacroService {
       const fetched: Record<string, LiveMacroQuote> = {};
       await Promise.allSettled(
         targets.map(async (t) => {
-          const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), 5000);
-          try {
-            const res = await fetch(t.url, {
+          const res = await fetchWithRetry(
+            t.url,
+            {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 symbols: { tickers: [t.tv] },
                 columns: ['close', 'open', 'change'],
               }),
-              signal: controller.signal,
-            });
-            if (!res.ok) return;
-            const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
-            const row = json.data?.[0]?.d;
-            if (!row || !row[0]) return;
-            const price = Number(row[0].toFixed(3));
-            const prevClose = Number((row[1] || row[0]).toFixed(3));
-            const changePct = Number((row[2] ?? (prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0)).toFixed(2));
-            fetched[t.key] = { symbol: t.tv, price, prevClose, changePct, retrievedAt: now };
-          } finally {
-            clearTimeout(timer);
-          }
+            },
+            {
+              timeoutMs: 5000,
+              retries: 2,
+              baseDelayMs: 250,
+              maxDelayMs: 2500,
+            }
+          );
+          if (!res.ok) return;
+          const json = (await res.json()) as { data?: Array<{ d?: number[] }> };
+          const row = json.data?.[0]?.d;
+          if (!row || !row[0]) return;
+          const price = Number(row[0].toFixed(3));
+          const prevClose = Number((row[1] || row[0]).toFixed(3));
+          const changePct = Number((row[2] ?? (prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0)).toFixed(2));
+          fetched[t.key] = { symbol: t.tv, price, prevClose, changePct, retrievedAt: now };
         })
       );
       if (Object.keys(fetched).length === 0) {

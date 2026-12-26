@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import type { SystemOverviewPayload, Timeframe } from '../../shared/types.js';
+import { fetchWithRetry } from '../../shared/resilience.js';
 
 export type InstitutionalAiProvider = 'WEBHOOK' | 'OPENAI' | 'ANTHROPIC' | 'DETERMINISTIC';
 
@@ -259,14 +260,15 @@ export class InstitutionalAiWebhookEngine {
         const sig = crypto.createHmac('sha256', secret).update(bodyStr).digest('hex');
         headers['X-Zodice-Signature'] = `sha256=${sig}`;
       }
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
-      const res = await fetch(webhookUrl, {
-        method: 'POST',
-        headers,
-        body: bodyStr,
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeout));
+      const res = await fetchWithRetry(
+        webhookUrl,
+        {
+          method: 'POST',
+          headers,
+          body: bodyStr,
+        },
+        { timeoutMs: 8000, retries: 1, baseDelayMs: 300, maxDelayMs: 3000 }
+      );
       if (!res.ok) return null;
       const json = (await res.json()) as Partial<InstitutionalAiAnalysis>;
       return {
@@ -296,32 +298,33 @@ export class InstitutionalAiWebhookEngine {
     fallback: InstitutionalAiAnalysis
   ): Promise<InstitutionalAiAnalysis | null> {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
-      const res = await fetch('https://api.openai.com/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`,
+      const res = await fetchWithRetry(
+        'https://api.openai.com/v1/chat/completions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiKey}`,
+          },
+          body: JSON.stringify({
+            model,
+            temperature: 0.2,
+            response_format: { type: 'json_object' },
+            messages: [
+              {
+                role: 'system',
+                content:
+                  'You are an institutional XAUUSD Smart Money Concepts analyst. Respond ONLY with valid JSON containing keys: headline, verdict (BUY|SELL|WAIT|NO_TRADE), conviction (HIGH|MODERATE|LOW), executiveThesis, liquidityThesis, structuralInvalidation, executionGuidance, riskWarnings (string[]). Use strictly the provided market data; never invent prices.',
+              },
+              {
+                role: 'user',
+                content: JSON.stringify(packet),
+              },
+            ],
+          }),
         },
-        body: JSON.stringify({
-          model,
-          temperature: 0.2,
-          response_format: { type: 'json_object' },
-          messages: [
-            {
-              role: 'system',
-              content:
-                'You are an institutional XAUUSD Smart Money Concepts analyst. Respond ONLY with valid JSON containing keys: headline, verdict (BUY|SELL|WAIT|NO_TRADE), conviction (HIGH|MODERATE|LOW), executiveThesis, liquidityThesis, structuralInvalidation, executionGuidance, riskWarnings (string[]). Use strictly the provided market data; never invent prices.',
-            },
-            {
-              role: 'user',
-              content: JSON.stringify(packet),
-            },
-          ],
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeout));
+        { timeoutMs: 12000, retries: 1, baseDelayMs: 300, maxDelayMs: 3000 }
+      );
       if (!res.ok) return null;
       const data = (await res.json()) as {
         choices?: Array<{ message?: { content?: string } }>;
@@ -356,24 +359,25 @@ export class InstitutionalAiWebhookEngine {
     fallback: InstitutionalAiAnalysis
   ): Promise<InstitutionalAiAnalysis | null> {
     try {
-      const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 12000);
-      const res = await fetch('https://api.anthropic.com/v1/messages', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-api-key': apiKey,
-          'anthropic-version': '2023-06-01',
+      const res = await fetchWithRetry(
+        'https://api.anthropic.com/v1/messages',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-api-key': apiKey,
+            'anthropic-version': '2023-06-01',
+          },
+          body: JSON.stringify({
+            model,
+            max_tokens: 700,
+            system:
+              'You are an institutional XAUUSD Smart Money Concepts analyst. Respond ONLY with a raw JSON object with keys: headline, verdict (BUY|SELL|WAIT|NO_TRADE), conviction (HIGH|MODERATE|LOW), executiveThesis, liquidityThesis, structuralInvalidation, executionGuidance, riskWarnings (string[]). Use strictly the provided market data; never invent prices.',
+            messages: [{ role: 'user', content: JSON.stringify(packet) }],
+          }),
         },
-        body: JSON.stringify({
-          model,
-          max_tokens: 700,
-          system:
-            'You are an institutional XAUUSD Smart Money Concepts analyst. Respond ONLY with a raw JSON object with keys: headline, verdict (BUY|SELL|WAIT|NO_TRADE), conviction (HIGH|MODERATE|LOW), executiveThesis, liquidityThesis, structuralInvalidation, executionGuidance, riskWarnings (string[]). Use strictly the provided market data; never invent prices.',
-          messages: [{ role: 'user', content: JSON.stringify(packet) }],
-        }),
-        signal: controller.signal,
-      }).finally(() => clearTimeout(timeout));
+        { timeoutMs: 12000, retries: 1, baseDelayMs: 300, maxDelayMs: 3000 }
+      );
       if (!res.ok) return null;
       const data = (await res.json()) as {
         content?: Array<{ type?: string; text?: string }>;

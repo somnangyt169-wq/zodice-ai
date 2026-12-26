@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppDatabase, DEFAULT_PREFERENCES } from '../server/db/database.js';
 import {
   DEFAULT_XAUUSD_SPEC,
@@ -324,23 +324,30 @@ describe('ZODICE AI — Six-Timeframe Upgrade Verification Suite (4H/1H/30M/15M/
     expect(hydrated.sixTfConfirmation?.M5).toBe('BUY');
     expect(hydrated.supportingTimeframes).toEqual(['H4', 'H1', 'M30', 'M15', 'M5']);
 
-    // Orchestrator 5-TF candle pipeline for XAUUSD
-    const orch = new PlatformOrchestrator(db);
-    orch.xauFeed.ingest({
-      tick: { symbol: 'XAUUSD', bid: 2650, ask: 2650.25, spread: 0.25, spreadPoints: 25, last: 2650.1, time: now, source: 'TRADINGVIEW' },
-      candles: {
-        D1: makeCandles(40, 2520, 3.0, 86400, 8),
-        H4: makeCandles(50, 2560, 1.8, 14400, 5),
-        H1: makeCandles(60, 2600, 0.8, 3600, 3),
-        M15: makeCandles(60, 2630, 0.4, 900, 2),
-        M5: makeCandles(60, 2642, 0.2, 300, 1.2),
-      },
-    }, now);
-    const xauOv = orch.runFullAnalysisCycle();
-    expect(xauOv.zodiceSummary?.syncMatrix?.length).toBe(5);
-    expect(xauOv.zodiceSummary?.timeframeModules?.H1.role).toBe('PRIMARY DIRECTION');
-    expect(xauOv.zodiceSummary?.timeframeModules?.M5.role).toBe('ENTRY CONFIRMATION');
-    db.close();
+    // Orchestrator 5-TF candle pipeline for XAUUSD (during OPEN market window)
+    vi.useFakeTimers();
+    const openMs = Date.UTC(2026, 11, 23, 14, 0, 0);
+    vi.setSystemTime(openMs);
+    try {
+      const orch = new PlatformOrchestrator(db);
+      orch.xauFeed.ingest({
+        tick: { symbol: 'XAUUSD', bid: 2650, ask: 2650.25, spread: 0.25, spreadPoints: 25, last: 2650.1, time: openMs, source: 'TRADINGVIEW' },
+        candles: {
+          D1: makeCandles(40, 2520, 3.0, 86400, 8),
+          H4: makeCandles(50, 2560, 1.8, 14400, 5),
+          H1: makeCandles(60, 2600, 0.8, 3600, 3),
+          M15: makeCandles(60, 2630, 0.4, 900, 2),
+          M5: makeCandles(60, 2642, 0.2, 300, 1.2),
+        },
+      }, openMs);
+      const xauOv = orch.runFullAnalysisCycle();
+      expect(xauOv.zodiceSummary?.syncMatrix?.length).toBe(5);
+      expect(xauOv.zodiceSummary?.timeframeModules?.H1.role).toBe('PRIMARY DIRECTION');
+      expect(xauOv.zodiceSummary?.timeframeModules?.M5.role).toBe('ENTRY CONFIRMATION');
+    } finally {
+      vi.useRealTimers();
+      db.close();
+    }
   });
 
   it('5. Timeframe Performance History computes stats across 4H/1H/30M/15M/5M/1M without inflating unique trade count', () => {

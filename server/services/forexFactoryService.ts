@@ -7,6 +7,11 @@ import type {
 } from '../../shared/types.js';
 import type { AppDatabase } from '../db/database.js';
 import type { ApiProviderRegistry } from './apiRegistry.js';
+import {
+  fetchWithRetry,
+  isRetryableHttpStatus,
+  parseRetryAfterMs,
+} from '../../shared/resilience.js';
 
 const TRACKED_USD_KEYWORDS = [
   'cpi',
@@ -347,35 +352,39 @@ export class ForexFactoryService extends EventEmitter {
     const startMs = now;
 
     const fetchFf = async () => {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
-      try {
-        const res = await fetch(publicJsonUrl, {
-          signal: controller.signal,
+      const res = await fetchWithRetry(
+        publicJsonUrl,
+        {
           headers: {
             'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)',
             Accept: 'application/json',
           },
-        });
-        if (res.status === 429) {
-          this.rateLimitedUntil = now + 15 * 60 * 1000;
-          throw new Error('HTTP 429 from Forex Factory public feed');
+        },
+        {
+          timeoutMs: 4500,
+          retries: 2,
+          baseDelayMs: 300,
+          maxDelayMs: 2500,
+          shouldRetryResponse: (r) => r.status !== 429 && isRetryableHttpStatus(r.status),
         }
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status} from Forex Factory public feed`);
-        }
-        return (await res.json()) as Array<{
-          title?: string;
-          country?: string;
-          date?: string;
-          impact?: string;
-          forecast?: string;
-          previous?: string;
-          actual?: string;
-        }>;
-      } finally {
-        clearTimeout(timer);
+      );
+      if (res.status === 429) {
+        const retryAfterMs = parseRetryAfterMs(res.headers.get('retry-after'), 60 * 60 * 1000);
+        this.rateLimitedUntil = now + Math.max(15 * 60 * 1000, retryAfterMs ?? 0);
+        throw new Error('HTTP 429 from Forex Factory public feed');
       }
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} from Forex Factory public feed`);
+      }
+      return (await res.json()) as Array<{
+        title?: string;
+        country?: string;
+        date?: string;
+        impact?: string;
+        forecast?: string;
+        previous?: string;
+        actual?: string;
+      }>;
     };
 
     const ffAllowed = now >= this.rateLimitedUntil;
@@ -481,21 +490,26 @@ export class ForexFactoryService extends EventEmitter {
       const fromIso = new Date(now - 3 * 86400000).toISOString();
       const toIso = new Date(now + 5 * 86400000).toISOString();
       const url = `https://economic-calendar.tradingview.com/events?from=${encodeURIComponent(fromIso)}&to=${encodeURIComponent(toIso)}&countries=US`;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 4500);
-      try {
-        const res = await fetch(url, {
-          signal: controller.signal,
+      const res = await fetchWithRetry(
+        url,
+        {
           headers: {
             Origin: 'https://www.tradingview.com',
             Referer: 'https://www.tradingview.com/',
             'User-Agent': 'Mozilla/5.0',
           },
-        });
-        if (!res.ok) {
-          throw new Error(`HTTP ${res.status} from TradingView Economic Calendar`);
+        },
+        {
+          timeoutMs: 4500,
+          retries: 2,
+          baseDelayMs: 300,
+          maxDelayMs: 2500,
         }
-        const data = (await res.json()) as {
+      );
+      if (!res.ok) {
+        throw new Error(`HTTP ${res.status} from TradingView Economic Calendar`);
+      }
+      const data = (await res.json()) as {
           result?: Array<{
             id?: string;
             title?: string;
@@ -553,9 +567,6 @@ export class ForexFactoryService extends EventEmitter {
           });
         }
         return out;
-      } finally {
-        clearTimeout(timer);
-      }
     };
 
     if (this.apiRegistry) {

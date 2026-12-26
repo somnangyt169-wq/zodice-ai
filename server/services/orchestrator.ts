@@ -46,7 +46,7 @@ import { MacroService } from './macroService.js';
 import { MarketDataVerificationService, type ReferencePriceQuote } from './marketVerificationService.js';
 import { MultiSourceNewsService, evaluateNewsBlackout } from './multiSourceNewsService.js';
 import { buildNewsSignals } from './newsSignalService.js';
-import { SessionService } from './sessionService.js';
+import { SessionService, getXauusdMarketState } from './sessionService.js';
 import { TradeJournalService } from './tradeJournalService.js';
 import { InstitutionalAiWebhookEngine } from './institutionalAiWebhook.js';
 import { CloudflareSignalWebhookService } from './cloudflareSignalWebhook.js';
@@ -120,6 +120,14 @@ export class PlatformOrchestrator extends EventEmitter {
       defaultSpread: 0.25,
     });
     this.apiRegistry = new ApiProviderRegistry();
+    this.apiRegistry.hydrateFmpQuota(db.getFmpQuotaState());
+    this.apiRegistry.setFmpQuotaListener((state) => {
+      try {
+        this.db.saveFmpQuotaState(state);
+      } catch {
+        // Ignore persistence errors during shutdown
+      }
+    });
     this.forexFactory = new ForexFactoryService(db, this.apiRegistry);
     this.macroService = new MacroService(db, this.apiRegistry);
     this.sessionService = new SessionService();
@@ -460,13 +468,18 @@ export class PlatformOrchestrator extends EventEmitter {
             );
           });
 
+      const marketClosed = getXauusdMarketState().status === 'CLOSED';
       const [xauRef] = await Promise.all([
-        this.marketVerification.fetchReferenceQuote('XAUUSD'),
+        marketClosed
+          ? Promise.resolve(this.lastXauRef)
+          : this.marketVerification.fetchReferenceQuote('XAUUSD'),
         this.macroService.refreshLiveMacroQuotes(),
         ffTask,
         this.multiSourceNews.refresh(this.forexFactory.getEvents(50)),
       ]);
-      this.lastXauRef = xauRef;
+      if (!marketClosed) {
+        this.lastXauRef = xauRef;
+      }
 
       const xauStatus = this.xauFeed.getStatus();
       if (xauStatus.feedStatus === 'LIVE') {
@@ -475,9 +488,11 @@ export class PlatformOrchestrator extends EventEmitter {
         this.apiRegistry.markFailure('tv_market', xauStatus.errorMessage || xauStatus.state, 'DEGRADED');
       }
 
-      const aiStatus = this.apiRegistry.getAllStatuses().find((p) => p.id === 'ai_reasoning');
-      if (aiStatus && aiStatus.configured && aiStatus.status === 'DISCONNECTED' && aiStatus.requestCount === 0 && !aiStatus.lastError) {
-        await this.apiRegistry.testProvider('ai_reasoning');
+      if (!marketClosed) {
+        const aiStatus = this.apiRegistry.getAllStatuses().find((p) => p.id === 'ai_reasoning');
+        if (aiStatus && aiStatus.configured && aiStatus.status === 'DISCONNECTED' && aiStatus.requestCount === 0 && !aiStatus.lastError) {
+          await this.apiRegistry.testProvider('ai_reasoning');
+        }
       }
     } catch {
       // Failures are recorded inside provider statuses without crashing analysis
@@ -505,6 +520,9 @@ export class PlatformOrchestrator extends EventEmitter {
   private wireEvents(): void {
     this.xauFeed.on('tick', (tick) => {
       this.emit('tick', tick);
+      if (getXauusdMarketState(new Date(tick.time)).status === 'CLOSED') {
+        return;
+      }
       const updated = this.zodiceEngine.updateActiveSignals(tick);
       for (const sig of updated) {
         if (
@@ -597,9 +615,13 @@ export class PlatformOrchestrator extends EventEmitter {
     });
 
     this.xauFeed.on('candles', ({ timeframe }) => {
-      this.computeTimeframe(timeframe);
       // Emit updated candles so WebSocket clients can refresh the SMC chart in real-time
       this.emit('candles', { timeframe, candles: this.xauFeed.getCandles(timeframe) });
+      // Skip technical analysis and signal generation when market state is CLOSED
+      if (getXauusdMarketState().status === 'CLOSED') {
+        return;
+      }
+      this.computeTimeframe(timeframe);
       // Trigger immediate analysis after candle updates for zero-delay signal alerts
       if (!this.isStopped && !this.awaitingFreshFeed && !this.candleAnalysisDebounce) {
         this.candleAnalysisDebounce = setTimeout(() => {
@@ -636,6 +658,9 @@ export class PlatformOrchestrator extends EventEmitter {
   }
 
   public computeTimeframe(tf: Timeframe, force = false): void {
+    if (getXauusdMarketState().status === 'CLOSED') {
+      return;
+    }
     const prefs = this.db.getPreferences();
     const candles = this.xauFeed.getCandles(tf);
     if (candles.length === 0) return;
@@ -662,6 +687,35 @@ export class PlatformOrchestrator extends EventEmitter {
       this.emit('overview', overview);
       return overview;
     }
+    const nowMs = Date.now();
+    const events = this.forexFactory.getEvents();
+    this.macro = this.macroService.evaluateMacro(events);
+
+    // Maintain News Radar pre-news warning alerts even when the market is CLOSED
+    const newsSignals = this.getNewsSignals(nowMs);
+    for (const ns of newsSignals) {
+      if (ns.impact === 'HIGH' && (ns.warningLevel === 'CRITICAL' || ns.warningLevel === 'WARNING')) {
+        void this.alertService.trigger(
+          'HIGH_IMPACT_NEWS',
+          ns.warningLevel === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
+          ns.warningLevel === 'CRITICAL'
+            ? `Pre-News Lean (${ns.leanDirection}): ${ns.title}`
+            : `Upcoming High-Impact News: ${ns.title}`,
+          ns.warningMessage,
+          { eventId: ns.eventId, leanDirection: ns.leanDirection, stage: ns.stage },
+          ns.warningLevel === 'CRITICAL' ? 10 * 60_000 : 45 * 60_000
+        );
+      }
+    }
+
+    // If the market state is CLOSED, skip ALL technical analysis and signal generation
+    const marketState = getXauusdMarketState(new Date(nowMs));
+    if (marketState.status === 'CLOSED') {
+      const overview = this.getOverview();
+      this.emit('overview', overview);
+      return overview;
+    }
+
     // Capture an atomic synchronized 6-TF + Tick snapshot so all 6 engines evaluate the same market state
     const tvStatus = this.xauFeed.getStatus();
     const tick = this.xauFeed.getTick();
@@ -672,8 +726,6 @@ export class PlatformOrchestrator extends EventEmitter {
     const syncedAnalyses = { ...this.analysis };
     const syncedIndicators = { ...this.indicators };
 
-    const events = this.forexFactory.getEvents();
-    this.macro = this.macroService.evaluateMacro(events);
     const newsRisk = this.forexFactory.getNewsRisk();
     const engineNewsRisk = newsRisk === 'UNKNOWN' ? 'LOW' : newsRisk;
     const prefs = this.db.getPreferences();
@@ -708,7 +760,6 @@ export class PlatformOrchestrator extends EventEmitter {
       ? `${nextEvent.impact} USD: ${nextEvent.title} (${nextEvent.timeUtc} UTC)`
       : 'No immediate USD high-impact events';
 
-    const nowMs = Date.now();
     // Auto-expire any unreached pending signals older than 1 hour even without incoming ticks
     const expiredSignals = this.zodiceEngine.expireUnreachedSignals(nowMs);
     for (const sig of expiredSignals) {
@@ -732,23 +783,6 @@ export class PlatformOrchestrator extends EventEmitter {
         600_000,
         `signal:${sig.id}:${sig.status}`
       );
-    }
-
-    // Trigger deduplicated pre-news warning alerts when major USD events enter the 60m/10m window
-    const newsSignals = this.getNewsSignals(nowMs);
-    for (const ns of newsSignals) {
-      if (ns.impact === 'HIGH' && (ns.warningLevel === 'CRITICAL' || ns.warningLevel === 'WARNING')) {
-        void this.alertService.trigger(
-          'HIGH_IMPACT_NEWS',
-          ns.warningLevel === 'CRITICAL' ? 'CRITICAL' : 'WARNING',
-          ns.warningLevel === 'CRITICAL'
-            ? `Pre-News Lean (${ns.leanDirection}): ${ns.title}`
-            : `Upcoming High-Impact News: ${ns.title}`,
-          ns.warningMessage,
-          { eventId: ns.eventId, leanDirection: ns.leanDirection, stage: ns.stage },
-          ns.warningLevel === 'CRITICAL' ? 10 * 60_000 : 45 * 60_000
-        );
-      }
     }
 
     const activeSignals = this.db.getActiveSignals('XAUUSD');
@@ -962,8 +996,9 @@ export class PlatformOrchestrator extends EventEmitter {
     const allSignals = this.db.getSignals(500, 'XAUUSD', true);
     const liveTick = this.xauFeed.getTick();
     const liveBid = liveTick?.bid;
+    const liveMarketState = getXauusdMarketState();
     const syncedAnalysis: Record<Timeframe, TimeframeAnalysis | null> = { ...this.analysis };
-    if (typeof liveBid === 'number' && liveBid > 0) {
+    if (liveMarketState.status === 'OPEN' && typeof liveBid === 'number' && liveBid > 0) {
       for (const tf of ['D1', 'H4', 'H1', 'M30', 'M15', 'M5', 'M1'] as Timeframe[]) {
         const a = syncedAnalysis[tf];
         if (!a?.premiumDiscount) continue;
@@ -989,7 +1024,10 @@ export class PlatformOrchestrator extends EventEmitter {
       activeMarket: 'XAUUSD',
       tvStatus: this.xauFeed.getStatus(),
       tick: liveTick,
-      symbolSpec: this.xauFeed.getSymbolSpec(),
+      symbolSpec: {
+        ...this.xauFeed.getSymbolSpec(),
+        marketStatus: liveMarketState.status,
+      },
       indicators: { ...this.indicators },
       analysis: syncedAnalysis,
       latestSignal: this.latestSignal,

@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { AppDatabase, DEFAULT_PREFERENCES } from '../server/db/database.js';
 import {
   DEFAULT_XAUUSD_SPEC,
@@ -211,13 +211,17 @@ describe('ZODICE AI — Complete Overhaul 13-Case Release Verification (Section 
   });
 
   it('Cases 6-13: Setup scanner, Directional Health, News/Missing Data protection, Isolation, Consecutive Loss & Analyze Now', () => {
+    vi.useFakeTimers();
+    const openMs = Date.UTC(2026, 11, 23, 14, 0, 0);
+    vi.setSystemTime(openMs);
     const db = new AppDatabase(':memory:');
-    const orch = new PlatformOrchestrator(db);
-    const now = Date.now();
+    try {
+      const orch = new PlatformOrchestrator(db);
+      const now = Date.now();
 
-    // Case 8: Missing market data -> no fabricated BUY/SELL signal
-    const missingData = orch.runFullAnalysisCycle(true);
-    expect(missingData.latestSignal?.decision).toBe('WAIT');
+      // Case 8: Missing market data -> no fabricated BUY/SELL signal
+      const missingData = orch.runFullAnalysisCycle(true);
+      expect(missingData.latestSignal?.decision).toBe('WAIT');
 
     // Case 12: Consecutive loss protection & Directional Health Guard
     const lossSig: SignalRecord = {
@@ -307,6 +311,9 @@ describe('ZODICE AI — Complete Overhaul 13-Case Release Verification (Section 
       now,
     });
     expect(riskLock.approved).toBe(false);
-    db.close();
+    } finally {
+      db.close();
+      vi.useRealTimers();
+    }
   });
 });

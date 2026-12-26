@@ -1833,6 +1833,13 @@ export interface ApiDailyUsage {
   remaining: number;
   blocked: boolean;
   resetsAt: string;
+  minIntervalMs?: number;
+  lastRequestAt?: number | null;
+  nextAllowedAt?: number | null;
+  waitMs?: number;
+  throttled?: boolean;
+  pauseReason?: 'DAILY_LIMIT_REACHED' | 'RATE_PACED' | null;
+  dailyTargetAtNow?: number;
 }
 
 export interface ApiProviderStatus {

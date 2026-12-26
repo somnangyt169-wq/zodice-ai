@@ -248,6 +248,15 @@ export const ApiManagementWorkspace: React.FC = () => {
                           }}
                         />
                       </div>
+                      {(p.dailyUsage.blocked || p.dailyUsage.throttled || p.dailyUsage.minIntervalMs) && (
+                        <div className="text-[9px] text-slate-400">
+                          {p.dailyUsage.blocked
+                            ? `Paused until 00:00 UTC reset`
+                            : p.dailyUsage.throttled
+                              ? `Next slot in ${Math.max(1, Math.ceil((p.dailyUsage.waitMs ?? 0) / 1000))}s`
+                              : `Paced: 1 req / ${Math.ceil((p.dailyUsage.minIntervalMs ?? 346988) / 1000)}s`}
+                        </div>
+                      )}
                     </div>
                   )}
                 </td>

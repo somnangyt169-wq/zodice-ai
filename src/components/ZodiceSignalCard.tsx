@@ -62,7 +62,8 @@ export const ZodiceSignalCard: React.FC<Props> = ({
     setAutoCountdown(autoIntervalSec);
   }, [autoIntervalSec]);
 
-  const { tick, tvStatus, latestSignal, analysis, indicators, zodiceSummary, signalPerformance } = overview;
+  const { tick, tvStatus, latestSignal, analysis, indicators, zodiceSummary, signalPerformance, sessions } = overview;
+  const isMarketClosed = sessions?.marketStatusLabel === 'CLOSED';
   const activeAna = analysis[selectedTf];
   const activeInd = indicators[selectedTf];
 
@@ -86,7 +87,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
   // 1s live clock (only when a signal is actively dispatched) + Auto-Analyze 10-15s countdown
   // Uses ref so live ticks never reset/delay the timer and onAnalyzeNow is never invoked inside a React updater
   useEffect(() => {
-    const needsAutoTimer = autoAnalyze && Boolean(onAnalyzeNowRef.current);
+    const needsAutoTimer = autoAnalyze && !isMarketClosed && Boolean(onAnalyzeNowRef.current);
     if (!hasActiveDispatchedSignal && !needsAutoTimer) {
       return;
     }
@@ -95,7 +96,7 @@ export const ZodiceSignalCard: React.FC<Props> = ({
       if (hasActiveDispatchedSignal) {
         setNowMs(Date.now());
       }
-      if (autoAnalyze && onAnalyzeNowRef.current) {
+      if (autoAnalyze && !isMarketClosed && onAnalyzeNowRef.current) {
         countdownRef.current -= 1;
         if (countdownRef.current <= 0) {
           countdownRef.current = intervalRef.current;
@@ -107,9 +108,10 @@ export const ZodiceSignalCard: React.FC<Props> = ({
       }
     }, 1000);
     return () => clearInterval(id);
-  }, [autoAnalyze, hasActiveDispatchedSignal]);
+  }, [autoAnalyze, hasActiveDispatchedSignal, isMarketClosed]);
 
   const handleManualAnalyze = () => {
+    if (isMarketClosed) return;
     countdownRef.current = intervalRef.current;
     setAutoCountdown(intervalRef.current);
     onAnalyzeNow?.();
@@ -264,15 +266,27 @@ export const ZodiceSignalCard: React.FC<Props> = ({
         <div className="space-y-2">
           <button
             onClick={handleManualAnalyze}
-            disabled={analyzing}
-            className="w-full min-h-[48px] zodice-btn-gold py-3 px-4 text-xs tracking-wide"
+            disabled={analyzing || isMarketClosed}
+            className="w-full min-h-[48px] zodice-btn-gold py-3 px-4 text-xs tracking-wide disabled:opacity-60 disabled:cursor-not-allowed"
           >
-            <Zap className={`h-4 w-4 shrink-0 ${analyzing ? 'animate-pulse' : ''}`} />
-            <span className="truncate">{analyzing ? dict.common.analyzing : dict.common.analyzeNow} (4H · 1H · 30M · 15M · 5M)</span>
+            <Zap className={`h-4 w-4 shrink-0 ${analyzing && !isMarketClosed ? 'animate-pulse' : ''}`} />
+            <span className="truncate">
+              {isMarketClosed
+                ? `Market CLOSED — Analysis & Signals Paused (${sessions?.marketReason || 'Closed'})`
+                : `${analyzing ? dict.common.analyzing : dict.common.analyzeNow} (4H · 1H · 30M · 15M · 5M)`}
+            </span>
           </button>
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.09] bg-[#0b1022]/75 px-3.5 py-2 text-[11px]">
             <span className="text-slate-400">
-              <strong className="text-cyan-300">5-TF SMC Engine</strong> · Top-down 4H → 1H → 30M → 15M → 5M · WAIT logs filtered
+              {isMarketClosed ? (
+                <>
+                  <strong className="text-amber-300">Market CLOSED</strong> · Technical analysis &amp; signal generation paused · <strong className="text-cyan-300">News Radar active</strong>
+                </>
+              ) : (
+                <>
+                  <strong className="text-cyan-300">5-TF SMC Engine</strong> · Top-down 4H → 1H → 30M → 15M → 5M · WAIT logs filtered
+                </>
+              )}
             </span>
             <div className="flex flex-wrap items-center gap-2">
               <div className="zodice-scroll-strip items-center gap-0.5 rounded-lg bg-slate-950/60 p-0.5 border border-white/[0.08]">
@@ -293,13 +307,16 @@ export const ZodiceSignalCard: React.FC<Props> = ({
               </div>
               <button
                 onClick={() => setAutoAnalyze((v) => !v)}
-                className={`zodice-btn min-h-[48px] lg:min-h-[30px] whitespace-nowrap shrink-0 rounded-lg px-3 py-1 text-[11px] border ${
-                  autoAnalyze
-                    ? 'border-emerald-400/40 bg-emerald-500/15 text-bull-bright'
-                    : 'border-white/[0.1] bg-white/[0.04] text-slate-400 hover:text-white'
+                disabled={isMarketClosed}
+                className={`zodice-btn min-h-[48px] lg:min-h-[30px] whitespace-nowrap shrink-0 rounded-lg px-3 py-1 text-[11px] border disabled:opacity-60 disabled:cursor-not-allowed ${
+                  isMarketClosed
+                    ? 'border-amber-400/35 bg-amber-500/10 text-amber-200'
+                    : autoAnalyze
+                      ? 'border-emerald-400/40 bg-emerald-500/15 text-bull-bright'
+                      : 'border-white/[0.1] bg-white/[0.04] text-slate-400 hover:text-white'
                 }`}
               >
-                Auto: {autoAnalyze ? `${autoCountdown}s` : 'Off'}
+                Auto: {isMarketClosed ? 'Paused' : autoAnalyze ? `${autoCountdown}s` : 'Off'}
               </button>
             </div>
           </div>

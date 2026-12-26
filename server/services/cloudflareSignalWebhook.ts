@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { SignalRecord } from '../../shared/types.js';
 import { SIGNAL_DEDUP_WINDOW_MS, SignalDeduplicator } from '../../shared/signalDeduplication.js';
+import { fetchWithRetry } from '../../shared/resilience.js';
 
 export const DEFAULT_CLOUDFLARE_SIGNAL_WEBHOOK_URL =
   'https://zodice.zodice.workers.dev/api/signals/webhook';
@@ -161,34 +162,32 @@ export class CloudflareSignalWebhookService {
     }
 
     let lastErr: string | null = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 6000);
-      try {
-        const res = await fetch(targetUrl, {
+    try {
+      const res = await fetchWithRetry(
+        targetUrl,
+        {
           method: 'POST',
           headers,
           body,
-          signal: controller.signal,
-        });
-        clearTimeout(timer);
-        this.lastHttpStatus = res.status;
-        if (res.ok) {
-          this.pushCount += 1;
-          this.lastPushAt = Date.now();
-          this.lastSignalId = signal.id;
-          this.lastError = null;
-          return { ok: true, status: res.status };
+        },
+        {
+          timeoutMs: 6000,
+          retries: 2,
+          baseDelayMs: 250,
+          maxDelayMs: 4000,
         }
-        lastErr = `HTTP ${res.status}`;
-        if (res.status < 500 && attempt === 0) break;
-      } catch (err) {
-        clearTimeout(timer);
-        lastErr = err instanceof Error ? err.message : 'Webhook push failed';
+      );
+      this.lastHttpStatus = res.status;
+      if (res.ok) {
+        this.pushCount += 1;
+        this.lastPushAt = Date.now();
+        this.lastSignalId = signal.id;
+        this.lastError = null;
+        return { ok: true, status: res.status };
       }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 250));
-      }
+      lastErr = `HTTP ${res.status}`;
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : 'Webhook push failed';
     }
 
     // Allow retry on a future confirmation if push failed completely

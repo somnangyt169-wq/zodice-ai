@@ -1,5 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { DurableObjectState } from '@cloudflare/workers-types';
+import { fetchWithRetry as sharedFetchWithRetry, isRetryableHttpStatus } from '../shared/resilience.js';
 import type {
   AlertRecord,
   Candle,
@@ -57,7 +58,7 @@ import { formatInstitutionalJson } from '../server/engines/institutionalJsonForm
 import { GoldIntelligenceEngine } from '../server/engines/gold/goldIntelligenceEngine.js';
 import { routeStrategies } from '../server/engines/strategyRouter.js';
 import { buildMarketScannerPayload } from '../server/intelligence/marketScanner.js';
-import { SessionService } from '../server/services/sessionService.js';
+import { SessionService, getXauusdMarketState } from '../server/services/sessionService.js';
 import { ApiProviderRegistry } from '../server/services/apiRegistry.js';
 import type { FmpQuotaState } from '../server/services/fmpQuotaGuard.js';
 import { ForexFactoryService, type ForexFactoryStatus } from '../server/services/forexFactoryService.js';
@@ -110,15 +111,6 @@ const DEFAULT_XAUUSD_SPEC: SymbolSpec = {
   marketStatus: 'UNKNOWN',
   tradingSessions: ['ASIAN', 'LONDON', 'NEW YORK'],
 };
-
-function getXauusdMarketState(now = new Date()): { status: 'OPEN' | 'CLOSED'; note: string } {
-  const day = now.getUTCDay();
-  const mins = now.getUTCHours() * 60 + now.getUTCMinutes();
-  if (day === 6) return { status: 'CLOSED', note: 'Weekend market close' };
-  if (day === 5 && mins >= 22 * 60) return { status: 'CLOSED', note: 'Friday NY close' };
-  if (day === 0 && mins < 22 * 60) return { status: 'CLOSED', note: 'Weekend market close' };
-  return { status: 'OPEN', note: 'Market open' };
-}
 
 /**
  * Synchronous in-memory AppDatabase adapter so pure ZODICE engines run inside
@@ -516,32 +508,15 @@ export class ZodiceEngine extends DurableObject<Env> {
   private async fetchWithRetry(
     url: string,
     init: RequestInit = {},
-    opts: { timeoutMs?: number; retries?: number } = {}
+    opts: { timeoutMs?: number; retries?: number; baseDelayMs?: number; maxDelayMs?: number; shouldRetryResponse?: (res: Response, attempt: number) => boolean } = {}
   ): Promise<Response> {
-    const timeoutMs = opts.timeoutMs ?? 6000;
-    const retries = opts.retries ?? 1;
-    let lastErr: unknown = null;
-
-    for (let attempt = 0; attempt <= retries; attempt++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const res = await fetch(url, { ...init, signal: controller.signal });
-        clearTimeout(timer);
-        // Never retry client errors (400/401/403/404) — only transient 429 or 5xx
-        if (res.ok || (res.status < 500 && res.status !== 429) || attempt === retries) {
-          return res;
-        }
-        lastErr = new Error(`HTTP ${res.status}`);
-      } catch (err) {
-        clearTimeout(timer);
-        lastErr = err;
-        if (attempt === retries) throw err;
-      }
-      const backoffMs = 200 * Math.pow(2, attempt) + Math.floor(Math.random() * 100);
-      await new Promise((r) => setTimeout(r, backoffMs));
-    }
-    throw lastErr instanceof Error ? lastErr : new Error('Fetch failed');
+    return sharedFetchWithRetry(url, init, {
+      timeoutMs: opts.timeoutMs ?? 6000,
+      retries: opts.retries ?? 2,
+      baseDelayMs: opts.baseDelayMs ?? 250,
+      maxDelayMs: opts.maxDelayMs ?? 4000,
+      shouldRetryResponse: opts.shouldRetryResponse,
+    });
   }
 
   private getWebSocketHealth() {
@@ -728,12 +703,22 @@ export class ZodiceEngine extends DurableObject<Env> {
     const received = new Set<Timeframe>();
     const sessionToTf: Record<string, Timeframe> = {};
 
-    const res = await fetch('https://data.tradingview.com/socket.io/websocket', {
-      headers: {
-        Upgrade: 'websocket',
-        Origin: 'https://www.tradingview.com',
+    const res = await this.fetchWithRetry(
+      'https://data.tradingview.com/socket.io/websocket',
+      {
+        headers: {
+          Upgrade: 'websocket',
+          Origin: 'https://www.tradingview.com',
+        },
       },
-    });
+      {
+        timeoutMs: 6000,
+        retries: 1,
+        baseDelayMs: 250,
+        maxDelayMs: 2000,
+        shouldRetryResponse: (r) => r.status !== 101 && isRetryableHttpStatus(r.status),
+      }
+    );
     const ws = res.webSocket;
     if (!ws) {
       throw new Error('TradingView WebSocket upgrade unavailable in Worker runtime');
@@ -1490,6 +1475,25 @@ export class ZodiceEngine extends DurableObject<Env> {
   }
 
   public runAnalysisCycle(forceSignalSave = false): SystemOverviewPayloadLike {
+    const nowMs = Date.now();
+    const marketState = getXauusdMarketState(new Date(nowMs));
+    const sessions: MarketSessionsState = this.sessionService.computeSessions(
+      this.candles.H1,
+      new Date(nowMs)
+    );
+    const upcomingUsd = this.events.filter(
+      (e) => e.currency === 'USD' && e.timestamp >= nowMs - 30 * 60_000 && e.timestamp <= nowMs + 4 * 3600_000
+    );
+    const newsRiskFull = this.getNewsRisk(nowMs);
+
+    // If the market state is CLOSED, skip ALL technical analysis and signal generation
+    // while keeping the News Radar data and overview active.
+    if (marketState.status === 'CLOSED') {
+      const overview = this.buildOverview(sessions, newsRiskFull, upcomingUsd);
+      this.broadcast('overview', overview);
+      return overview;
+    }
+
     for (const tf of ACTIVE_FIVE_TFS) {
       const list = this.candles[tf];
       if (list.length >= 25) {
@@ -1499,11 +1503,6 @@ export class ZodiceEngine extends DurableObject<Env> {
       }
     }
 
-    const sessions: MarketSessionsState = this.sessionService.computeSessions(this.candles.H1);
-    const nowMs = Date.now();
-    const upcomingUsd = this.events.filter(
-      (e) => e.currency === 'USD' && e.timestamp >= nowMs - 30 * 60_000 && e.timestamp <= nowMs + 4 * 3600_000
-    );
     const nextEvent =
       upcomingUsd.find((e) => e.impact === 'HIGH') ??
       upcomingUsd.find((e) => e.impact === 'MEDIUM') ??
@@ -1511,7 +1510,6 @@ export class ZodiceEngine extends DurableObject<Env> {
     const newsConditions = nextEvent
       ? `${nextEvent.impact} USD: ${nextEvent.title} (${nextEvent.timeUtc} UTC)`
       : 'No immediate USD high-impact events';
-    const newsRiskFull = this.getNewsRisk(nowMs);
     const newsRisk: 'LOW' | 'MEDIUM' | 'HIGH' | 'EXTREME' =
       newsRiskFull === 'UNKNOWN' ? 'LOW' : newsRiskFull;
     const bypassGating = this.isValidationGatingBypassed();
@@ -1924,20 +1922,26 @@ export class ZodiceEngine extends DurableObject<Env> {
       this.wsMetrics.lastAlarmAt = Date.now();
       await this.ensureInitialized();
       if (!this.awaitingFreshFeed) {
-        await this.pollMarketData();
         const now = Date.now();
+        const marketClosed = getXauusdMarketState(new Date(now)).status === 'CLOSED';
+        if (!marketClosed) {
+          await this.pollMarketData();
+        }
         if (now - this.lastAnalysisAt >= 12_000) {
           this.lastAnalysisAt = now;
-          await this.hydrateHistoricalCandles(false);
+          if (!marketClosed) {
+            await this.hydrateHistoricalCandles(false);
+          }
           await this.refreshNews(false);
           await this.refreshMacroAndProviders(false);
           this.runAnalysisCycle(false);
         }
       }
       this.wsMetrics.lastAlarmError = null;
-      // 1s live price refresh while clients are connected; 12s idle background poll
+      // 1s live price refresh while clients are connected and market is open; 12s idle or closed-market poll for News Radar
       const hasClients = this.ctx.getWebSockets().length > 0;
-      nextDelayMs = hasClients ? 1_000 : 12_000;
+      const isClosedNow = getXauusdMarketState().status === 'CLOSED';
+      nextDelayMs = hasClients && !isClosedNow ? 1_000 : 12_000;
     } catch (err) {
       this.wsMetrics.lastAlarmError = err instanceof Error ? err.message : String(err);
       console.error('ZodiceEngine alarm error (rescheduling):', this.wsMetrics.lastAlarmError);
@@ -2417,14 +2421,23 @@ export class ZodiceEngine extends DurableObject<Env> {
     }
     if (url.pathname === '/internal/analyze' && request.method === 'POST') {
       const started = Date.now();
-      await this.pollMarketData();
-      await this.hydrateHistoricalCandles(false);
+      const marketState = getXauusdMarketState(new Date(started));
+      const marketClosed = marketState.status === 'CLOSED';
+      if (!marketClosed) {
+        await this.pollMarketData();
+        await this.hydrateHistoricalCandles(false);
+      }
       await this.refreshNews(false);
       const overview = this.runAnalysisCycle(true);
       return Response.json({
         symbol: 'XAUUSD',
         analyzedAt: Date.now(),
         analysisDurationMs: Date.now() - started,
+        skipped: marketClosed,
+        marketClosed,
+        skippedReason: marketClosed
+          ? `Market is CLOSED (${marketState.reason}) — technical analysis and signal generation skipped; News Radar remains active.`
+          : undefined,
         signal: overview.latestSignal,
         zodiceSummary: overview.zodiceSummary,
         signalPerformance: overview.signalPerformance,
@@ -3250,7 +3263,11 @@ export class ZodiceEngine extends DurableObject<Env> {
           const mac = await crypto.subtle.sign('HMAC', key, enc.encode(body));
           headers['x-zodice-signature'] = 'sha256=' + Array.from(new Uint8Array(mac)).map((b) => b.toString(16).padStart(2, '0')).join('');
         }
-        const res = await fetch(webhookUrl, { method: 'POST', headers, body });
+        const res = await this.fetchWithRetry(
+          webhookUrl,
+          { method: 'POST', headers, body },
+          { timeoutMs: 8000, retries: 1, baseDelayMs: 300, maxDelayMs: 2500 }
+        );
         if (res.ok) {
           const data = (await res.json().catch(() => ({}))) as Partial<NonNullable<typeof this.latestAiAnalysis>>;
           const merged = {

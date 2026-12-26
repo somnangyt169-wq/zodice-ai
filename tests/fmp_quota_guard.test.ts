@@ -2,11 +2,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   FMP_DAILY_STOP_LIMIT,
   FMP_FREE_DAILY_QUOTA,
+  FMP_MIN_REQUEST_INTERVAL_MS,
+  FMP_MS_PER_DAY,
   FmpQuotaGuard,
   isFmpQuotaError,
+  isFmpRatePacedError,
 } from '../server/services/fmpQuotaGuard.js';
 import { ApiProviderRegistry } from '../server/services/apiRegistry.js';
 import { MarketDataVerificationService } from '../server/services/marketVerificationService.js';
+import { AppDatabase } from '../server/db/database.js';
+import { PlatformOrchestrator } from '../server/services/orchestrator.js';
 
 describe('Financial Modeling Prep (FMP) Daily Quota Guard', () => {
   afterEach(() => {
@@ -41,7 +46,7 @@ describe('Financial Modeling Prep (FMP) Daily Quota Guard', () => {
       expect(blocked.status.blocked).toBe(true);
       expect(blocked.error.message).toContain('249/250');
     }
-    expect(saved.at(-1)).toEqual({ dateKey: '2026-12-25', count: 249 });
+    expect(saved.at(-1)).toMatchObject({ dateKey: '2026-12-25', count: 249 });
 
     // Resets automatically on the next UTC day
     clock = Date.parse('2026-12-26T00:00:01.000Z');
@@ -155,5 +160,125 @@ describe('Financial Modeling Prep (FMP) Daily Quota Guard', () => {
     expect(second?.price).toBe(3760.25);
     expect(registry.getFmpQuotaStatus().used).toBe(1);
     expect(registry.getAllStatuses().find((p) => p.id === 'fmp_gold')?.cacheHits).toBe(1);
+  });
+
+  it('distributes 249 requests evenly across 24 hours and blocks back-to-back calls when pacing is enforced', () => {
+    let clock = Date.parse('2026-12-26T00:00:00.000Z');
+    const guard = new FmpQuotaGuard({
+      enforcePacing: true,
+      now: () => clock,
+    });
+
+    expect(FMP_MIN_REQUEST_INTERVAL_MS).toBe(Math.ceil(FMP_MS_PER_DAY / 249));
+    expect(FMP_MIN_REQUEST_INTERVAL_MS).toBe(346_988);
+
+    // First request at 00:00:00 UTC is allowed immediately
+    const first = guard.consume();
+    expect(first.allowed).toBe(true);
+    expect(first.status.used).toBe(1);
+    expect(first.status.throttled).toBe(true);
+    expect(first.status.pauseReason).toBe('RATE_PACED');
+    expect(first.status.waitMs).toBe(FMP_MIN_REQUEST_INTERVAL_MS);
+
+    // Back-to-back request 1 second before interval ends must be blocked by pacing
+    clock += FMP_MIN_REQUEST_INTERVAL_MS - 1000;
+    const tooSoon = guard.consume();
+    expect(tooSoon.allowed).toBe(false);
+    if (!tooSoon.allowed) {
+      expect(isFmpRatePacedError(tooSoon.error)).toBe(true);
+      expect(tooSoon.status.pauseReason).toBe('RATE_PACED');
+      expect(tooSoon.status.waitMs).toBe(1000);
+    }
+
+    // Advance remaining 1 second -> request #2 allowed; continue evenly across all 249 slots
+    clock += 1000;
+    for (let i = 2; i <= 249; i++) {
+      const res = guard.consume();
+      expect(res.allowed).toBe(true);
+      expect(res.status.used).toBe(i);
+      if (i < 249) {
+        clock += FMP_MIN_REQUEST_INTERVAL_MS;
+      }
+    }
+
+    // Request #250 on the same UTC day is strictly blocked until 00:00 UTC reset
+    clock += 60_000;
+    const overLimit = guard.consume();
+    expect(overLimit.allowed).toBe(false);
+    if (!overLimit.allowed) {
+      expect(isFmpQuotaError(overLimit.error)).toBe(true);
+      expect(overLimit.status.pauseReason).toBe('DAILY_LIMIT_REACHED');
+      expect(overLimit.status.used).toBe(249);
+    }
+
+    // Roll into next UTC day -> resets count AND lastRequestAt so slot #1 is immediately ready
+    clock = Date.parse('2026-12-27T00:00:00.000Z');
+    const resetStatus = guard.getStatus();
+    expect(resetStatus.used).toBe(0);
+    expect(resetStatus.lastRequestAt).toBeNull();
+    expect(resetStatus.blocked).toBe(false);
+    expect(resetStatus.throttled).toBe(false);
+    expect(guard.consume().allowed).toBe(true);
+  });
+
+  it('paces live FMP requests in ApiProviderRegistry and falls back to TradingView without failing other functions', async () => {
+    let clock = Date.parse('2026-12-26T08:00:00.000Z');
+    const registry = new ApiProviderRegistry({ now: () => clock });
+    registry.configureProvider({ id: 'fmp_gold', apiKey: 'test-fmp-key', enabled: true });
+
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('financialmodelingprep.com')) {
+        return new Response(JSON.stringify([]), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }
+      if (url.includes('scanner.tradingview.com')) {
+        return new Response(
+          JSON.stringify({ data: [{ d: [3770.5, 3770.25, 3770.75] }] }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }
+      throw new Error(`Unexpected URL: ${url}`);
+    });
+
+    const verifier = new MarketDataVerificationService(registry);
+    // XAUUSD consumes slot #1 and returns []; GCUSD is immediately paced instead of bursting
+    const quote = await verifier.fetchReferenceQuote('XAUUSD');
+    const fmpCalls1 = fetchSpy.mock.calls.filter(([input]) =>
+      String(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).includes('financialmodelingprep.com')
+    );
+    expect(fmpCalls1).toHaveLength(1);
+    expect(registry.getFmpQuotaStatus().used).toBe(1);
+    expect(registry.getFmpQuotaStatus().throttled).toBe(true);
+    expect(quote?.provider).toContain('TradingView Reference');
+
+    // testProvider is also paced until the slot interval elapses
+    clock += 60_000;
+    const pacedProbe = await registry.testProvider('fmp_gold');
+    expect(pacedProbe.ok).toBe(false);
+    expect(pacedProbe.status.status).toBe('RATE_LIMITED');
+    expect(pacedProbe.message).toContain('pacing active');
+
+    // After full interval elapses, next request is allowed again
+    clock += FMP_MIN_REQUEST_INTERVAL_MS;
+    expect(registry.fmpQuota.canRequest()).toBe(true);
+  });
+
+  it('persists and rehydrates FMP quota and lastRequestAt in SQLite across orchestrator restarts', () => {
+    const db = new AppDatabase(':memory:');
+    const orch1 = new PlatformOrchestrator(db);
+    orch1.apiRegistry.consumeFmpQuotaOrThrow();
+    const persisted = db.getFmpQuotaState();
+    expect(persisted?.count).toBe(1);
+    expect(typeof persisted?.lastRequestAt).toBe('number');
+
+    const orch2 = new PlatformOrchestrator(db);
+    const status2 = orch2.apiRegistry.getFmpQuotaStatus();
+    expect(status2.used).toBe(1);
+    expect(status2.lastRequestAt).toBe(persisted?.lastRequestAt);
+    expect(status2.throttled).toBe(true);
+    db.close();
   });
 });

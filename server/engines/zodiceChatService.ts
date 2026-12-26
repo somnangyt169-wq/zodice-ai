@@ -11,6 +11,7 @@ import type {
   UserPreferences,
   ZodiceDecisionSummary,
 } from '../../shared/types.js';
+import { fetchWithRetry } from '../../shared/resilience.js';
 
 export interface ZodiceChatContext {
   tvStatus: TradingViewStatus;
@@ -34,25 +35,29 @@ export class ZodiceChatService {
 
     if (prefs.localLlmUrl && prefs.localLlmModel) {
       try {
-        const res = await fetch(`${prefs.localLlmUrl.replace(/\/$/, '')}/v1/chat/completions`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            model: prefs.localLlmModel,
-            messages: [
-              {
-                role: 'system',
-                content:
-                  'You are ZODICE — Smart XAUUSD Trading Intelligence. Only use facts provided in the context. Never invent prices or news.',
-              },
-              {
-                role: 'user',
-                content: `Context:\n${deterministic}\n\nUser Question: ${question}`,
-              },
-            ],
-            temperature: 0.2,
-          }),
-        });
+        const res = await fetchWithRetry(
+          `${prefs.localLlmUrl.replace(/\/$/, '')}/v1/chat/completions`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              model: prefs.localLlmModel,
+              messages: [
+                {
+                  role: 'system',
+                  content:
+                    'You are ZODICE — Smart XAUUSD Trading Intelligence. Only use facts provided in the context. Never invent prices or news.',
+                },
+                {
+                  role: 'user',
+                  content: `Context:\n${deterministic}\n\nUser Question: ${question}`,
+                },
+              ],
+              temperature: 0.2,
+            }),
+          },
+          { timeoutMs: 8000, retries: 1, baseDelayMs: 200, maxDelayMs: 1500 }
+        );
         if (res.ok) {
           const data = (await res.json()) as {
             choices?: { message?: { content?: string } }[];

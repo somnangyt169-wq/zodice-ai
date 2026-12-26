@@ -7,6 +7,7 @@ import type {
   UserPreferences,
 } from '../../shared/types.js';
 import type { ApiProviderRegistry } from './apiRegistry.js';
+import { fetchWithRetry } from '../../shared/resilience.js';
 
 function normalizeHeadline(title: string): string {
   return title
@@ -253,51 +254,53 @@ export class MultiSourceNewsService {
         const perSource: MultiSourceNewsReport['sourceSummaries'] = [];
         await Promise.allSettled(
           rssFeeds.map(async (feed) => {
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), 5000);
-            try {
-              const res = await fetch(feed.url, {
-                signal: controller.signal,
+            const res = await fetchWithRetry(
+              feed.url,
+              {
                 headers: {
                   'User-Agent': 'Mozilla/5.0 (compatible; ZodiceAI/2.0)',
                   Accept: 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
                 },
-              });
-              if (!res.ok) {
-                perSource.push({ source: feed.publisher, ok: false, count: 0, freshness: 'UNAVAILABLE' });
-                return;
+              },
+              {
+                timeoutMs: 5000,
+                retries: 2,
+                baseDelayMs: 250,
+                maxDelayMs: 3000,
               }
-              const xml = await res.text();
-              const parsed = parseRssItems(xml, feed.publisher);
-              perSource.push({
-                source: feed.publisher,
-                ok: parsed.length > 0,
-                count: parsed.length,
-                freshness: parsed.length > 0 ? 'REALTIME' : 'UNAVAILABLE',
+            );
+            if (!res.ok) {
+              perSource.push({ source: feed.publisher, ok: false, count: 0, freshness: 'UNAVAILABLE' });
+              return;
+            }
+            const xml = await res.text();
+            const parsed = parseRssItems(xml, feed.publisher);
+            perSource.push({
+              source: feed.publisher,
+              ok: parsed.length > 0,
+              count: parsed.length,
+              freshness: parsed.length > 0 ? 'REALTIME' : 'UNAVAILABLE',
+            });
+            for (let i = 0; i < parsed.length; i++) {
+              const item = parsed[i];
+              const scored = scoreHeadline(item.title, now, item.publishedAt);
+              fetched.push({
+                id: `rss_${feed.publisher.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.publishedAt}_${i}`,
+                headline: item.title,
+                headlineKm: item.title,
+                publisher: feed.publisher,
+                publishedAt: item.publishedAt,
+                url: item.url,
+                category: scored.category,
+                reliability: 'VERIFIED_MEDIA',
+                impact: scored.impact,
+                sentiment: scored.sentiment,
+                instruments: scored.instruments,
+                consensusCount: 1,
+                pricedInAssessment: 'Headlines provide macro context — confirm price action on H1/M15/M5 before entering.',
+                summaryEn: `${feed.publisher}: ${item.title}`,
+                summaryKm: `${feed.publisher}: ${item.title}`,
               });
-              for (let i = 0; i < parsed.length; i++) {
-                const item = parsed[i];
-                const scored = scoreHeadline(item.title, now, item.publishedAt);
-                fetched.push({
-                  id: `rss_${feed.publisher.toLowerCase().replace(/[^a-z0-9]/g, '_')}_${item.publishedAt}_${i}`,
-                  headline: item.title,
-                  headlineKm: item.title,
-                  publisher: feed.publisher,
-                  publishedAt: item.publishedAt,
-                  url: item.url,
-                  category: scored.category,
-                  reliability: 'VERIFIED_MEDIA',
-                  impact: scored.impact,
-                  sentiment: scored.sentiment,
-                  instruments: scored.instruments,
-                  consensusCount: 1,
-                  pricedInAssessment: 'Headlines provide macro context — confirm price action on H1/M15/M5 before entering.',
-                  summaryEn: `${feed.publisher}: ${item.title}`,
-                  summaryKm: `${feed.publisher}: ${item.title}`,
-                });
-              }
-            } finally {
-              clearTimeout(timer);
             }
           })
         );

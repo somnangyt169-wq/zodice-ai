@@ -854,6 +854,41 @@ export class AppDatabase {
       .run('engine_posture', JSON.stringify(posture), Date.now());
   }
 
+  public getFmpQuotaState(): { dateKey: string; count: number; lastRequestAt?: number | null } | null {
+    const row = this.db
+      .prepare('SELECT value_json FROM preferences WHERE key = ?')
+      .get('fmp_daily_quota') as { value_json: string } | undefined;
+    if (!row) return null;
+    try {
+      const parsed = JSON.parse(row.value_json) as {
+        dateKey?: unknown;
+        count?: unknown;
+        lastRequestAt?: unknown;
+      };
+      if (typeof parsed.dateKey !== 'string' || typeof parsed.count !== 'number' || !Number.isFinite(parsed.count)) {
+        return null;
+      }
+      return {
+        dateKey: parsed.dateKey,
+        count: Math.max(0, Math.floor(parsed.count)),
+        lastRequestAt:
+          typeof parsed.lastRequestAt === 'number' && Number.isFinite(parsed.lastRequestAt)
+            ? parsed.lastRequestAt
+            : null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  public saveFmpQuotaState(state: { dateKey: string; count: number; lastRequestAt?: number | null }): void {
+    this.db
+      .prepare(
+        'INSERT OR REPLACE INTO preferences (key, value_json, updated_at) VALUES (?, ?, ?)'
+      )
+      .run('fmp_daily_quota', JSON.stringify(state), Date.now());
+  }
+
   public getTableCounts(): {
     signals: number;
     trades: number;

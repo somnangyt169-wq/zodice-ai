@@ -185,11 +185,20 @@ export const SignalsWorkspace: React.FC<Props> = ({
           )}
           <button
             onClick={onAnalyzeNow}
-            disabled={analyzing}
-            className="zodice-btn-gold min-h-[48px] lg:min-h-[36px] whitespace-nowrap shrink-0 px-4 py-2 text-xs disabled:opacity-60"
+            disabled={analyzing || overview.sessions?.marketStatusLabel === 'CLOSED'}
+            className="zodice-btn-gold min-h-[48px] lg:min-h-[36px] whitespace-nowrap shrink-0 px-4 py-2 text-xs disabled:opacity-60 disabled:cursor-not-allowed"
+            title={
+              overview.sessions?.marketStatusLabel === 'CLOSED'
+                ? 'Market is CLOSED — technical analysis and signal generation paused; News Radar remains active.'
+                : undefined
+            }
           >
-            <Zap className={`h-3.5 w-3.5 ${analyzing ? 'animate-pulse' : ''}`} />
-            {analyzing ? dict.common.analyzing : dict.common.analyzeNow}
+            <Zap className={`h-3.5 w-3.5 ${analyzing && overview.sessions?.marketStatusLabel !== 'CLOSED' ? 'animate-pulse' : ''}`} />
+            {overview.sessions?.marketStatusLabel === 'CLOSED'
+              ? 'Market CLOSED (Paused)'
+              : analyzing
+                ? dict.common.analyzing
+                : dict.common.analyzeNow}
           </button>
         </div>
       </div>
