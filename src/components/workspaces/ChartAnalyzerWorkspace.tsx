@@ -317,7 +317,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
         className={
           expanded
             ? 'fixed inset-2 sm:inset-4 z-50 zodice-glass p-3 sm:p-4 overflow-auto zodice-safe-top zodice-safe-bottom'
-            : 'zodice-glass p-2.5 sm:p-3.5 w-full min-w-0'
+            : 'relative zodice-glass p-2.5 sm:p-3.5 w-full min-w-0'
         }
       >
         {chartMode === 'TRADINGVIEW' ? (
@@ -325,7 +325,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             timeframe={tf}
             symbol={activeTvSymbol}
             timezone={activeTvTimezone}
-            height={expanded ? 520 : deskMode ? 420 : 380}
+            height={expanded ? 640 : deskMode ? 500 : 460}
           />
         ) : (
           <CandlestickChart
@@ -339,7 +339,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
             timezone={activeTvTimezone}
             tvSymbol={activeTvSymbol}
             digits={activeDigits}
-            height={expanded ? 520 : deskMode ? 420 : 380}
+            height={expanded ? 640 : deskMode ? 500 : 460}
           />
         )}
       </div>

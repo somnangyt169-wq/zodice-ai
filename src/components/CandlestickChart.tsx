@@ -46,7 +46,7 @@ interface CandlestickChartProps {
   height?: number;
 }
 
-const DEFAULT_VISIBLE = 90;
+const DEFAULT_VISIBLE = 76;
 const MIN_VISIBLE = 16;
 
 export const CandlestickChart: React.FC<CandlestickChartProps> = ({
@@ -60,7 +60,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   timezone = DEFAULT_TV_TIMEZONE,
   tvSymbol,
   digits = 2,
-  height = 480,
+  height = 500,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -201,9 +201,9 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     const width = Math.max(240, container.clientWidth);
     const drawHeight =
       width < 480
-        ? Math.max(260, Math.min(height, 340))
+        ? Math.max(300, Math.min(height, 400))
         : width < 768
-          ? Math.max(290, Math.min(height, 400))
+          ? Math.max(340, Math.min(height, 460))
           : height;
     canvas.width = width * dpr;
     canvas.height = drawHeight * dpr;
@@ -264,7 +264,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
     const baseRange = Math.max(0.5, maxP - minP);
     const midP = (maxP + minP) / 2 + viewRef.current.pricePanOffset;
-    const scaledHalfRange = (baseRange * 0.58) * Math.max(0.25, Math.min(5, viewRef.current.priceScaleMult));
+    const scaledHalfRange = (baseRange * 0.54) * Math.max(0.25, Math.min(5, viewRef.current.priceScaleMult));
     minP = midP - scaledHalfRange;
     maxP = midP + scaledHalfRange;
 
@@ -304,7 +304,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
       const label = formatCandleAxisLabel(bar.time, timeframe, timezone);
       ctx.fillStyle = '#64748b';
-      ctx.fillText(label, x, height - 9);
+      ctx.fillText(label, x, drawHeight - 9);
     }
     ctx.textAlign = 'left';
 
@@ -392,7 +392,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     // Volume histogram
     const maxVol = Math.max(1, ...visible.map((c) => c.volume || 0));
     const volMaxH = chartH * 0.13;
-    const candleW = Math.min(18, Math.max(1.8, (chartW / slotCount) * 0.68));
+    const candleW = Math.min(22, Math.max(2.2, (chartW / slotCount) * 0.72));
     visible.forEach((c, i) => {
       if (c.volume <= 0) return;
       const x = idxToX(i);
@@ -783,7 +783,24 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
         )}
       </div>
 
-      {/* Responsive Floating Chart Controls (48x48px hit targets on mobile, compact on desktop) */}
+      <canvas
+        ref={canvasRef}
+        onWheel={handleWheel}
+        onMouseDown={handleMouseDown}
+        onMouseMove={handleMouseMove}
+        onMouseUp={handleMouseUp}
+        onDoubleClick={resetView}
+        onMouseLeave={() => {
+          dragRef.current.mode = 'none';
+          setHoverInfo({ candle: null, price: null, x: 0, y: 0, cursorPrice: null });
+        }}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+        className="block w-full cursor-crosshair rounded-2xl border border-white/[0.1]"
+      />
+
+      {/* Responsive Floating Chart Controls (below canvas on mobile/tablet, bottom-right overlay on desktop) */}
       <div className="mt-2 flex items-center justify-end gap-1 lg:mt-0 lg:absolute lg:right-[86px] lg:bottom-9 z-10 rounded-xl bg-[#070d1c]/90 p-1 border border-white/[0.1] shadow-lg w-fit ml-auto">
         <button
           type="button"
@@ -823,23 +840,6 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
           <RotateCcw className="h-4 w-4 lg:h-3.5 lg:w-3.5" />
         </button>
       </div>
-
-      <canvas
-        ref={canvasRef}
-        onWheel={handleWheel}
-        onMouseDown={handleMouseDown}
-        onMouseMove={handleMouseMove}
-        onMouseUp={handleMouseUp}
-        onDoubleClick={resetView}
-        onMouseLeave={() => {
-          dragRef.current.mode = 'none';
-          setHoverInfo({ candle: null, price: null, x: 0, y: 0, cursorPrice: null });
-        }}
-        onTouchStart={handleTouchStart}
-        onTouchMove={handleTouchMove}
-        onTouchEnd={handleTouchEnd}
-        className="w-full cursor-crosshair rounded-2xl border border-white/[0.1]"
-      />
     </div>
   );
 };

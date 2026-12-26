@@ -22,7 +22,7 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
   timeframe,
   symbol = 'OANDA:XAUUSD',
   timezone = 'Asia/Bangkok',
-  height = 380,
+  height = 460,
 }) => {
   const outerRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -36,9 +36,9 @@ export const TradingViewChart: React.FC<TradingViewChartProps> = ({
       const w = Math.max(240, Math.round(el.clientWidth || window.innerWidth));
       const h =
         w < 480
-          ? Math.max(280, Math.min(height, 360))
+          ? Math.max(320, Math.min(height, 420))
           : w < 768
-            ? Math.max(320, Math.min(height, 420))
+            ? Math.max(360, Math.min(height, 480))
             : height;
       setSize((prev) => (Math.abs(prev.w - w) > 8 || prev.h !== h ? { w, h } : prev));
     };
