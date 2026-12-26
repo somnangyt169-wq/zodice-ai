@@ -10,26 +10,80 @@ interface Props {
   onConfigSaved: (cfg: IndicatorConfig) => void;
 }
 
+const STORAGE_INDICATOR_TOGGLES_KEY = 'zodice_indicator_toggles_v1';
+
+function withStoredEnabled<T extends { enabled: boolean }>(
+  entry: T,
+  stored: unknown
+): T {
+  return typeof stored === 'boolean' ? { ...entry, enabled: stored } : entry;
+}
+
+function mergeStoredIndicatorToggles(base: IndicatorConfig): IndicatorConfig {
+  if (typeof window === 'undefined') return base;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_INDICATOR_TOGGLES_KEY);
+    if (!raw) return base;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return base;
+    return {
+      ema20: withStoredEnabled(base.ema20, parsed.ema20),
+      ema50: withStoredEnabled(base.ema50, parsed.ema50),
+      ema100: withStoredEnabled(base.ema100, parsed.ema100),
+      ema200: withStoredEnabled(base.ema200, parsed.ema200),
+      rsi14: withStoredEnabled(base.rsi14, parsed.rsi14),
+      macd: withStoredEnabled(base.macd, parsed.macd),
+      adx: withStoredEnabled(base.adx, parsed.adx),
+      atr: withStoredEnabled(base.atr, parsed.atr),
+      bollinger: withStoredEnabled(base.bollinger, parsed.bollinger),
+      vwap: withStoredEnabled(base.vwap, parsed.vwap),
+    };
+  } catch {
+    return base;
+  }
+}
+
+function saveIndicatorToggles(cfg: IndicatorConfig): void {
+  if (typeof window === 'undefined') return;
+  try {
+    const enabledMap: Record<string, boolean> = {};
+    for (const key of Object.keys(cfg) as (keyof IndicatorConfig)[]) {
+      enabledMap[key] = Boolean(cfg[key].enabled);
+    }
+    window.localStorage.setItem(STORAGE_INDICATOR_TOGGLES_KEY, JSON.stringify(enabledMap));
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export const IndicatorsWorkspace: React.FC<Props> = ({
   overview,
   config,
   onConfigSaved,
 }) => {
   const { dict } = useTranslation();
-  const [localCfg, setLocalCfg] = useState<IndicatorConfig>(config);
+  const [localCfg, setLocalCfg] = useState<IndicatorConfig>(() =>
+    mergeStoredIndicatorToggles(config)
+  );
   const [saving, setSaving] = useState(false);
 
   const toggle = (key: keyof IndicatorConfig) => {
-    setLocalCfg((prev) => ({
-      ...prev,
-      [key]: { ...prev[key], enabled: !prev[key].enabled },
-    }));
+    setLocalCfg((prev) => {
+      const next: IndicatorConfig = {
+        ...prev,
+        [key]: { ...prev[key], enabled: !prev[key].enabled },
+      };
+      saveIndicatorToggles(next);
+      return next;
+    });
   };
 
   const handleSave = async () => {
     setSaving(true);
+    saveIndicatorToggles(localCfg);
     try {
       const res = await api.saveSettings({ indicators: localCfg });
+      saveIndicatorToggles(res.preferences.indicators);
       onConfigSaved(res.preferences.indicators);
     } catch (err) {
       console.warn('Save indicator settings failed:', err instanceof Error ? err.message : err);

@@ -32,6 +32,64 @@ interface Props {
   onPreferencesUpdated?: (prefs: UserPreferences) => void;
 }
 
+const STORAGE_CHART_OVERLAYS_KEY = 'zodice_chart_overlays_v1';
+const STORAGE_ADVANCED_OVERLAYS_KEY = 'zodice_chart_show_advanced_overlays_v1';
+
+const DEFAULT_OVERLAYS: ChartOverlaysState = {
+  ema20: true,
+  ema50: true,
+  ema100: false,
+  ema200: true,
+  bollinger: false,
+  vwap: false,
+  orderBlocks: true,
+  fvg: true,
+  liquidity: true,
+  srZones: true,
+  structureLabels: true,
+  swings: true,
+  tradePlan: true,
+  sessionLevels: true,
+};
+
+function loadStoredOverlays(): ChartOverlaysState {
+  if (typeof window === 'undefined') return DEFAULT_OVERLAYS;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_CHART_OVERLAYS_KEY);
+    if (!raw) return DEFAULT_OVERLAYS;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return DEFAULT_OVERLAYS;
+    const merged: ChartOverlaysState = { ...DEFAULT_OVERLAYS };
+    for (const key of Object.keys(DEFAULT_OVERLAYS) as (keyof ChartOverlaysState)[]) {
+      if (typeof parsed[key] === 'boolean') {
+        merged[key] = parsed[key];
+      }
+    }
+    return merged;
+  } catch {
+    return DEFAULT_OVERLAYS;
+  }
+}
+
+function loadStoredShowAdvancedOverlays(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const raw = window.localStorage.getItem(STORAGE_ADVANCED_OVERLAYS_KEY);
+    return raw === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function saveToStorage(key: string, value: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
 export const ChartAnalyzerWorkspace: React.FC<Props> = ({
   overview,
   candlesByTf,
@@ -42,26 +100,13 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
 }) => {
   const [tf, setTf] = useState<Timeframe>('M15');
   const [expanded, setExpanded] = useState(false);
-  const [showAdvancedOverlays, setShowAdvancedOverlays] = useState(false);
+  const [showAdvancedOverlays, setShowAdvancedOverlays] = useState<boolean>(
+    loadStoredShowAdvancedOverlays
+  );
   const [chartMode, setChartMode] = useState<'ZODICE_VIEW' | 'TRADINGVIEW'>(
     'ZODICE_VIEW'
   );
-  const [overlays, setOverlays] = useState<ChartOverlaysState>({
-    ema20: true,
-    ema50: true,
-    ema100: false,
-    ema200: true,
-    bollinger: false,
-    vwap: false,
-    orderBlocks: true,
-    fvg: true,
-    liquidity: true,
-    srZones: true,
-    structureLabels: true,
-    swings: true,
-    tradePlan: true,
-    sessionLevels: true,
-  });
+  const [overlays, setOverlays] = useState<ChartOverlaysState>(loadStoredOverlays);
   const [screenshotRes, setScreenshotRes] = useState<ScreenshotAnalysisResult | null>(null);
   const [syncingFeed, setSyncingFeed] = useState(false);
 
@@ -104,7 +149,19 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
   };
 
   const toggleOverlay = (key: keyof ChartOverlaysState) => {
-    setOverlays((prev) => ({ ...prev, [key]: !prev[key] }));
+    setOverlays((prev) => {
+      const next = { ...prev, [key]: !prev[key] };
+      saveToStorage(STORAGE_CHART_OVERLAYS_KEY, JSON.stringify(next));
+      return next;
+    });
+  };
+
+  const toggleAdvancedOverlays = () => {
+    setShowAdvancedOverlays((prev) => {
+      const next = !prev;
+      saveToStorage(STORAGE_ADVANCED_OVERLAYS_KEY, String(next));
+      return next;
+    });
   };
 
   const handleScreenshotUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -277,7 +334,7 @@ export const ChartAnalyzerWorkspace: React.FC<Props> = ({
           ))}
           <button
             type="button"
-            onClick={() => setShowAdvancedOverlays((v) => !v)}
+            onClick={toggleAdvancedOverlays}
             className="zodice-btn min-h-[48px] lg:min-h-[32px] rounded-lg border border-white/[0.1] bg-white/[0.04] px-3 text-[11px] font-semibold text-slate-200 hover:text-white"
           >
             <Layers className="h-3.5 w-3.5" />
